@@ -180,7 +180,7 @@ function State.Reset()
     Notify(changed)
 end
 
--- The design's SMTC finding: `position` is a stale snapshot taken at
+-- The SMTC behaviour: `position` is a stale snapshot taken at
 -- `positionAt`, not a live clock. While playing, extrapolate from how much
 -- time has passed since that snapshot; while paused, the snapshot is
 -- already correct. Clamped to duration so a long gap between updates (or a
@@ -216,7 +216,7 @@ end
 -- raw `position` field: a progress bar should visibly advance between
 -- Set() calls, not freeze at whatever snapshot the source last reported
 -- (see EffectivePosition's own comment: position is a stale snapshot, not
--- a clock). Review Focus 5: a track with unknown or zero duration (a live
+-- a clock). A track with unknown or zero duration (a live
 -- stream, a podcast, a source that hasn't reported length yet) must never
 -- divide by zero. Returns nil rather than 0/0 or an infinite/NaN ratio so
 -- callers can render an indeterminate progress bar instead of a wrong one.

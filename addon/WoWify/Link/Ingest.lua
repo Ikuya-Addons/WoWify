@@ -2,7 +2,7 @@ local _, ns = ...
 
 -- Turns decoded link frames into ns.State updates.
 --
--- PAYLOAD WIRE FORMAT (the spec Task 6's Go writer is built from)
+-- PAYLOAD WIRE FORMAT (the spec the companion's Go writer is built from)
 -- ---------------------------------------------------------------
 -- A STATE message (frame msgType MSG_STATE) may span several frames. All
 -- frames of one message share `seq` and `count` and carry chunk indices

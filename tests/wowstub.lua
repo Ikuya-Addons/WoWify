@@ -118,7 +118,7 @@ function WowStub.Reset()
 end
 
 -- The fake client's font files, modelled on what build 71346 was measured to
--- do (spike/WoWifyProbe/README.md):
+-- do:
 --   * fontFiles is the set of paths the client knows. Unregistered = SetFont
 --     throws "file not found". A value of `true` is an empty placeholder; a
 --     table is a data font, one byte per glyph from U+E000.

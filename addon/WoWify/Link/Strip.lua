@@ -7,7 +7,7 @@ local _, ns = ...
 -- fail CRC at the far end and look like a flaky channel) when it does not.
 --
 -- Byte i (0-based) is channel i%3 (0=R,1=G,2=B) of cell floor(i/3), per the
--- golden.json "strip" section that Task 8's Go decoder is also pinned to.
+-- golden.json "strip" section that the companion's Go decoder is also pinned to.
 --
 -- Idle is all zero bytes. Every data frame starts with magic 0x57, so an idle
 -- strip can never be mistaken for data. A short message is zero-padded; the

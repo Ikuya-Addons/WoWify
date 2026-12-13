@@ -1,6 +1,6 @@
 -- tests/state_spec.lua -- spec for addon/WoWify/State.lua, run by
--- tests/run.lua under tools/test.ps1. See the Task 1 brief for the
--- interface this pins down: ns.State.Get/Set/Subscribe/Reset,
+-- tests/run.lua under tools/test.ps1. Pins down the
+-- interface: ns.State.Get/Set/Subscribe/Reset,
 -- EffectivePosition and Progress.
 
 -- Loads a brand-new copy of State.lua into a brand-new namespace table, so
@@ -98,7 +98,7 @@ test("EffectivePosition is nil when position is nil", function()
     assertEqual(State.EffectivePosition(), nil, "a fresh store has no position yet")
 end)
 
--- Review Focus 5: a track with unknown or zero duration must never divide
+-- A track with unknown or zero duration must never divide
 -- by zero -- Progress() must report "unknown", not 0/0 or inf/nan.
 test("zero or nil duration never divides by zero", function()
     local State = FreshState()
@@ -110,7 +110,7 @@ test("zero or nil duration never divides by zero", function()
     assertEqual(State.Progress(), nil, "zero duration should yield nil Progress, not 0/0")
 end)
 
--- Review Focus 2: there is no companion link yet, so the common case is no
+-- There is no companion link yet, so the common case is no
 -- data source at all. A fresh store -- and a store coming back from
 -- Reset() -- must be visibly disconnected with every capability false,
 -- never half-populated.

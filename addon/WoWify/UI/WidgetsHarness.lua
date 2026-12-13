@@ -1,21 +1,20 @@
 -- UI/WidgetsHarness.lua -- throwaway demo frame showing one of each
--- UI/Widgets.lua primitive, built only to drive Task 3's UIForever
--- simulator check (and available to any later task that wants to eyeball
--- widget primitives again before Player.lua exists). Never registered in
--- either WoWify.toc or WoWify_Camelot.toc -- the controller that owns those
--- files does not add it -- and even if it were loaded by accident, it does
+-- UI/Widgets.lua primitive, built only to drive a UIForever
+-- simulator check (and available to anyone who wants to eyeball
+-- widget primitives again). Never registered in
+-- either WoWify.toc or WoWify_Camelot.toc -- and even if it were loaded by accident, it does
 -- nothing on its own: every frame below is built lazily, the first time
 -- `/wowifywidgets` is typed, never at file load.
 --
--- Physically inside addon/WoWify/UI/ rather than spike/ (CLAUDE.md's usual
--- home for throwaway experiments) because it needs this addon's own live
--- ns.Widgets/ns.Themes/ns.L -- spike/WoWifySpike is a wholly separate addon
--- with its own namespace and could not reach them. Not part of
+-- Physically inside addon/WoWify/UI/ rather than in a separate throwaway
+-- addon because it needs this addon's own live
+-- ns.Widgets/ns.Themes/ns.L, which a separate addon
+-- with its own namespace could not reach. Not part of
 -- ns.Widgets' documented interface and never imported by any production
 -- file.
 --
--- Usage once loaded (see the task report for how it was loaded into
--- UIForever without touching either committed TOC):
+-- Usage once loaded (load it into UIForever without touching either
+-- committed TOC):
 --   /wowifywidgets                 -- toggle the demo panel
 --   /wowifywidgets azeroth|parchment|minimal   -- show it and switch theme
 
@@ -48,7 +47,7 @@ local function BuildHarness()
     -- 1. Header (also exercises the drag handle / close button).
     local header = ns.Widgets.CreateHeader(panel, "Now playing")
 
-    -- 2. Art frame (placeholder -- design 4.0, there is no real art source yet)
+    -- 2. Art frame (placeholder -- there is no real art source yet)
     --    alongside one of each label role.
     local art = ns.Widgets.CreateArtFrame(panel, 64)
     art:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 12, -12)
@@ -58,7 +57,7 @@ local function BuildHarness()
     titleLabel:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, 0)
     titleLabel:SetHeight(16)
     -- Deliberately long + CJK-mixed, to exercise SetTextTruncated/tooltip
-    -- (Review Focus 1) in the simulator, not just headlessly.
+    -- in the simulator, not just headlessly.
     titleLabel:SetTextTruncated(
         "Invincible (Wrath of the Lich King Soundtrack, Remastered) \230\151\165\230\152\143\229\165\189")
 
@@ -80,7 +79,7 @@ local function BuildHarness()
     smallLabel:SetHeight(12)
     smallLabel:SetText("small role: 70%")
 
-    -- 3. Status bars: determinate (43%, matching the accepted mockup) and indeterminate.
+    -- 3. Status bars: determinate (43%, matching the accepted design) and indeterminate.
     local barRow = AddRow(panel, art, 14)
 
     local determinateBar = ns.Widgets.CreateStatusBar(barRow, { canSeek = true })

@@ -1,18 +1,17 @@
 -- UI/QuickMenu.lua -- the player's right-click menu: layout, theme, lock,
--- hide and "open settings". UI/Player.lua (Task 5, this plan) calls
+-- hide and "open settings". UI/Player.lua calls
 -- `ns.QuickMenu and ns.QuickMenu.Toggle(frame)` from its own right-click
 -- handler -- a guarded call, so load order between that file and this one
--- never matters (that file's own task brief). This file's only documented
+-- never matters. This file's only documented
 -- entry point is ns.QuickMenu.Toggle(anchorFrame); everything else here is
 -- private.
 --
 -- Built on MenuUtil/the Menu system (Blizzard_Menu), NOT the legacy
 -- UIDropDownMenu/EasyMenu API -- Blizzard_Menu.toc carries `## LoadFirst: 1`
 -- and `## AllowLoad: Both` (no Camelot exclusion), so MenuUtil is a global
--- by the time any addon's own files run. The facts sheet (docs/research/
--- 2026-11-22-forever-ui-api.md) does not cover this API at all -- it is
--- verified here instead, by direct source read at the SAME "everything
--- else" Forever pin the facts sheet itself uses, commit
+-- by the time any addon's own files run. It is verified here by direct source
+-- read at the "everything
+-- else" Forever pin, commit
 -- eac30af597e5aaa43a60f6675ef5fdcea100375f (version 1.60.1.70790):
 --   Interface/AddOns/Blizzard_Menu/MenuUtil.lua:151
 --     function MenuUtil.CreateContextMenu(ownerRegion, generator, ...)
@@ -33,15 +32,13 @@
 --     safe in Lua regardless of how many extra arguments a call passes.
 -- Guarded the same way Settings.lua guards the Settings API: if MenuUtil
 -- or CreateContextMenu is absent, Toggle degrades to a one-line message
--- naming /wowify rather than guessing an older dropdown API (CLAUDE.md /
--- the plan's Global Constraints).
+-- naming /wowify rather than guessing an older dropdown API (CLAUDE.md).
 --
 -- Theme choice here is a plain action (MenuUtil.CreateButton), not a
 -- radio: ns.Themes exposes no "active preset name" getter (Current() is
 -- resolved tokens, not a name -- Settings.lua's own header comment covers
--- this the same way), and this file may not add one to UI/Themes.lua
--- (closed, Task 2). Layout and lock DO have public getters
--- (ns.Player.GetLayout/IsLocked, Task 4), so those are radios/a checkbox
+-- this the same way), and UI/Themes.lua has none. Layout and lock DO have public getters
+-- (ns.Player.GetLayout/IsLocked), so those are radios/a checkbox
 -- that reflect the real current state.
 
 local _, ns = ...
@@ -80,9 +77,9 @@ local function Generator(_owner, rootDescription)
     for _, name in ipairs(PRESET_NAMES) do
         local label = ns.L[PRESET_LABEL_KEYS[name]]
         rootDescription:Insert(MenuUtil.CreateButton(label, function()
-            -- C2 fix (whole-branch review): this used to call ns.Themes.Apply
+            -- This used to call ns.Themes.Apply
             -- alone, with no persistence -- the quick menu is the PRIMARY
-            -- theme switcher (docs/testing/2026-11-22-final-pass.md step 3),
+            -- theme switcher,
             -- so a theme picked here rendered correctly all session and then
             -- silently reverted on the next /reload, since only
             -- Settings.lua's own controls ever called PersistTheme. Settings.lua
@@ -113,8 +110,8 @@ end
 
 -- Not part of the documented ns.QuickMenu interface -- exposed solely so
 -- tests/quickmenu_spec.lua can drive Generator directly (a fake
--- rootDescription + a fake, test-installed global MenuUtil) to pin the C2
--- fix (apply-via-quick-menu now persists) without a real client's Menu
+-- rootDescription + a fake, test-installed global MenuUtil) to pin that
+-- apply-via-quick-menu persists, without a real client's Menu
 -- system. Same test-only-exposure precedent as UI/Themes.lua's own
 -- Themes._internal and UI/Player.lua's Player._debug.
 QuickMenu._internal = {
@@ -124,8 +121,8 @@ QuickMenu._internal = {
 -- ns.QuickMenu.Toggle(anchorFrame) -- opens the quick menu at the cursor,
 -- owned by `anchorFrame` (so hiding that frame closes the menu too, per
 -- MenuUtil.CreateContextMenu's own documented behaviour). Named Toggle to
--- match every other player-chrome entry point's naming (ns.Player.Toggle,
--- the brief's own interface line) -- the underlying Menu system already
+-- match every other player-chrome entry point's naming (ns.Player.Toggle) --
+-- the underlying Menu system already
 -- closes an open menu on any click outside it or on Escape, so a second
 -- invocation while one is open does not need special-casing here.
 function QuickMenu.Toggle(anchorFrame)

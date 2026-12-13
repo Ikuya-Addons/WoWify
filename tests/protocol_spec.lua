@@ -219,7 +219,7 @@ test("golden: nonce rendering agrees with the file", function()
     end
 end)
 
--- Finding I8: the production payload format was pinned by two independently
+-- The production payload format was pinned by two independently
 -- hand-copied byte literals, one in state_test.go and one in session_spec.lua,
 -- so a coordinated edit to one language plus its own literal left the other
 -- side green and silently drifted. This is the shared vector both sides read:
@@ -275,7 +275,7 @@ test("golden state: the shared MsgState body applies field for field", function(
     assertEqual(s.canShuffle, true, "canShuffle is true in the vector")
     assertEqual(s.canRepeat, true, "canRepeat is true in the vector")
     assertEqual(s.connected, true, "a received message implies connected")
-    -- Invariant 1 of the design's timing model: the stamp is ours, taken on
+    -- Timing model: the stamp is ours, taken on
     -- receipt, never a timestamp from the payload -- WoW's clock runs ~15 s
     -- from the machine's.
     assertEqual(s.positionAt, GetTime(), "positionAt stamped from GetTime() on receipt")
@@ -345,7 +345,7 @@ test("golden commands: constants and EncodeCommand agree with the file", functio
     assert(#golden.commandRejects >= 7, "too few reject cases")
 end)
 
--- The slot channel (docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md).
+-- The slot channel.
 -- golden.json's "slots" section is read by slot_test.go on the other side.
 
 test("golden slots: constants agree with the file", function()

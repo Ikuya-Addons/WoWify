@@ -1,9 +1,9 @@
--- UI/PanesHarness.lua -- throwaway debug aid built only to drive Task 5's
--- UIForever simulator check (and available to any later task that wants
+-- UI/PanesHarness.lua -- throwaway debug aid built only to drive the
+-- UIForever simulator check (and available to anyone who wants
 -- to re-exercise a large list without a real 200-entry data source). Same
--- precedent and same guarantees as UI/WidgetsHarness.lua (Task 3): never
--- registered in either WoWify.toc or WoWify_Camelot.toc -- the controller
--- that owns those files does not add it -- and does nothing on its own,
+-- precedent and same guarantees as UI/WidgetsHarness.lua: never
+-- registered in either WoWify.toc or WoWify_Camelot.toc -- it is not
+-- added to them -- and does nothing on its own,
 -- even if loaded by accident, until its slash command is actually typed.
 --
 -- Unlike UI/WidgetsHarness.lua (which builds its own standalone demo
@@ -16,8 +16,8 @@
 -- (ns.Fixture.lua's own 3-track/2-playlist data never reaches) rather than
 -- a copy of the rendering logic.
 --
--- Usage once loaded (see the task report for how it was loaded into
--- UIForever without touching either committed TOC):
+-- Usage once loaded (load it into UIForever without touching either
+-- committed TOC):
 --   /wowifypanes queue200       -- connected=true, 200-row synthetic queue
 --   /wowifypanes playlists200   -- connected=true, 200-row synthetic playlists
 --   /wowifypanes empty          -- ns.State.Reset() (back to fully disconnected/empty)
@@ -25,8 +25,8 @@
 --                                  lyrics|playlists|search|queue|zones. A debug-only
 --                                  accessor (see UI/Player.lua's own comment on it) that
 --                                  selects an expanded-layout tab without a mouse click on
---                                  the game canvas -- this project's own UIForever workflow
---                                  notes the canvas cannot be driven by screen coordinate
+--                                  the game canvas -- UIForever
+--                                  cannot target the canvas by screen coordinate
 --                                  (it is WebGL and unreadable).
 
 local _, ns = ...

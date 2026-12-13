@@ -1,6 +1,6 @@
 package-as: WoWify
 
-# [DO] Minor fix (whole-branch review): with no ignore list at all, these
+# With no ignore list at all, these
 # two dev-only harnesses (never referenced by either .toc -- see each
 # file's own header comment) shipped in the released zip.
 ignore:

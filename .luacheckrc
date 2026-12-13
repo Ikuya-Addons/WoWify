@@ -27,28 +27,23 @@ globals = {
     -- addon/, so its slash command needs the same declaration as /wowify.
     "SLASH_WOWIFYWIDGETS1",
 
-    -- UI/PanesHarness.lua: same precedent, Task 5's own throwaway,
+    -- UI/PanesHarness.lua: same precedent, a throwaway,
     -- never-TOC-registered harness (see that file's own header).
     "SLASH_WOWIFYPANES1",
 
-    -- spike/WoWifySpike SavedVariables and slash command (throwaway spike
-    -- addon, never shipped in addon/WoWify).
+    -- SavedVariables and slash command of a throwaway spike addon that was
+    -- never shipped in addon/WoWify.
     "WoWifySpikeDB",
     "SLASH_WSPIKE1",
 
     -- Slash commands and the payload global of the other throwaway spikes
-    -- (spike/WoWifyProbe, spike/WoWifyLoD, spike/WoWifyLoDP*). Same precedent
-    -- as SLASH_WSPIKE1 above. These were only ever flagged once `tests` joined
-    -- the luacheck args and the whole run was looked at: the repo had no git
-    -- remote, so CI had never actually executed and nobody had seen the
-    -- output.
+    -- (the probe and load-on-demand experiments). Same precedent
+    -- as SLASH_WSPIKE1 above.
     "WoWifyLoDPayload",
     "SLASH_WOWIFYPROBE1",
     "SLASH_WOWIFYLOD1",
 
-    -- Task 7 (luacheck's first real local run, see tools/lint.ps1's own
-    -- sibling note and this task's report): Minimap.lua's header comment
-    -- already explains why these three MUST be real globals rather than
+    -- Minimap.lua's header comment already explains why these three MUST be real globals rather than
     -- ns.Foo paths -- AddonCompartment.lua looks them up as
     -- `_G[addonCompartmentFunc]` by the exact name the TOC's own
     -- `## AddonCompartmentFunc*` directives name. This addon only ever
@@ -77,9 +72,8 @@ read_globals = {
     "Enum", "Settings", "Mixin", "CreateFromMixins", "CreateFramePool",
     "BackdropTemplateMixin", "NineSliceUtil", "GetCursorPosition",
 
-    -- Task 6 (UI/QuickMenu.lua, Minimap.lua, Settings.lua): the Menu
-    -- system (docs/research/2026-11-22-forever-ui-api.md does not cover
-    -- it; verified instead by direct source read, see Settings.lua's and
+    -- UI/QuickMenu.lua, Minimap.lua, Settings.lua: the Menu system
+    -- (verified by direct source read, see Settings.lua's and
     -- UI/QuickMenu.lua's own header comments), the Minimap frame and the
     -- import/export EditBox's font object. "WoWifyEventFrame" is this
     -- addon's own named event frame (Core.lua's `CreateFrame("Frame",
@@ -89,8 +83,7 @@ read_globals = {
     -- as every other Blizzard-provided global in this list.
     "MenuUtil", "Minimap", "ChatFontNormal", "WoWifyEventFrame",
 
-    -- UI/Panes/List.lua (Task 5): the ScrollBox/ScrollUtil list system
-    -- (docs/research/2026-11-22-forever-ui-api.md section C). The two
+    -- UI/Panes/List.lua: the ScrollBox/ScrollUtil list system. The two
     -- template names it passes as CreateFrame's 4th argument
     -- ("WowScrollBoxList", "MinimalScrollBar") are strings, not globals,
     -- and need no declaration here.
@@ -104,7 +97,7 @@ read_globals = {
     -- `globals` flipped SlashCmdList from writable to read-only). One
     -- declaration, in `globals`, is both correct and stable.
 
-    -- spike/WoWifySpike only: bit library (Strip.lua's CRC-8) and the
+    -- Throwaway spike addon only: bit library (Strip.lua's CRC-8) and the
     -- physical-pixel screen size query (Strip.lua's layout math).
     "bit", "GetPhysicalScreenSize",
 
@@ -118,7 +111,7 @@ read_globals = {
 
     -- Real WoW API globals used only by the throwaway spikes: the sound and
     -- texture presence oracles that were tried and rejected before the font
-    -- oracle (spike/WoWifyProbe), the millisecond profiler the probe timings
+    -- oracle (the probe spike), the millisecond profiler the probe timings
     -- were measured with, and the clocks the generation-numbering research
     -- used. None is referenced from addon/WoWify.
     "PlaySoundFile", "StopSound", "PlaySound", "C_Sound",
@@ -129,7 +122,7 @@ read_globals = {
     "GetItemInfo", "GetItemCount", "GetContainerNumSlots", "GetContainerItemInfo",
     "GetSpellInfo", "GetAddOnMetadata", "UnitAura",
 
-    -- UI/Themes.lua (Task 2): Minimal preset's class-colour accent lookup
+    -- UI/Themes.lua: Minimal preset's class-colour accent lookup
     -- (ResolveClassAccent's own comment -- a real Blizzard global this
     -- headless harness does not stub, read inside a pcall so an
     -- unpopulated table at load time falls back safely rather than

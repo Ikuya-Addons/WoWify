@@ -1,5 +1,5 @@
 -- tests/settings_spec.lua -- spec for addon/WoWify/Settings.lua, run by
--- tests/run.lua under tools/test.ps1. Pins down the Task 6 brief's one
+-- tests/run.lua under tools/test.ps1. Pins down the one
 -- headlessly-testable contract: the pure mapping between UI/Themes.lua's
 -- 29-token schema and the Blizzard Settings control list Settings.lua
 -- builds from it (ns.Settings.BuildThemeControlSpecs()). Everything else
@@ -10,8 +10,8 @@
 --
 -- Black box with respect to Settings.lua, same precedent tests/themes_spec.lua
 -- and tests/player_spec.lua already established: every token name/kind/value
--- set below is retyped from the brief (UI/Themes.lua's SCHEMA, Task 2,
--- closed -- this file may not edit it to expose a schema getter, so
+-- set below is retyped from UI/Themes.lua's SCHEMA
+-- (which exposes no schema getter, so
 -- Settings.lua necessarily carries its own retyped copy too; see that
 -- file's own comment on why). Retyping here independently means a typo'd
 -- token name in the implementation shows up as a failing test rather than
@@ -29,7 +29,7 @@ end
 -- FreshThemes/FreshPlayer-style pattern tests/player_spec.lua already
 -- uses for a file that needs a real dependency loaded alongside it.
 -- Settings.DetectPresetName itself is pure (takes current/presets as
--- plain arguments, below), but the fix-round regression test below wants
+-- plain arguments, below), but the regression test below wants
 -- to exercise it against a REAL ns.Themes.Serialize()/Apply()/
 -- Deserialize() round trip, not a synthetic stand-in, since that round
 -- trip is exactly where the bug this test pins was found.
@@ -83,14 +83,14 @@ local SIZE_TOKENS = {
 
 -- The 2 "string"-kind tokens (fontFace, barTexture): resource identifier
 -- paths (a font file, a statusbar texture file), not safely editable
--- through any control type the brief's own "Produces" list names
+-- through any control type the panel offers
 -- (checkbox/slider/dropdown/colour swatch) -- Settings.lua's own design
 -- decision is to explicitly exclude them from the per-token control list
--- rather than invent an edit-box control the facts sheet never verified.
+-- rather than invent an edit-box control that was never verified.
 -- They stay reachable through the theme import/export string instead.
 local EXCLUDED_TOKENS = { "fontFace", "barTexture" }
 
--- 13 + 4 + 4 + 6 + 2 = 29, matching the brief's "29-token schema" and
+-- 13 + 4 + 4 + 6 + 2 = 29, matching the 29-token schema and
 -- tests/themes_spec.lua's own TOKENS table size -- a cheap cross-check
 -- that this file's retyped breakdown didn't drop or double-count a token.
 local function AllSchemaTokenCount()
@@ -192,7 +192,7 @@ test("the control list is stable in order across calls", function()
     end
 end)
 
--- Fix-round regression (controller review): the preset dropdown's
+-- Regression: the preset dropdown's
 -- displayed selection must be DERIVED from the live token values
 -- (ns.Settings.DetectPresetName), never cached separately -- a cached
 -- name went stale across exactly this round trip: pick a non-default
@@ -241,8 +241,8 @@ test("DetectPresetName returns nil (no false claim) after a one-off token edit",
 end)
 
 -- ============================================================================
--- I8 fix (whole-branch review): "the 29-token schema is retyped three
--- times with no test that they agree." UI/Themes.lua's SCHEMA is the real
+-- The 29-token schema is retyped three
+-- times, so a test must check that they agree. UI/Themes.lua's SCHEMA is the real
 -- source of truth; this file's own TOKEN_KINDS (above) retypes it by
 -- hand; this spec's own COLOR_TOKENS/GRADIENT_TOKENS/ENUM_TOKENS/
 -- SIZE_TOKENS/EXCLUDED_TOKENS retype it a THIRD time -- and until now the
@@ -275,7 +275,7 @@ test("Settings.lua's retyped TOKEN_KINDS key set matches UI/Themes.lua's real sc
 end)
 
 -- ============================================================================
--- I4 fix (whole-branch review): panelInset/spacing/padding's slider minima
+-- panelInset/spacing/padding's slider minima
 -- used to be 0, which UI/Themes.lua's ValidateSize (strictly > 0) silently
 -- rejects -- dragging to 0 did nothing, persisted nothing, and the slider
 -- snapped back on the next refresh. Pins the fix (minima raised to 1)

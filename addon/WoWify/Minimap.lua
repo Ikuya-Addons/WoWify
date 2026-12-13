@@ -2,13 +2,10 @@
 -- minimap button. Both guarded so a client that lacks either degrades
 -- silently (CLAUDE.md: "guard every Blizzard frame global").
 --
--- Addon compartment: VERIFIED by docs/research/2026-11-22-forever-ui-api.md
--- section E, plus an independent re-read of the same source this task
+-- Addon compartment: verified against the client source
 -- (Interface/AddOns/Blizzard_Minimap/Mainline/AddonCompartment.lua:102-141,
--- same Forever pin eac30af597e5aaa43a60f6675ef5fdcea100375f /
--- 1.60.1.70790 the facts sheet itself uses there) to pin down the exact
--- callback signatures, which the facts sheet names but does not spell
--- out argument-by-argument:
+-- Forever pin eac30af597e5aaa43a60f6675ef5fdcea100375f /
+-- 1.60.1.70790), which pins down the exact callback signatures:
 --   addonData.func = function(data, menuInputData, menu)
 --       CallAddonGlobalFunc(addonCompartmentFunc, name, menuInputData.buttonName)
 --   end
@@ -16,8 +13,8 @@
 --   addonData.funcOnEnter = function(btn) CallAddonGlobalFunc(onEnterGlobal, name, btn) end
 --   addonData.funcOnLeave = function(btn) CallAddonGlobalFunc(onLeaveGlobal, name, btn) end
 --   -- i.e. the OnEnter/OnLeave globals are each called as (addonName, buttonFrame).
--- These three globals are defined below exactly as the facts sheet's own
--- note requires -- "a real global, not a dotted ns.Foo path", because
+-- These three globals are defined below as real globals, not dotted
+-- ns.Foo paths, because
 -- AddonCompartment looks them up as `_G[addonCompartmentFunc]`. There is
 -- nothing to guard on THIS side for the compartment mechanism itself:
 -- this file only ever DEFINES these globals, it never calls into
@@ -25,24 +22,20 @@
 -- compartment system at all simply never calls them -- always safe
 -- either way.
 --
--- KNOWN GAP, flagged in task-6-report.md: the compartment entry and icon
--- only actually appear once the controller adds
--- `## AddonCompartmentFunc: WoWify_OnAddonCompartmentClick` (and
--- optionally the OnEnter/OnLeave directive names below) to both TOCs --
--- this task may not edit either TOC (controller-owned). `## IconTexture`
--- is already present in both and is reused automatically; no change
--- needed there.
+-- The compartment entry and icon appear because both TOCs carry
+-- `## AddonCompartmentFunc: WoWify_OnAddonCompartmentClick` and the
+-- OnEnter/OnLeave directive names below. `## IconTexture` is present in
+-- both and is reused automatically.
 --
--- Minimap button: the facts sheet explicitly leaves
--- Shared/MinimapButtonTemplate.lua's mixin/method contract UNVERIFIED
--- beyond "the file loads on Forever" and recommends, as the safe
--- fallback, "a plain CreateFrame('Button', nil, Minimap) positioned with
--- GetMinimapShape()/trig math" -- taken here rather than guessing the
+-- Minimap button: Shared/MinimapButtonTemplate.lua's mixin/method contract
+-- is UNVERIFIED beyond "the file loads on Forever", so this uses the safe
+-- fallback, a plain CreateFrame('Button', nil, Minimap) positioned with
+-- GetMinimapShape()/trig math, rather than guessing the
 -- template's contract. GetMinimapShape()'s own square/round shape table
 -- and the angle-to-edge-point maths below are the same long-standing
 -- algorithm essentially every minimap-button addon has used for a
 -- decade-plus; not re-verified against Forever's generated docs this
--- session (it predates the C_* namespace entirely, so check_api.py has
+-- session (it predates the C_* namespace entirely, so the API checker has
 -- nothing to check), flagged rather than silently assumed.
 
 local _, ns = ...
@@ -94,7 +87,7 @@ local DEFAULT_ANGLE_DEGREES = 225 -- bottom-left of the minimap, out of the way 
 
 local button
 
--- GetMinimapShape() (confirmed live in the UIForever simulator this task:
+-- GetMinimapShape() (confirmed live in the UIForever simulator:
 -- returns "ROUND" for a stock, unskinned Minimap) distinguishes round
 -- from square-cornered shapes on real clients; a square shape can hug a
 -- larger radius on each axis independently than a round one can. Not
@@ -156,7 +149,7 @@ local function CreateMinimapButton()
     -- Deliberately plain SetColorTexture primitives throughout, same
     -- "no Blizzard template to get wrong" reasoning as this file's
     -- header comment: a round minimap-button border atlas exists on
-    -- retail but no source this task read confirmed one for Forever, so
+    -- retail but no source read confirmed one for Forever, so
     -- the border below is a plain 1px tinted edge (UI/Widgets.lua's own
     -- CreateIconButton uses the identical flat-border technique for its
     -- own "no verified atlas" case) rather than a guessed asset path.

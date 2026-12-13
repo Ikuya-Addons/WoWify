@@ -300,8 +300,8 @@ test("the reader is polled once per rendered frame", function()
     -- Polling must come BACK on a restart. Stop() hides the driver frame (that
     -- is what stops OnUpdate in the client), so Start() has to show it again;
     -- a missing Show() is invisible here unless this is asserted, because a
-    -- freshly created stub frame is already shown. Ruling 31 made Stop -> Start
-    -- a routine user path: every /wowify demo toggle goes through it, and
+    -- freshly created stub frame is already shown. Stop -> Start
+    -- is a routine user path: every /wowify demo toggle goes through it, and
     -- without this the link would never poll again after the first toggle.
     ns.Link.Session.Start("0badcaff")
     WowStub.AdvanceTime(0.1)
@@ -309,7 +309,7 @@ test("the reader is polled once per rendered frame", function()
     ns.Link.Session.Stop()
 end)
 
--- Finding M7. Every Claim caller discards the refusal, so if a generation is
+-- Every Claim caller discards the refusal, so if a generation is
 -- ever asked for twice the request still goes out on the strip and nothing
 -- watches for its answer. Unreachable in production (every real Start draws a
 -- fresh nonce) but a live trap for a fixed one, so it needs a diagnostic.
@@ -327,7 +327,7 @@ test("a generation asked for twice is refused, counted, and not watched", functi
     ns.Link.Session.Stop()
 end)
 
--- Ruling 26. The request queue had no bound and no relation to read time, so
+-- The request queue had no bound and no relation to read time, so
 -- requests outran reads, the companion swept generations the reader had not
 -- reached, and the queue head became permanently unanswerable: connected went
 -- false and never came back for the rest of the client session.
@@ -416,7 +416,7 @@ test("losing the companion flushes the reader's queue", function()
     ns.Link.Session.Stop()
 end)
 
--- I7. Tick returns early while the player is hidden, but Strip's own announce
+-- Tick returns early while the player is hidden, but Strip's own announce
 -- ticker kept calling DisconnectedFrame, which named a fresh generation every
 -- ~4 s and Expected it. The player is not auto-shown at login, so a user who
 -- never opened it burned paths forever.
@@ -455,7 +455,7 @@ test("a payload inside the window keeps the link up; a restarted companion recon
     ns.Link.Session.Stop()
 end)
 
--- The doorbell (Ruling 27). A no-change answer carries no payload at all, so
+-- The doorbell. A no-change answer carries no payload at all, so
 -- nothing sets positionAt and nothing touches State: the answer itself is the
 -- proof the companion is alive, and only Session sees it.
 test("a no-change answer connects the link and feeds the staleness clock", function()
@@ -489,7 +489,7 @@ test("no-change answers alone keep the link from going stale", function()
     ns.Link.Session.Stop()
 end)
 
--- Finding I2: the companion puts chunk k in gen+k and refuses a reused
+-- The companion puts chunk k in gen+k and refuses a reused
 -- generation, so the span of a multi-chunk answer must be reserved before the
 -- next request names one.
 test("a multi-chunk answer reserves every generation it spans", function()
@@ -513,7 +513,7 @@ test("a multi-chunk answer reserves every generation it spans", function()
             gen .. ".." .. (gen + 1))
     end
     assert(#named >= 1, "and it did ask again")
-    -- Finding M2: exactly the span, not more. `gen` in OnAnswer is the
+    -- Exactly the span, not more. `gen` in OnAnswer is the
     -- generation the CHUNK arrived in, so the span ends at
     -- gen + (count - 1 - index); using gen + count - 1 reserves an extra
     -- (count - 1 - index) and skips generations the companion may already have
@@ -581,8 +581,8 @@ test("Stop tears everything down", function()
     assertEqual(ns.Link.Strip.IsShown(), false, "the strip is off screen")
 end)
 
--- The hand-copied MsgState byte literal that used to live here is gone
--- (finding I8). It pinned the Go encoder's output in a literal only this
+-- The hand-copied MsgState byte literal that used to live here is gone.
+-- It pinned the Go encoder's output in a literal only this
 -- language read, so a coordinated edit to Go plus its own literal left this
 -- side green and silently drifted. The vector both sides now read is
 -- golden.json's "state" section, consumed by protocol_spec.lua here and by
@@ -890,7 +890,7 @@ test("showing the player resets the disconnected backoff", function()
     S.Stop()
 end)
 
--- Review finding 1. The companion rotates the sentinel only when a hello
+-- The companion rotates the sentinel only when a hello
 -- reports the token, and a companion that answers the first request ends the
 -- announce for good -- so the very first hello must already carry it.
 test("the first hello ever shown already carries the session token", function()
@@ -917,7 +917,7 @@ test("the first hello ever shown already carries the session token", function()
     ns.Link.Session.Stop()
 end)
 
--- Review finding 7. A sentinel that could not be read at one load may still
+-- A sentinel that could not be read at one load may still
 -- have been cached by the client; reading it at the next /reload is not a
 -- restart and must not send the counter back over slots already opened.
 test("a token first seen after an unreadable sentinel is adopted without a reset", function()
@@ -952,7 +952,7 @@ test("a token first seen after an unreadable sentinel is adopted without a reset
     ns3.Link.Session.Stop()
 end)
 
--- Review finding 2. A command's follow-up request used to take its slot when
+-- A command's follow-up request used to take its slot when
 -- it was queued. With a request still in flight whose answer turned out to be
 -- two chunks, that was the continuation slot: the reader claimed it, the
 -- follow-up's Expect was refused, and the answer confirming the command was
@@ -988,7 +988,7 @@ test("a command sent while a multi-chunk answer is in flight still gets its own 
 end)
 
 -- ---------------------------------------------------------------------------
--- Hiding the player, and re-announcing after silence (final review C1, I1).
+-- Hiding the player, and re-announcing after silence.
 -- ---------------------------------------------------------------------------
 
 -- Records every frame put on the strip as { at, type, seq }.
@@ -1011,7 +1011,7 @@ local function OfType(log, msgType)
     return out
 end
 
--- C1. A command frame left on the strip when the player is hidden is captured
+-- A command frame left on the strip when the player is hidden is captured
 -- again and again by the companion.
 test("hiding the player mid-command idles the strip and it stays idle", function()
     local ns, disk = Fresh()
@@ -1055,7 +1055,7 @@ test("a command is refused while the player is hidden", function()
     ns.Link.Session.Stop()
 end)
 
--- I1(a). The companion drops a window that shows nothing for 20 s, and a
+-- The companion drops a window that shows nothing for 20 s, and a
 -- request from an unlinked window is ignored: the first thing after reshow has
 -- to be a hello.
 test("showing the player again says hello first, then asks", function()
@@ -1080,7 +1080,7 @@ test("showing the player again says hello first, then asks", function()
     ns.Link.Session.Stop()
 end)
 
--- I1(b). Answers have stopped (the companion lost the window, or restarted).
+-- Answers have stopped (the companion lost the window, or restarted).
 test("answers older than the heartbeat plus two seconds bring one hello before the next request", function()
     local ns, disk = Fresh()
     Connected(ns, disk)

@@ -127,7 +127,7 @@ function Protocol.DecodeFrame(bytes)
              length = length, payload = payload }
 end
 
--- The slot channel (docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md).
+-- The slot channel.
 -- A slot's data bytes are a prefix, then (for KIND_FRAME) one frame as above:
 --   kind(1) slot(2, big-endian) nonce(4, big-endian) crc8(1)
 -- The CRC covers the seven bytes before it. Mirrors protocol.SlotBody; both

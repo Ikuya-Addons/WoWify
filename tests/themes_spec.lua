@@ -1,11 +1,11 @@
 -- tests/themes_spec.lua -- spec for addon/WoWify/UI/Themes.lua, run by
--- tests/run.lua under tools/test.ps1. Pins down the Task 2 brief's
+-- tests/run.lua under tools/test.ps1. Pins down the
 -- interface: ns.Themes.presets/Current/Apply/Set/ResetToken/Serialize/
--- Deserialize/Subscribe, plus Review Focus 4 (a malformed, truncated or
--- hostile theme import string must never partially apply).
+-- Deserialize/Subscribe, plus the rule that a malformed, truncated or
+-- hostile theme import string must never partially apply.
 --
 -- This file is a black box with respect to Themes.lua: the token list
--- below is retyped from the brief, not read out of the implementation, so
+-- below is retyped by hand, not read out of the implementation, so
 -- a typo'd token name in the implementation shows up as a failing test
 -- rather than two files quietly agreeing with each other.
 
@@ -45,9 +45,9 @@ local function assertEqual(actual, expected, message)
     end
 end
 
--- Minor fix follow-on (whole-branch review, %.17g -> %.6g): a colour that
--- has round-tripped through a serialized theme string is only
--- "lossless enough" (that fix's own words), not bit-identical -- 6
+-- A colour that
+-- has round-tripped through a serialized theme string (%.6g) is only
+-- "lossless enough", not bit-identical -- 6
 -- significant digits still means a tiny float delta vs. the literal
 -- preset table. COLOR_EPSILON matches Settings.lua's own identical
 -- constant (ColorValuesEqual, used by the real DetectPresetName feature):
@@ -186,7 +186,7 @@ test("Serialize then Deserialize round-trips every token", function()
     assertSameTheme(Themes.Current(), before, "every token should round-trip through Serialize/Deserialize")
 end)
 
--- Review Focus 4: a malformed, truncated or hostile theme import string
+-- A malformed, truncated or hostile theme import string
 -- must be rejected with a clear message, never partially applied, and
 -- never executed.
 
@@ -294,9 +294,9 @@ test("Deserialize rejects a colour outside 0..1 or a non-numeric size", function
 end)
 
 -- ============================================================================
--- Minor fix (whole-branch review): "Minimal's class accent is resolved
+-- Minimal's class accent is resolved
 -- once at file load and persisted account-wide, so saving Minimal on one
--- class and logging in another gives the wrong colour." Pins the
+-- class and logging in another would give the wrong colour. Pins the
 -- "classcolor" sentinel fix: a Minimal-preset theme string must restore
 -- to whoever is logged in when it is RESTORED, not whoever was logged in
 -- when it was SAVED.

@@ -1,29 +1,25 @@
--- UI/Tabs.lua -- the tab strip Task 5's brief mounts into the player's
+-- UI/Tabs.lua -- the tab strip mounted in the player's
 -- expanded layout. Each tab's pane is built lazily, the first time that
--- tab is activated (the task's own design decision -- "panes are built
--- lazily on first activation, not when the tab strip is created") -- the
+-- tab is activated, not when the tab strip is created -- the
 -- first spec's pane is the one exception, since SOME tab must be the
 -- default active one and building it is exactly what "first activation"
 -- means for it. Only the active tab's pane is ever shown.
 --
--- No Blizzard tab-button template is used here: docs/research/
--- 2026-11-22-forever-ui-api.md (the facts sheet this plan treats as
--- authoritative) does not verify one for Forever, and this addon's own
+-- No Blizzard tab-button template is used here: none is verified for
+-- Forever, and this addon's own
 -- precedent (UI/Widgets.lua's header close button: a plain glyph rather
 -- than a guessed UIPanelCloseButton) is to never guess a template name
--- the facts sheet did not confirm. The tab strip is instead built from
+-- that was not confirmed. The tab strip is instead built from
 -- plain frames/textures, themed entirely through ns.Themes tokens, the
 -- same discipline every other custom bit in UI/Widgets.lua already
 -- follows.
 --
--- Visual intent (read directly off docs/design/mockups/
--- 2026-11-21-v1-layouts-and-themes.html's .exp .tabs/.tab/.tab.on rules,
--- the "character-sheet tab treatment" the brief refers to): a full-width
+-- Visual intent (a "character-sheet tab treatment"): a full-width
 -- underline runs beneath the whole tab row; every tab's text is dimmed
 -- (textMuted) except the active one (textAccent, full strength); the
 -- active tab additionally gets a top/left/right border in the same accent
 -- colour, with NO bottom border of its own -- rather than drawing a literal
--- gap in the underline (the mockup's CSS trick: a transparent border-bottom
+-- gap in the underline (the CSS-style trick: a transparent border-bottom
 -- plus a negative margin to visually erase that stretch of the line below
 -- it), this file paints a small mask texture, coloured to match the
 -- panel's own background, directly over the underline's span beneath the

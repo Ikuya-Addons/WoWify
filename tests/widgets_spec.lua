@@ -1,18 +1,18 @@
 -- tests/widgets_spec.lua -- spec for addon/WoWify/UI/Widgets.lua, run by
--- tests/run.lua under tools/test.ps1. Task 3's brief: "tests/widgets_spec.lua
--- covers only the pure helpers, since frame assembly needs a client" -- every
+-- tests/run.lua under tools/test.ps1. It covers only
+-- the pure helpers, since frame assembly needs a client -- every
 -- CreateXxx constructor is frame assembly and is checked in the UIForever
--- simulator instead (see the task report). Only ns.Widgets.Truncate is pure
+-- simulator instead. Only ns.Widgets.Truncate is pure
 -- enough to test headlessly, so that is all this file exercises --
 -- with one deliberate, narrow exception (see "AttachThemeAutoRestyle
--- subscribes only when effectively visible" below), added after approval
--- to pin down a real bug a reviewer found: that one test does call a real
+-- subscribes only when effectively visible" below), added to
+-- pin down a real bug: that one test does call a real
 -- CreateXxx constructor, but only to observe how many times it calls
 -- ns.Themes.Subscribe (via a spy), never anything about actual rendering.
 --
--- Review Focus 1 ("a track title or artist far longer than the frame...
--- including CJK text"): the three tests below marked for it are this task's
--- pinned coverage for that review item.
+-- Long text ("a track title or artist far longer than the frame...
+-- including CJK text"): the three tests below marked for it are the
+-- pinned coverage for that case.
 
 -- Loads a brand-new copy of Widgets.lua into a brand-new namespace table,
 -- same FreshThemes/FreshState pattern as tests/themes_spec.lua and
@@ -38,7 +38,7 @@ end
 
 -- A duck-typed stand-in for a real FontString: Truncate's contract only ever
 -- calls :SetText(text) then :GetStringWidth() on the object it's handed, per
--- the brief ("Use the client's own text-measuring (GetStringWidth)..."). This
+-- the design (use the client's own text-measuring, GetStringWidth). This
 -- fake measures by byte length, not a real font's metrics -- Truncate must
 -- not care, since it never looks at the string itself to decide whether
 -- something fits, only at what this object reports back.
@@ -128,7 +128,6 @@ test("Truncate returns the input unchanged when it exactly fits the width", func
     assertEqual(wasTruncated, false, "an exact fit is not a truncation")
 end)
 
--- Review Focus 1.
 test("Truncate ellipsises a long string and reports wasTruncated", function()
     local Widgets = FreshWidgets()
     local fontString = FakeFontString(1)
@@ -142,7 +141,7 @@ test("Truncate ellipsises a long string and reports wasTruncated", function()
     assert(#result < #longTitle, "the truncated result must be shorter than the original")
 end)
 
--- Review Focus 1: CJK text is wider per character and must never be cut mid-character.
+-- CJK text is wider per character and must never be cut mid-character.
 test("Truncate handles multi-byte UTF-8 without splitting a character", function()
     local Widgets = FreshWidgets()
     local fontString = FakeFontString(1)
@@ -159,7 +158,6 @@ test("Truncate handles multi-byte UTF-8 without splitting a character", function
         "must never cut a multi-byte UTF-8 character in half: " .. result)
 end)
 
--- Review Focus 1.
 test("Truncate on a zero or nil width returns the input unchanged", function()
     local Widgets = FreshWidgets()
     local longTitle = "Wrath of the Lich King Soundtrack: Invincible (Extended Mix)"
@@ -189,9 +187,9 @@ end)
 -- ============================================================================
 -- AttachThemeAutoRestyle subscribes only when effectively visible
 --
--- Added after Task 3's approval review: AttachThemeAutoRestyle's bootstrap
+-- AttachThemeAutoRestyle's bootstrap
 -- used to check frame:IsShown() (the frame's own flag, true by default
--- regardless of any hidden ancestor). Task 4 builds the player window's
+-- regardless of any hidden ancestor). UI/Player.lua builds the player window's
 -- children while the window itself is still hidden -- every one of those
 -- children is IsShown() == true from the moment CreateFrame returns it, no
 -- OnShow ever fires to correct that (the child itself is never Hidden), and

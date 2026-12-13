@@ -3,8 +3,7 @@ local _, ns = ...
 -- The slot meter: the addon has no file I/O, so the companion answers by
 -- replacing a placeholder file with a real font whose glyph ADVANCE WIDTHS are
 -- the bytes of the message, and this reads them back by measuring text.
--- Design: docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md.
--- Evidence (live client 1.60.1 build 71346): spike/WoWifyProbe/README.md.
+-- Measured in the live client (1.60.1, build 71346).
 --
 -- What the client does, and what callers must therefore honour:
 --   * SetFont THROWS for a path that was not on disk when the UI loaded. A file

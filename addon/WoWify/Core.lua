@@ -6,8 +6,8 @@ ns.version = C_AddOns.GetAddOnMetadata(addonName, "Version")
 
 local handlers = {}
 
--- [DO] Minor fix (whole-branch review): "hides the player when connected
--- goes false but never shows it again on reconnect." Tracks whether THIS
+-- Hiding the player when connected goes false must be undone on reconnect.
+-- Tracks whether THIS
 -- file's own "show when disconnected" handler (ADDON_LOADED, below) is
 -- what hid the player, so reconnecting only re-shows a player this exact
 -- setting closed -- never one the user separately closed for an unrelated
@@ -20,7 +20,7 @@ local hiddenForDisconnect = false
 -- Prints the same version/build/flavor/iface line /wowify version has
 -- always printed. Forward-declared as a plain `local function` (rather
 -- than defined further down, after handlers.ADDON_LOADED) so both that
--- handler's "debug on" print (Task 6: Settings.lua's Advanced "debug"
+-- handler's "debug on" print (Settings.lua's Advanced "debug"
 -- checkbox, ns.db.debug) and HandleSlashCommand's "version" branch close
 -- over the SAME local, not a global that happens to not exist yet.
 local function PrintStatus()
@@ -44,7 +44,7 @@ function handlers.ADDON_LOADED(loadedAddon)
     -- starts hidden and is opened with /wowify, never auto-shown here.
     ns.Player.Init()
 
-    -- Task 6: the Blizzard settings panel (guarded internally -- see
+    -- The Blizzard settings panel (guarded internally -- see
     -- Settings.lua's own feature test) and the addon-compartment/minimap
     -- entry (guarded internally -- see Minimap.lua). Neither depends on
     -- the other, and both are safe to call unconditionally here.
@@ -58,9 +58,9 @@ function handlers.ADDON_LOADED(loadedAddon)
     -- "Show when disconnected" (Settings.lua's General section): real
     -- behaviour lives here, not duplicated in Settings.lua, which only
     -- persists the flag. ns.Player.Hide() is the one public entry point
-    -- this needs (Task 4) -- never touches ns.Player's internals. A
+    -- this needs -- never touches ns.Player's internals. A
     -- disconnected store is normal/expected today (there is no data
-    -- source at all yet, design 4.0), so this only ever fires when the
+    -- source at all yet), so this only ever fires when the
     -- user has explicitly turned the setting off.
     if ns.State then
         -- ns.State.Subscribe's callback receives the set of changed
@@ -100,8 +100,7 @@ function handlers.PLAYER_LOGIN()
 end
 
 -- Written on PLAYER_LOGOUT as well as on drag-stop (UI/Player.lua's own
--- OnDragStop handler), so a crash loses at most the current drag, per the
--- brief.
+-- OnDragStop handler), so a crash loses at most the current drag.
 function handlers.PLAYER_LOGOUT()
     ns.Player.Flush()
 end

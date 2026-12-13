@@ -1,7 +1,7 @@
 -- Fixture.lua -- a believable fake track source that feeds ns.State while
--- there is no real companion link (design 4.0: the gamepad downlink, and
+-- there is no real companion link (the gamepad downlink, and
 -- with it the only planned inbound channel, was removed; the player must
--- work with no data source at all -- Review Focus 2). A pure ns.State
+-- work with no data source at all). A pure ns.State
 -- client: it never creates a frame and never touches UI, so it is safe to
 -- load and exercise in the headless Lua 5.1 harness.
 --
@@ -9,7 +9,7 @@
 -- performance rule) and advances a small playlist of fake tracks, each
 -- running for its own near-45-second duration before the next one loads.
 --
--- DEMO MODE AND THE LINK ARE MUTUALLY EXCLUSIVE (Ruling 31). This file
+-- DEMO MODE AND THE LINK ARE MUTUALLY EXCLUSIVE. This file
 -- writes `connected = true` and re-stamps `positionAt` every second, which
 -- are exactly the two signals the link reads as "the companion is alive":
 -- `connected` is what drives Strip's announce loop (so demo silenced the
@@ -27,7 +27,7 @@ local _, ns = ...
 -- (UI/Panes/Lyrics.lua's own real shape -- see that file's NormalizeLines
 -- comment) rather than one flat descriptive string, and the lines are
 -- spread across the track's own duration at roughly the same cadence as
--- the 1-second position tick below -- Task 7's own carried-over item: a
+-- the 1-second position tick below: a
 -- single static string meant the Lyrics pane was mechanically correct
 -- (the ticker ran, LineAt re-evaluated every tick) but never had more than
 -- one line to select, so nothing ever visibly changed. These lines are
@@ -185,8 +185,7 @@ function Fixture.Start()
 end
 
 -- Cancels the ticker and resets ns.State back to its fully-disconnected
--- default shape -- the same shape a real "no source at all" state has, per
--- Review Focus 2.
+-- default shape -- the same shape a real "no source at all" state has.
 function Fixture.Stop()
     if ticker then
         ticker:Cancel()

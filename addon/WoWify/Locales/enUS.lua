@@ -9,12 +9,8 @@
 -- override the keys they have translations for, leaving everything else
 -- on the enUS fallback via this same metatable.
 --
--- No addon code displays user-visible text yet (State.lua and Fixture.lua
--- are pure logic with no UI), so there is nothing to seed the catalog with
--- this task. Future UI tasks add their keys here.
---
--- Task 3 (UI/Widgets.lua) is the first UI code to render real text, so it is
--- the first to add keys below -- CLAUDE.md: "All user-visible text goes
+-- State.lua and Fixture.lua are pure logic with no UI, so they need no
+-- keys. UI files add theirs below -- CLAUDE.md: "All user-visible text goes
 -- through ns.L[...] with a complete enUS fallback," which applies even to
 -- the handful of short strings a themed widget primitive owns outright
 -- (a close button's tooltip, a placeholder label), not just to future
@@ -55,7 +51,7 @@ L.WOWIFY_UI_REASON_NO_REPEAT = "This source doesn't support repeat."
 L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify to like tracks."
 
 -- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
--- accepted v1 mockup's tab strip exactly (Lyrics, Playlists, Search, Queue, Zones).
+-- accepted design's tab strip exactly (Lyrics, Playlists, Search, Queue, Zones).
 L.WOWIFY_TAB_LYRICS = "Lyrics"
 L.WOWIFY_TAB_PLAYLISTS = "Playlists"
 L.WOWIFY_TAB_SEARCH = "Search"
@@ -72,12 +68,12 @@ L.WOWIFY_PANE_QUEUE_EMPTY = "Nothing queued."
 L.WOWIFY_PANE_SEARCH_EMPTY = "Search is coming with the companion -- not available yet."
 L.WOWIFY_PANE_ZONES_EMPTY = "Zone rules are coming with the companion -- not available yet."
 L.WOWIFY_PANE_LIST_TRACK_COUNT = "%d songs" -- playlist row's right-hand column, %d = trackCount
--- other than exactly 1 (review fix: a bare "%d songs" read as "1 songs" for a single-track list).
+-- other than exactly 1 (a bare "%d songs" read as "1 songs" for a single-track list).
 L.WOWIFY_PANE_LIST_TRACK_COUNT_ONE = "%d song"
 
 -- UI/Panes/Lyrics.lua
 L.WOWIFY_PANE_LYRICS_EMPTY = "No lyrics available for this track."
--- Task 7: shown instead of the above whenever Settings.lua's "Enable
+-- Shown instead of the above whenever Settings.lua's "Enable
 -- lyrics" checkbox is off, even for a track that otherwise has real lines.
 L.WOWIFY_PANE_LYRICS_DISABLED = "Lyrics are turned off. Enable them in Settings -> Lyrics."
 
@@ -90,12 +86,8 @@ L.WOWIFY_CMD_LAYOUT_USAGE = "Usage: /wowify layout compact|standard|expanded"
 L.WOWIFY_CMD_LOCKED = "WoWify player locked."
 L.WOWIFY_CMD_UNLOCKED = "WoWify player unlocked."
 
--- Settings.lua / UI/QuickMenu.lua / Minimap.lua (Task 6: chrome -- quick
--- menu, minimap/compartment entry, Blizzard settings panel). Appended
--- here rather than interleaved with the sections above so this block
--- stays a clean, independent diff next to whatever else lands in this
--- file from a parallel task -- every key below is net-new, nothing above
--- this point is touched.
+-- Settings.lua / UI/QuickMenu.lua / Minimap.lua (chrome -- quick
+-- menu, minimap/compartment entry, Blizzard settings panel).
 
 -- Settings.lua: the panel shell.
 L.WOWIFY_SETTINGS_UNAVAILABLE = "WoWify: the options panel isn't available on this client. Use /wowify instead."
@@ -125,7 +117,7 @@ L.WOWIFY_SETTINGS_THEME_PRESET_TOOLTIP = "Switches the whole look. Clears any in
 L.WOWIFY_SETTINGS_PRESET_AZEROTH = "Azeroth"
 L.WOWIFY_SETTINGS_PRESET_PARCHMENT = "Parchment"
 L.WOWIFY_SETTINGS_PRESET_MINIMAL = "Minimal"
--- I7 fix (whole-branch review): the sentinel option Settings.lua's preset
+-- The sentinel option Settings.lua's preset
 -- dropdown shows once a one-off token edit means Settings_.DetectPresetName
 -- honestly reports "none of these" (nil) -- see that function's own comment.
 -- A Settings dropdown has no option whose data is nil, so without this the

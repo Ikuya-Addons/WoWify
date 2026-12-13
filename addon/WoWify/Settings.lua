@@ -2,19 +2,14 @@
 -- with the theme editor (a native colour swatch per colour token, a slider
 -- per size token, a dropdown per enum token) as the point of this file.
 --
--- Facts: docs/research/2026-11-22-forever-ui-api.md section D, grepped
--- directly out of Blizzard_Settings_Shared/Blizzard_Settings.lua at the
--- Forever pin commit 9dc84f0d3bbae1768ac3405b3716000bd93eda06 (version
--- 1.60.1.70862). Every Settings.* call below is one of that section's
--- named functions, called with that exact argument order, EXCEPT where
+-- Facts: grepped directly out of Blizzard_Settings_Shared/Blizzard_Settings.lua
+-- at the Forever pin commit 9dc84f0d3bbae1768ac3405b3716000bd93eda06 (version
+-- 1.60.1.70862). Every Settings.* call below is one of the functions that
+-- grep turned up, called with that exact argument order, EXCEPT where
 -- a comment next to the call says otherwise and names the extra source
--- read that verified it (the same commit, just a function the facts
--- sheet didn't enumerate because this plan's earlier tasks didn't need
--- it -- see this task's own report for the full list and the exact
--- source lines read).
+-- read that verified it (the same commit).
 --
--- Design decisions that are the task brief's, not this file's own
--- invention (restated here per this project's convention):
+-- Design decisions:
 --   - Guard the ENTIRE registration behind a feature test. If the modern
 --     Settings API is absent, print one line naming /wowify and return --
 --     never guess an older API shape (CLAUDE.md, Global Constraints).
@@ -30,22 +25,21 @@
 --   - Changing any control restyles the open player live: every one of
 --     these controls writes through ns.Themes.Set()/Apply(), which
 --     already notifies every subscriber (UI/Player.lua's own
---     ns.Themes.Subscribe(FullRefresh), Task 4) -- this file is wiring,
---     not inventing, exactly as the brief says.
+--     ns.Themes.Subscribe(FullRefresh)) -- this file is wiring
+--     only.
 --   - Import/export is a plain multi-line EditBox the user can paste into
 --     and copy from; ns.Themes.Deserialize's ok/err is surfaced verbatim,
 --     never swallowed, and a failed import never touches Current()
---     (already Deserialize's own guarantee, Task 2, closed).
+--     (already Deserialize's own guarantee).
 --
--- Token-kind table below is retyped from UI/Themes.lua's SCHEMA (Task 2,
--- closed) rather than read out of it: this file may not edit Themes.lua
--- to add a schema-introspection getter (this task's own file boundary),
--- and even if it could, a token's "kind" alone can't be recovered by
+-- Token-kind table below is retyped from UI/Themes.lua's SCHEMA rather
+-- than read out of it: Themes.lua has no schema-introspection getter,
+-- and even if it had one, a token's "kind" alone can't be recovered by
 -- inspecting a live value -- an enum and a resource-path string are both
 -- plain Lua strings at runtime, indistinguishable by shape. Same black-box
 -- precedent tests/themes_spec.lua and tests/player_spec.lua already use
--- for retyping another file's contract; see this file's own report for
--- the one-line fix needed if UI/Themes.lua's schema ever changes.
+-- for retyping another file's contract; update this table if
+-- UI/Themes.lua's schema ever changes.
 
 local _, ns = ...
 
@@ -191,10 +185,9 @@ end
 -- list and its detected selection are built from the same one list.
 local PRESET_NAMES = { "azeroth", "parchment", "minimal" }
 
--- Minor fix follow-on (whole-branch review, %.17g -> %.6g): UI/Themes.lua's
--- theme-string format now round-trips a colour through 6 significant
--- digits, not full double precision -- "lossless enough for 0..1 colour
--- components" (that fix's own words) means visually/functionally
+-- UI/Themes.lua's theme-string format round-trips a colour through 6
+-- significant digits (%.6g), not full double precision -- "lossless enough
+-- for 0..1 colour components" means visually/functionally
 -- identical, not bit-identical. DetectPresetName (below) compares a
 -- RESTORED theme's Current() against the literal preset tables to decide
 -- which preset the dropdown should claim -- an exact `==` would make
@@ -230,15 +223,15 @@ end
 -- ns.Settings.DetectPresetName(current, presets) -> name | nil
 --
 -- Derives "which preset is this?" from the actual resolved token values
--- instead of from a separately-tracked name -- the fix for a review-
--- caught bug: a module-local `Settings_.currentPresetName` cache was
+-- instead of from a separately-tracked name -- the fix for a
+-- bug: a module-local `Settings_.currentPresetName` cache was
 -- updated only by the preset dropdown's own setValue and by the Reset
 -- button, never by RestoreSavedTheme() (which restores through
 -- ns.Themes.Deserialize and has no reason to know about a
 -- Settings-panel-only cache) -- so after any relog once the theme had
 -- been changed, the dropdown kept reporting "Azeroth" while the player
 -- rendered correctly as whatever was actually restored. The narrower
--- case this file's own self-review caught (an import that happens to
+-- case (an import that happens to
 -- exactly match a preset) was never handled either, for the identical
 -- reason. Comparing against the live values instead means there is no
 -- cache to go stale: whatever actually produced `current` -- Apply(),
@@ -273,8 +266,8 @@ end
 -- ============================================================================
 -- Colour <-> hex bridge for Settings.CreateColorSwatch.
 --
--- VERIFIED beyond the facts sheet's own section D (which names
--- CreateColorSwatch but not its value format): direct source read, same
+-- Verified by direct source read (CreateColorSwatch's value format is
+-- not documented elsewhere), same
 -- pin (9dc84f0d3b, 1.60.1.70862), of
 -- Blizzard_Settings_Shared/Blizzard_SettingControls.lua's
 -- SettingsColorSwatchMixin:SetValue -- `CreateColorFromHexString(value)` --
@@ -334,9 +327,8 @@ end
 -- ADDON_LOADED handler before this file's Register() ever runs).
 --
 -- UI/Themes.lua itself keeps the active preset/overrides purely in
--- memory -- nothing restores it across a /reload or relog today (Task 2
--- never wired that; it is orthogonal to its own brief, which is about
--- validating a theme string, not persisting one). The WoWifyThemes
+-- memory -- nothing restores it across a /reload or relog today (that
+-- file validates a theme string but does not persist one). The WoWifyThemes
 -- SavedVariable exists for exactly this and nothing else in the addon
 -- reads or writes it, so this file owns it: one serialized theme string,
 -- written after every settings-driven change, restored once at load.
@@ -374,10 +366,9 @@ local function PersistTheme()
     end
 end
 
--- C2 fix (whole-branch review): exposed so UI/QuickMenu.lua's theme buttons
--- can persist too. The quick menu is the PRIMARY theme switcher
--- (docs/testing/2026-11-22-final-pass.md step 3 sends the user there, not
--- to the Settings panel) -- before this, only the Settings panel's own
+-- Exposed so UI/QuickMenu.lua's theme buttons can persist too. The quick menu
+-- is the PRIMARY theme switcher (users are sent there, not to the Settings
+-- panel). Before this, only the Settings panel's own
 -- controls (the per-token editor, the preset dropdown, import, Reset) ever
 -- called PersistTheme, so a theme picked from the quick menu rendered
 -- correctly all session but silently reverted to whatever was last
@@ -406,7 +397,7 @@ end
 -- ============================================================================
 -- The theme editor: builds one Settings control per BuildThemeControlSpecs()
 -- entry, each writing straight through ns.Themes.Set()/Apply() (which
--- already notifies every subscriber -- Task 4's UI/Player.lua restyles
+-- already notifies every subscriber -- UI/Player.lua restyles
 -- the open player on every one of these, no /reload).
 -- ============================================================================
 
@@ -415,7 +406,7 @@ end
 -- this file's own presentational choice, chosen generously enough that
 -- every preset's current value sits comfortably inside its own token's
 -- range.
--- I4 fix (whole-branch review): panelInset/spacing/padding's minima used to
+-- panelInset/spacing/padding's minima used to
 -- be 0, but UI/Themes.lua's ValidateSize requires strictly > 0 (that file's
 -- own schema comment: "size ... a positive number, never 0 or negative").
 -- Dragging any of these three sliders all the way down produced a value
@@ -431,7 +422,7 @@ end
 -- theme string, a future caller) rather than special-casing three tokens
 -- inside a schema-wide validator.
 local SIZE_SLIDER_RANGES = {
-    -- Task 8 (D1 fix): Azeroth's own panelInset default is now 24 (tuned to
+    -- Azeroth's own panelInset default is 24 (tuned to
     -- clear the Dialog nineslice's real corner-art footprint, see
     -- UI/Themes.lua's own comment) -- max raised from 24 to 32 so the
     -- slider has headroom above the shipped default instead of pegging a
@@ -445,8 +436,8 @@ local SIZE_SLIDER_RANGES = {
 }
 
 -- Not part of the documented ns.Settings interface -- exposed solely so
--- tests/settings_spec.lua can pin I4 (every size-token slider's minimum
--- stays inside ValidateSize's own > 0 floor) and I8 (TOKEN_KINDS's key set
+-- tests/settings_spec.lua can pin that every size-token slider's minimum
+-- stays inside ValidateSize's own > 0 floor and that TOKEN_KINDS's key set
 -- never silently drifts from UI/Themes.lua's real schema) without this file
 -- growing a getter it has no other use for. Same test-only-exposure
 -- precedent as UI/Themes.lua's own Themes._internal and UI/Player.lua's
@@ -565,7 +556,7 @@ local PRESET_LABEL_KEYS = {
     minimal = "WOWIFY_SETTINGS_PRESET_MINIMAL",
 }
 
--- I7 fix (whole-branch review): Settings_.DetectPresetName returns nil by
+-- Settings_.DetectPresetName returns nil by
 -- design after any one-off token edit (pinned by
 -- tests/settings_spec.lua's own "DetectPresetName returns nil... after a
 -- one-off token edit" test) -- but a Settings dropdown has no option whose
@@ -627,8 +618,7 @@ end
 local IMPORT_EXPORT_BOX_HEIGHT = 120
 
 -- A plain multi-line EditBox inside its own canvas subcategory
--- (Settings.RegisterCanvasLayoutSubcategory -- facts sheet section D,
--- row 3's sibling). No native Settings control for free text exists in
+-- (Settings.RegisterCanvasLayoutSubcategory). No native Settings control for free text exists in
 -- the verified surface (CLAUDE.md: never guess one), so import/export
 -- gets its own small canvas frame instead of fighting the vertical-layout
 -- controls for a shape they don't have. EditBox:SetMultiLine/:SetAutoFocus
@@ -682,7 +672,7 @@ local function BuildImportExportCanvas()
             status:SetTextColor(0.4, 1, 0.4)
             status:SetText(ns.L.WOWIFY_SETTINGS_IMPORT_SUCCESS)
         else
-            -- Surfaced verbatim, per the brief: never fail silently.
+            -- Surfaced verbatim: never fail silently.
             status:SetTextColor(1, 0.4, 0.4)
             status:SetText(result)
         end
@@ -711,7 +701,7 @@ local LAYOUT_LABEL_KEYS = {
 }
 
 local function RegisterGeneralSection(category)
-    -- Layout -- ns.Player.GetLayout/SetLayout are both public (Task 4),
+    -- Layout -- ns.Player.GetLayout/SetLayout are both public,
     -- plain functions (not `:`-methods), so they can be passed straight
     -- through as getValue/setValue.
     local layoutSetting = Settings.RegisterProxySetting(
@@ -732,8 +722,7 @@ local function RegisterGeneralSection(category)
         ns.Player.IsLocked(), ns.Player.IsLocked, ns.Player.Lock)
     Settings.CreateCheckbox(category, lockSetting, ns.L.WOWIFY_SETTINGS_GENERAL_LOCK_TOOLTIP)
 
-    -- Scale -- Task 7: UI/Player.lua now exposes ns.Player.GetScale/SetScale
-    -- (the gap Task 6 flagged: it had no frame accessor of its own yet),
+    -- Scale -- UI/Player.lua exposes ns.Player.GetScale/SetScale,
     -- same "public, plain function" fit as Layout/Lock immediately above --
     -- this slider now applies live via Frame:SetScale, not just persists.
     local scaleSetting = Settings.RegisterProxySetting(
@@ -742,8 +731,7 @@ local function RegisterGeneralSection(category)
     local scaleOptions = Settings.CreateSliderOptions(0.5, 1.5, 0.05)
     Settings.CreateSlider(category, scaleSetting, scaleOptions, ns.L.WOWIFY_SETTINGS_GENERAL_SCALE_TOOLTIP)
 
-    -- Show when disconnected -- real behaviour, wired from Core.lua (this
-    -- task's own file) via an ns.State.Subscribe("connected", ...) hook:
+    -- Show when disconnected -- real behaviour, wired from Core.lua via an ns.State.Subscribe("connected", ...) hook:
     -- when this is OFF and the connection drops while the player is
     -- shown, Core.lua calls the public ns.Player.Hide(). Persisted here;
     -- behaviour lives in Core.lua, not duplicated.
@@ -761,8 +749,8 @@ local function RegisterGeneralSection(category)
     Settings.CreateCheckbox(category, showDisconnectedSetting, ns.L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED_TOOLTIP)
 end
 
--- Lyrics section: persists ns.db.lyricsEnabled. Task 7: UI/Panes/Lyrics.lua
--- now reads this field itself (LyricsEnabled(), gating both its
+-- Lyrics section: persists ns.db.lyricsEnabled. UI/Panes/Lyrics.lua
+-- reads this field itself (LyricsEnabled(), gating both its
 -- EmptyMessageKey/ShouldTick pure decisions) -- this control's own
 -- getValue/setValue stay a direct ns.db read/write (not a ns.Panes.Lyrics
 -- accessor) because that pane is one of several lazily-built children of
@@ -788,14 +776,12 @@ end
 -- on login and, when on, prints the same version/build line /wowify
 -- version already prints) + a reset button.
 --
--- The reset button goes beyond the facts sheet's own section D list (no
--- bare Settings.CreateButton exists at this pin -- VERIFIED by the same
--- complete `^function Settings\.` grep the facts sheet itself describes,
--- re-run this task against Blizzard_Settings.lua directly): built from
+-- The reset button goes beyond the plain Settings.Create* helpers (no
+-- bare Settings.CreateButton exists at this pin -- verified by a
+-- complete `^function Settings\.` grep of Blizzard_Settings.lua): built from
 -- Settings.CreateElementInitializer("SettingButtonControlTemplate", data)
--- + Settings.RegisterInitializer(category, initializer) -- both of those
--- ARE in the facts sheet's own list (RegisterInitializer isn't named
--- there either, verified the same way) -- with `data` shaped exactly how
+-- + Settings.RegisterInitializer(category, initializer) (neither is a
+-- plain helper either, verified the same way) -- with `data` shaped exactly how
 -- Blizzard_SettingControls.lua's own (file-local, unreachable)
 -- CreateSettingsButtonInitializer builds it, confirmed by reading
 -- SettingsButtonControlMixin:Init directly: {name, buttonText,
@@ -831,7 +817,7 @@ local function RegisterAdvancedSection(subcategory)
                 PersistTheme()
                 ns.Player.SetLayout("standard")
                 ns.Player.Lock(false)
-                -- Task 7: SetScale(nil) resolves to its own DEFAULT_SCALE
+                -- SetScale(nil) resolves to its own DEFAULT_SCALE
                 -- and reapplies it live via Frame:SetScale if the panel
                 -- already exists, rather than only clearing ns.db.scale
                 -- and leaving a currently-open player at its old size
@@ -855,7 +841,7 @@ end
 local registered = false
 
 -- Guarded: every function this needs, by name, before touching any of
--- them -- CLAUDE.md / the plan's Global Constraints: "never guess an
+-- them -- CLAUDE.md: "never guess an
 -- older API when a modern one is absent, degrade visibly instead."
 local function HasModernSettingsAPI()
     return Settings ~= nil
@@ -919,7 +905,7 @@ function Settings_.Register()
 end
 
 -- ns.Settings.Open() -- never caches the numeric category id; reads
--- category:GetID() fresh every call, per the brief.
+-- category:GetID() fresh every call.
 function Settings_.Open()
     if not (registered and Settings_.category and Settings.OpenToCategory) then
         print(ns.L.WOWIFY_SETTINGS_UNAVAILABLE)

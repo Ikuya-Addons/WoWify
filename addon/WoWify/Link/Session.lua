@@ -24,8 +24,7 @@ local _, ns = ...
 -- HEARTBEAT + 2 s (at most one per HEARTBEAT). The same nonce is re-adopted
 -- without forgetting the slots already answered.
 --
--- SLOTS ARE A COUNTER, NEVER A CLOCK. A request names slot = previous slot + 1
--- (docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md). The
+-- SLOTS ARE A COUNTER, NEVER A CLOCK. A request names slot = previous slot + 1. The
 -- addon's clock is not the machine's (it differs by about 15 s and the
 -- difference is not constant), so no slot number may be derived from any time
 -- source, on either side. A slot is single use for the whole CLIENT session,
@@ -459,7 +458,7 @@ local function CadenceTick()
 end
 
 -- THE ANSWER HANDLER. Session owns Reader's single answer slot and fans out
--- to Ingest (Ruling 30), because this is the only place that can see both the
+-- to Ingest, because this is the only place that can see both the
 -- generation an answer came from and how many generations it spans.
 --
 -- `frame` is nil for a no-change answer (the companion's doorbell: nothing

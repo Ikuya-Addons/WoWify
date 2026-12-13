@@ -1,13 +1,13 @@
--- tests/panes_spec.lua -- spec for the two pure helpers Task 5's brief
--- pins down: ns.Panes.List.RowCount (addon/WoWify/UI/Panes/List.lua) and
+-- tests/panes_spec.lua -- spec for the two pure helpers
+-- pinned down here: ns.Panes.List.RowCount (addon/WoWify/UI/Panes/List.lua) and
 -- ns.Panes.Lyrics.LineAt (addon/WoWify/UI/Panes/Lyrics.lua). Run by
 -- tests/run.lua under tools/test.ps1.
 --
 -- Frame assembly (ns.Tabs.Create, ns.Panes.List.Create, ns.Panes.Lyrics.Create
 -- and everything they build -- ScrollBox, DataProvider, FontStrings, the tab
 -- strip's own buttons) needs a real client and is checked in the UIForever
--- simulator instead, the same split every earlier UI task in this plan
--- already established (see UI/Panes/List.lua's own header comment for the
+-- simulator instead, the same split every other UI file
+-- already uses (see UI/Panes/List.lua's own header comment for the
 -- precedent list). Neither RowCount nor LineAt touches a single WoW API --
 -- both are plain table/number logic -- so loading either file under the
 -- headless Lua 5.1 stub and calling only these two functions is safe even
@@ -58,8 +58,8 @@ test("the list reports the right row count for a data array", function()
     assertEqual(isEmpty, false, "a non-empty array must not be reported as the empty state")
 end)
 
--- A 200-row array specifically, matching the brief's own simulator-check
--- scale ("a 200-row playlist for scrolling") -- proves the pure counting
+-- A 200-row array specifically, matching the simulator-check
+-- scale (a 200-row playlist for scrolling) -- proves the pure counting
 -- logic itself scales to that size even though the actual scrolling
 -- mechanics can only be checked in the simulator.
 test("the list reports the right row count for a 200-row data array", function()
@@ -76,8 +76,8 @@ test("the list reports the right row count for a 200-row data array", function()
     assertEqual(isEmpty, false, "a 200-row array must not be reported as the empty state")
 end)
 
--- Task brief, pinned verbatim: "an empty data array yields the empty
--- state, not zero rows silently" -- isEmpty must come back explicitly
+-- Pinned: an empty data array yields the empty
+-- state, not zero rows silently -- isEmpty must come back explicitly
 -- true, not just inferable from count == 0.
 test("an empty data array yields the empty state, not zero rows silently", function()
     local List = FreshList()
@@ -88,7 +88,7 @@ test("an empty data array yields the empty state, not zero rows silently", funct
     assertEqual(isEmpty, true, "an empty array must explicitly report the empty state")
 end)
 
--- Review Focus 2's own spirit, extended to this pane: "no data source at
+-- The same principle, extended to this pane: "no data source at
 -- all" (nil, not even an empty table) must behave exactly like an empty
 -- array, never error.
 test("a nil data value yields the empty state without erroring", function()
@@ -203,7 +203,7 @@ test("BindButtonToList is not a first bind the second time the SAME pane claims 
         "a field the SAME pane's own renderRow re-showed must survive a repeat, non-first bind")
 end)
 
--- The exact bug this task's review found: a button handed between two
+-- The exact bug: a button handed between two
 -- DIFFERENT ns.Panes.List.Create instances (Playlists and Queue, in
 -- Player.lua) must never show one pane's stale field underneath the
 -- other's -- with no Lua error, since nothing here crashes.
@@ -253,7 +253,7 @@ test("lyric line selection picks the last line whose time <= position", function
     assertEqual(Lyrics.LineAt(lines, 999), 4, "position past the last line still selects the last line")
 end)
 
--- Task brief, pinned verbatim: "before the first line selects nothing, not line 1."
+-- Pinned: before the first line selects nothing, not line 1.
 test("lyric selection before the first line selects nothing, not line 1", function()
     local Lyrics = FreshLyrics()
     -- A sync track whose first line doesn't start at time 0 (an intro).
@@ -267,7 +267,7 @@ test("lyric selection before the first line selects nothing, not line 1", functi
     assertEqual(Lyrics.LineAt(lines, 5), 1, "position exactly at the first line's time selects it")
 end)
 
--- Task brief, pinned verbatim: "with no lyrics returns nil without erroring."
+-- Pinned: with no lyrics returns nil without erroring.
 test("lyric selection with no lyrics returns nil without erroring", function()
     local Lyrics = FreshLyrics()
 
@@ -295,7 +295,7 @@ end)
 -- ============================================================================
 -- ns.Panes.Lyrics.EmptyMessageKey
 --
--- Task 7 (carried-over item 1): the "Enable lyrics" checkbox's real
+-- The "Enable lyrics" checkbox's real
 -- consumer. Disabled must win over "no lyrics for this track" -- a
 -- disabled pane says so even when the current track genuinely has lines.
 -- ============================================================================
@@ -326,8 +326,8 @@ end)
 -- ============================================================================
 -- ns.Panes.Lyrics.ShouldTick
 --
--- Task 7: the ticker lifecycle's four gating conditions (lyricsEnabled is
--- this task's own new one), each pinned independently so a future change
+-- The ticker lifecycle's four gating conditions (lyricsEnabled is
+-- one of them), each pinned independently so a future change
 -- to one can't silently loosen the others.
 -- ============================================================================
 

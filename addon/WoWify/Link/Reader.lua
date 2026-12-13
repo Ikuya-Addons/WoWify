@@ -1,7 +1,6 @@
 local _, ns = ...
 
 -- Turns answered slots back into frames.
--- Design: docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md.
 --
 -- A SLOT is a placeholder file linkdata\s<NNNNN>.ttf that exists (empty) when
 -- the UI loads. The companion answers a request by replacing the slot it names

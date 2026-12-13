@@ -1,16 +1,16 @@
 -- tests/player_spec.lua -- spec for addon/WoWify/UI/Player.lua, run by
--- tests/run.lua under tools/test.ps1. Pins down the Task 4 brief's two
+-- tests/run.lua under tools/test.ps1. Pins down the two
 -- pure, headlessly-testable functions: ns.Player.ClampToScreen and
 -- ns.Player.ComputeControlState. Frame assembly (EnsureBuilt/ApplyLayout/
 -- RenderSnapshot and everything Show/Hide/SetLayout/Lock touch) needs a
 -- real client and is checked in the UIForever simulator instead, same
--- split tests/widgets_spec.lua already established for Task 3.
+-- split tests/widgets_spec.lua already uses.
 --
--- Review Focus coverage pinned to this task: RF1 (a 200-character title
--- must not move the control row), RF2 (no data source at all disables
+-- Coverage pinned here: no data source at all disables
 -- every control; a single false capability flag disables only its own
--- control), RF3 (an off-screen or nil/zero saved position is clamped or
--- centred).
+-- control; an off-screen or nil/zero saved position is clamped or
+-- centred. (That a 200-character title must not move the control row is a
+-- rendering fact checked in the simulator, not here -- see the note below.)
 
 -- Loads a brand-new copy of Player.lua into a brand-new namespace table,
 -- same FreshThemes/FreshState/FreshWidgets pattern as the other UI specs
@@ -42,7 +42,7 @@ end
 -- frame assembly needs a real client, see this file's own header
 -- comment), so these specs exercise ONLY the ns.db persistence half of
 -- SetScale/GetScale, not the panel:SetScale(...) live-apply half (that
--- half is checked in the UIForever simulator per the task report).
+-- half is checked in the UIForever simulator).
 local function FreshPlayerWithDB()
     local ns = {}
 
@@ -119,7 +119,6 @@ test("ClampToScreen leaves an on-screen position untouched", function()
     assertClose(y, -50, "an on-screen y should be returned unchanged")
 end)
 
--- Review Focus 3.
 test("ClampToScreen pulls a frame back when saved coords are off the right edge", function()
     local Player = FreshPlayer()
 
@@ -131,7 +130,7 @@ test("ClampToScreen pulls a frame back when saved coords are off the right edge"
     assertClose(y, -50, "the untouched axis should be left alone")
 end)
 
--- Review Focus 3: the same off-screen pull-back, but on the vertical axis
+-- The same off-screen pull-back, but on the vertical axis
 -- and from BELOW the bottom edge, to prove both axes clamp independently.
 test("ClampToScreen pulls a frame back when saved coords are off the bottom edge", function()
     local Player = FreshPlayer()
@@ -144,7 +143,6 @@ test("ClampToScreen pulls a frame back when saved coords are off the bottom edge
     assertClose(y, 0, "y should be pulled back to the screen's bottom edge (BOTTOMLEFT's own y=0)")
 end)
 
--- Review Focus 3.
 test("ClampToScreen handles a frame larger than the screen without inverting", function()
     local Player = FreshPlayer()
 
@@ -160,7 +158,6 @@ test("ClampToScreen handles a frame larger than the screen without inverting", f
     assertClose(y, 0, "the untouched axis should be left alone")
 end)
 
--- Review Focus 3.
 test("ClampToScreen survives a nil saved position by centring", function()
     local Player = FreshPlayer()
 
@@ -170,7 +167,7 @@ test("ClampToScreen survives a nil saved position by centring", function()
     assertClose(y, 0, "a never-saved position should centre the frame (CENTER/CENTER offset 0,0)")
 end)
 
--- Review Focus 3: a LITERAL (0, 0) saved pair, under an anchor pair where
+-- A LITERAL (0, 0) saved pair, under an anchor pair where
 -- (0, 0) does NOT already mean "centred" (TOPLEFT/TOPLEFT's origin is the
 -- screen's top-left corner), must still centre -- proving this is real
 -- nil-or-zero handling, not just nil defaulting to an anchor-specific zero.
@@ -196,7 +193,7 @@ end)
 -- ============================================================================
 -- ClampToScreenAtScale
 --
--- Fix round 1 (controller-caught): ClampToScreen alone is only correct at
+-- ClampToScreen alone is only correct at
 -- scale 1 -- a non-1 Frame:SetScale both grows the panel's real on-screen
 -- footprint beyond what GetWidth()/GetHeight() report AND (per Blizzard's
 -- own documented SetPoint behaviour) scales the anchor offset itself, since
@@ -243,7 +240,7 @@ test("ClampToScreenAtScale treats a nil, zero or negative scale as 1", function(
     end
 end)
 
--- The coordinator's own pinned case: a position valid at scale 1.0 must be
+-- The pinned case: a position valid at scale 1.0 must be
 -- pulled back at scale 1.5, because the frame's real on-screen footprint
 -- grew even though frameW/frameH (what GetWidth/GetHeight report) did not.
 test("a position valid at scale 1.0 is pulled back at scale 1.5 so the scaled footprint stays on screen", function()
@@ -280,14 +277,13 @@ test("a position valid at scale 1.0 is pulled back at scale 1.5 so the scaled fo
     assert(bottomBelowScreenTop <= SCALE_TEST_SCREEN_H + 1e-6,
         "the scaled footprint's bottom edge must not overflow the screen height")
 
-    -- Concrete pinned values (see this test file's own derivation in the
-    -- fix-round report): the 450px-wide scaled footprint is pulled back so
+    -- Concrete pinned values: the 450px-wide scaled footprint is pulled back so
     -- its right edge sits exactly at the screen's right edge.
     assertClose(onScreenRight, SCALE_TEST_SCREEN_W, "the pulled-back right edge should sit exactly on screen")
     assertClose(rawX, 980, "the raw x SetPoint receives should be the clamped screen position divided by scale")
 end)
 
--- Ordering regression: this is exactly the bug the fix round addressed --
+-- Ordering regression: this is exactly the bug the scale-aware clamp addresses --
 -- clamping as if scale were still 1 (the OLD order: clamp, THEN apply scale
 -- with no re-clamp) leaves the frame hanging off screen the moment a non-1
 -- scale renders; clamping with the scale already known (ClampToScreenAtScale,
@@ -337,7 +333,6 @@ end)
 -- ComputeControlState
 -- ============================================================================
 
--- Review Focus 2.
 test("render state for a disconnected store disables every transport control", function()
     local Player = FreshPlayer()
     local state = Player.ComputeControlState(DisconnectedSnapshot())
@@ -349,7 +344,6 @@ test("render state for a disconnected store disables every transport control", f
     end
 end)
 
--- Review Focus 2.
 test("render state for a connected store with canNext=false disables only next", function()
     local Player = FreshPlayer()
     local snapshot = ConnectedSnapshot({ canNext = false })
@@ -483,7 +477,7 @@ test("ComputeControlState never errors on a nil snapshot", function()
     assertEqual(state.play.enabled, false, "a nil snapshot should behave like a disconnected one")
 end)
 
--- Carried-over Task 4 review fix (item 3), pinned down by Task 5: a disconnected
+-- A disconnected
 -- snapshot must force play/shuffle/like/repeatMode's `active` to false even if those
 -- flags are still true in the snapshot. Inert with today's ns.Fixture (Fixture.Stop()
 -- always runs ns.State.Reset() first, which clears these before connected ever goes
@@ -506,19 +500,16 @@ test("ComputeControlState forces play, shuffle, like and repeatMode inactive whi
     assertEqual(state.repeatMode.active, false, "repeatMode must not read active while disconnected")
 end)
 
--- I10 fix (whole-branch review, "Review Focus 1's player-side test is a
--- tautology"): this file used to carry a test here comparing
+-- This file deliberately has no test comparing
 -- ComputeControlState's output for a short vs. a 200-character title.
--- That assertion was true but vacuous -- ComputeControlState (above) never
+-- That assertion would be true but vacuous -- ComputeControlState (above) never
 -- reads snapshot.title/artist/album at all (see its own doc comment), so
 -- NO title, let alone a 200-character one, could ever change what it
--- returns. The test could not fail short of deleting code, so it implied
--- coverage of Review Focus 1 ("a 200-character title does not move the
--- control row") that it never actually provided -- a plan defect (Task 4
--- pinned the check to a function it had defined as title-blind), not an
--- implementation bug.
+-- returns. Such a test could not fail short of deleting code, so it would imply
+-- coverage of "a 200-character title does not move the
+-- control row" that it never actually provided.
 --
--- The REAL risk Review Focus 1 cares about lives entirely in
+-- The REAL risk lives entirely in
 -- UI/Widgets.lua's rendering path: CreateLabel:SetTextTruncated calls
 -- self:GetWidth() on a label that UI/Player.lua's ApplyLayout anchored
 -- microseconds earlier in the SAME pass -- if GetWidth() returns 0 or a
@@ -526,14 +517,13 @@ end)
 -- the title overflows uncut. That depends on the real client's frame
 -- layout timing and cannot be exercised by a headless stub (tests/wowstub.lua
 -- does not model GetWidth at all -- see UI/Widgets.lua's own "frame
--- assembly... checked in the UIForever simulator instead" split). Deleted
--- rather than rewritten into something equally hollow; the actual check is
--- now a named step in docs/testing/2026-11-22-final-pass.md (a
--- 200-character CJK title in all three layouts).
+-- assembly... checked in the UIForever simulator instead" split). The
+-- actual check is a manual simulator step: a
+-- 200-character CJK title in all three layouts.
 
 -- ============================================================================
--- SetScale / GetScale -- Task 7 (carried-over item 1): Settings.lua's
--- Scale slider persisted to ns.db.scale since Task 6 but had no consumer.
+-- SetScale / GetScale: Settings.lua's
+-- Scale slider persists to ns.db.scale.
 -- These pin the ns.db persistence half (see FreshPlayerWithDB's own
 -- comment for why panel:SetScale's live-apply half is NOT covered here).
 -- ============================================================================

@@ -1,8 +1,8 @@
 -- tests/quickmenu_spec.lua -- spec for addon/WoWify/UI/QuickMenu.lua, run
 -- by tests/run.lua under tools/test.ps1.
 --
--- Pins the C2 fix from the whole-branch review: "a theme chosen from the
--- quick menu is silently discarded on /reload." UI/QuickMenu.lua's
+-- Pins that "a theme chosen from the
+-- quick menu is silently discarded on /reload" no longer happens. UI/QuickMenu.lua's
 -- Generator builds the menu through MenuUtil.CreateButton/CreateRadio/
 -- CreateCheckbox -- real WoW globals this harness does not stub -- but
 -- Generator itself is a plain Lua function that only NEEDS those three to
@@ -132,14 +132,14 @@ test("clicking a preset in the quick menu applies it immediately, same as before
     Restore()
 end)
 
--- The actual C2 regression: apply-via-quick-menu used to call
+-- The actual regression: apply-via-quick-menu used to call
 -- ns.Themes.Apply(name) with no persistence at all -- PersistTheme lived
 -- only in Settings.lua, called from the settings controls, the dropdown,
 -- import and Reset, never from here. RestoreSavedTheme (what every real
 -- /reload runs) then restored the last PERSISTED string, which the quick
 -- menu's own click never wrote -- so a theme picked from the player's own
--- right-click menu, the PRIMARY theme switcher per
--- docs/testing/2026-11-22-final-pass.md step 3, silently reverted on the
+-- right-click menu, the PRIMARY theme switcher,
+-- silently reverted on the
 -- next /reload.
 test("applying a theme from the quick menu persists it, and survives a simulated /reload", function()
     local QuickMenu, ns = FreshQuickMenu()

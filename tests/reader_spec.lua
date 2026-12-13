@@ -1,7 +1,7 @@
 -- tests/reader_spec.lua -- spec for addon/WoWify/Link/Reader.lua.
 -- The real Probe runs against the font model in tests/wowstub.lua, so a test
 -- "companion" answers by putting a slot body into a font file, as the real one
--- does (docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md).
+-- does.
 
 local DIR = "Interface\\AddOns\\WoWify\\linkdata\\"
 local NONCE = "0badcafe"

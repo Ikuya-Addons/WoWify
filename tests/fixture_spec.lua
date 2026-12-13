@@ -1,6 +1,6 @@
 -- tests/fixture_spec.lua -- spec for addon/WoWify/Fixture.lua, run by
--- tests/run.lua under tools/test.ps1. Carried over from Task 1/2 (the Task
--- 3 brief's "do these too" list): Fixture.lua shipped without a pinning
+-- tests/run.lua under tools/test.ps1. Fixture.lua originally shipped
+-- without a pinning
 -- test for Start/Stop/IsRunning, and specifically for the no-leaked-ticker
 -- guard its Start() already has (`if ticker then return end`) -- this file
 -- is that missing coverage, not a behaviour change.
@@ -124,12 +124,12 @@ test("Start twice does not leak a second ticker or reset progress", function()
     assertEqual(State.Get().connected, false, "Stop should leave the store disconnected even after a redundant Start")
 end)
 
--- I3. The fixture wrote connected = true and ticked positionAt every second,
+-- The fixture wrote connected = true and ticked positionAt every second,
 -- which forged BOTH of the link's liveness signals: `/wowify demo` silenced
 -- the uplink for the whole client session (Strip's announce loop is driven by
 -- `connected`), defeated the staleness timeout, and left `/wowify debug`
 -- reporting connected=true with no companion. A user who ran demo to look at
--- the themes could never connect again without /reload. Ruling 31: demo mode
+-- the themes could never connect again without /reload. Demo mode
 -- and the link are mutually exclusive.
 test("starting demo stops a running link, and leaving demo restores it", function()
     local Fixture, State, ns = FreshFixture()

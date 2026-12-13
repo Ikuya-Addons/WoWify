@@ -1,19 +1,19 @@
 -- UI/Panes/Lyrics.lua -- the Lyrics tab pane for the expanded layout's tab
--- strip (Task 5 brief). Centred lines, the current line highlighted in
+-- strip. Centred lines, the current line highlighted in
 -- textAccent, advancing in time with ns.State.EffectivePosition() on a
 -- C_Timer ticker that runs ONLY while this pane is visible AND the track
 -- is playing -- never otherwise, and it stops the instant either stops
--- being true (the brief's own two conditions, both re-checked on every
+-- being true (both conditions re-checked on every
 -- relevant event below, not just checked once).
 --
 -- The line-selection DECISION is kept in one pure function,
 -- ns.Panes.Lyrics.LineAt(lines, position), so it is testable headlessly
--- (tests/panes_spec.lua) without a client -- the same split every earlier
--- UI task already established (see UI/Panes/List.lua's own header comment
+-- (tests/panes_spec.lua) without a client -- the same split every other
+-- UI file already uses (see UI/Panes/List.lua's own header comment
 -- for the precedent list).
 --
 -- A real companion-backed timestamped-lyrics source does not exist yet,
--- but Fixture.lua (Task 7: carried-over item 2) now reports genuine
+-- but Fixture.lua now reports genuine
 -- per-line timestamps for all three of its fake tracks, spread across
 -- each track's own duration -- so the ticker, LineAt, and the visible
 -- highlighted line all genuinely advance during a demo, not just
@@ -23,11 +23,11 @@
 -- timing data, still renders correctly instead of erroring) -- see
 -- NormalizeLines below. A table is assumed to already be in the real
 -- {time, text} shape, so a future companion that reports real lines needs
--- no change here at all, matching design 4.0's "a data source swapped
+-- no change here at all, matching the principle "a data source swapped
 -- behind State.lua, not a UI change." nil (the disconnected default) is no
 -- lyrics.
 --
--- Task 7 (carried-over item 1): Settings.lua's "Enable lyrics" checkbox
+-- Settings.lua's "Enable lyrics" checkbox
 -- (ns.db.lyricsEnabled, default true when ns.db itself or the field is
 -- unset -- same "missing means on" convention Settings.lua's own
 -- showWhenDisconnected/debug checkboxes already use) now has a real
@@ -69,7 +69,7 @@ local Lyrics = Panes.Lyrics
 -- Returns nil, without erroring, for every "nothing to select" case: no
 -- lines at all (nil or an empty table), no position to compare against
 -- (nil -- e.g. a disconnected store, which reports no position), or a
--- position before the very first line's time (the task's own pinned
+-- position before the very first line's time (the pinned
 -- distinction: "selects nothing, not line 1" -- a lyric line genuinely has
 -- not started yet, so highlighting the first one anyway would be a lie).
 function Lyrics.LineAt(lines, position)
@@ -109,7 +109,7 @@ end
 --
 -- Pure: every gating condition the real ticker lifecycle (RefreshTickerState,
 -- below) must satisfy before a C_Timer.NewTicker is allowed to exist, pulled
--- out of that function so each one -- including this task's own new
+-- out of that function so each one -- including the
 -- lyricsEnabled gate -- is independently testable without a client. All
 -- four must be true; any single false means no ticker (and an existing one
 -- must stop).
@@ -130,7 +130,7 @@ end
 
 -- ============================================================================
 -- Frame assembly (never exercised by the headless harness; verified in the
--- UIForever simulator per the task report)
+-- UIForever simulator)
 -- ============================================================================
 
 local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/below it.
@@ -153,7 +153,7 @@ function Lyrics.Create(parent)
     for i = 1, VISIBLE_SLOTS do
         local fs = frame:CreateFontString(nil, "OVERLAY")
         -- Placeholder font immediately on creation, before anything else
-        -- touches it -- Task 3's own hard-won fix (UI/Widgets.lua's
+        -- touches it (UI/Widgets.lua's
         -- SetPlaceholderFont comment): a freshly created FontString throws
         -- on :SetText() if no font was ever set, and the real font below
         -- only gets applied inside ApplyStyle, which does not run until
@@ -236,7 +236,7 @@ function Lyrics.Create(parent)
     end
 
     -- "Runs only while the pane is visible AND the track is playing (AND
-    -- lyrics are enabled, Task 7's own added gate)": re-evaluated every
+    -- lyrics are enabled)": re-evaluated every
     -- time something that could change any part of that condition happens
     -- (State change, show, hide) -- never just decided once. frame:IsVisible()
     -- is the same effective, ancestor-aware check UI/Widgets.lua's
@@ -263,9 +263,9 @@ function Lyrics.Create(parent)
         Render()
     end)
 
-    -- I2 fix (whole-branch review), the identical latent bug List.lua's own
-    -- fix comment describes, immune here only by construction order: the
-    -- Lyrics pane is Task 5's tab strip's FIRST/default tab, so it has
+    -- The identical latent bug List.lua's own fix comment describes, immune
+    -- here only by construction order: the
+    -- Lyrics pane is the tab strip's FIRST/default tab, so it has
     -- always happened to build while the whole player window was still
     -- hidden (UI/Player.lua's EnsureBuilt, "build every child while
     -- hidden"), where this bootstrap was never needed. It was never

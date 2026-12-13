@@ -1,6 +1,6 @@
 -- UI/Themes.lua -- the theme token model: every colour, font, texture
 -- reference and inset the player UI renders with, resolved into one flat
--- table (ns.Themes.Current()) that Task 3's widgets read tokens from.
+-- table (ns.Themes.Current()) that UI/Widgets.lua reads tokens from.
 -- Deliberately pure logic like State.lua: no frames, no WoW API beyond
 -- what resolving a colour or a font path needs, so it loads and is fully
 -- exercised in the headless Lua 5.1 harness under tests/ (CLAUDE.md
@@ -32,8 +32,8 @@ local _, ns = ...
 
 -- ============================================================================
 -- Colour helpers -- used once, below, to build the preset tables from the
--- brief's hex values. "Convert the brief's hex values yourself and keep
--- full precision -- do not round to two decimals": dividing by 255 here
+-- hex values. Full precision is kept (no rounding to two decimals):
+-- dividing by 255 here
 -- keeps every bit of float precision; nothing downstream rounds it either.
 -- ============================================================================
 
@@ -53,14 +53,14 @@ local function Color(hex, alpha)
     }
 end
 
--- "top colour -> bottom colour", matching the mockups' linear-gradient(180deg, ...) direction
--- and the brief's "#1c2436 -> #0b0f18" notation.
+-- "top colour -> bottom colour", matching CSS linear-gradient(180deg, ...) direction
+-- and the "#1c2436 -> #0b0f18" notation.
 local function Gradient(hexFrom, hexTo, alpha)
     return { from = Color(hexFrom, alpha), to = Color(hexTo, alpha) }
 end
 
--- Minimal's single accent token defaults to the player's class colour (brief:
--- "a single accent token defaulting to the player's class colour") -- never
+-- Minimal's single accent token defaults to the player's class colour (a single accent
+-- token defaulting to the player's class colour) -- never
 -- Spotify green, which CLAUDE.md "What not to do" rules out as a default
 -- anywhere. UnitClass/RAID_CLASS_COLORS are real WoW globals this headless
 -- harness does not stub, so the whole lookup runs under one pcall: on any
@@ -85,9 +85,9 @@ local function ResolveClassAccent()
     return FALLBACK_ACCENT
 end
 
--- Minor fix (whole-branch review): "Minimal's class accent is resolved once
--- at file load and persisted account-wide, so saving Minimal on one class
--- and logging in another gives the wrong colour." The file-load-time bake
+-- Minimal's class accent is resolved once at file load and persisted
+-- account-wide, so saving Minimal on one class and logging in another would
+-- give the wrong colour. The file-load-time bake
 -- above (PRESETS.minimal, further down) is actually fine on its own --
 -- every login reloads this whole file fresh for whichever character just
 -- logged in, so it always starts out resolved for the RIGHT class. The
@@ -132,13 +132,12 @@ local function ClassDerivedValue(desc)
     return accent
 end
 
--- Safe, locale-correct font path for every preset. docs/research/
--- 2026-11-22-forever-ui-api.md ("Safe fallback font for non-Latin
--- locales", verified by direct source read of GameFonts.xml): Blizzard
+-- Safe, locale-correct font path for every preset (verified by direct
+-- source read of GameFonts.xml): Blizzard
 -- does not hardcode one font file -- it sets the global STANDARD_TEXT_FONT
 -- per GetLocale() at load (Fonts\2002.TTF for koKR, Fonts\FRIZQT__.TTF for
 -- enUS, etc). Hardcoding a Latin TTF path here would silently lose glyphs
--- for CJK/Cyrillic locales (Review Focus 1). STANDARD_TEXT_FONT is not
+-- for CJK/Cyrillic locales. STANDARD_TEXT_FONT is not
 -- stubbed by tests/wowstub.lua, so it reads as nil (never an error) under
 -- the headless harness and falls back to the literal enUS path below --
 -- deterministic in tests, locale-correct in game.
@@ -146,8 +145,7 @@ local function ResolveFontFace()
     return _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 end
 
--- Verified real statusbar fill texture (docs/research/2026-11-22-
--- forever-ui-api.md section B, "Status bar fill"): Interface\TargetingFrame\
+-- Verified real statusbar fill texture: Interface\TargetingFrame\
 -- UI-TargetingFrame-BarFill, the same file GameTooltip's own health bar
 -- uses on Forever. Used for every preset's barTexture, tinted per-theme by
 -- barFill -- deliberately not a guessed path like "WHITE8x8", which that
@@ -161,11 +159,11 @@ local BAR_TEXTURE = "Interface\\TargetingFrame\\UI-TargetingFrame-BarFill"
 local ENUM_PANEL_STYLE = { ["nineslice-dialog"] = true, ["nineslice-tooltip"] = true, backdrop = true, flat = true }
 local ENUM_HEADER_STYLE = { plate = true, bar = true, none = true }
 local ENUM_BUTTON_STYLE = { native = true, flat = true }
--- Divider rendering is binary for v1 -- every mockup that shows a divider
--- (tab strip underline, list-row separator) uses a plain 1px line in all
--- three themes; "none" is here for a future bare-bones theme. Task 3 can
--- use Blizzard's verified "Options_HorizontalDivider" atlas (same research
--- doc, section A) when dividerStyle == "line".
+-- Divider rendering is binary for v1 -- every divider
+-- (tab strip underline, list-row separator) is a plain 1px line in all
+-- three themes; "none" is here for a future bare-bones theme. Widgets can
+-- use Blizzard's verified "Options_HorizontalDivider" atlas when
+-- dividerStyle == "line".
 local ENUM_DIVIDER_STYLE = { line = true, none = true }
 
 local SCHEMA = {
@@ -210,26 +208,24 @@ end
 table.sort(TOKEN_ORDER)
 
 -- Layout metrics (spacing/padding/font sizes) are deliberately the same
--- across all three presets: these mockups share one set of layouts
--- (compact/standard/expanded) across every theme, and only the skin
+-- across all three presets: one set of layouts
+-- (compact/standard/expanded) is shared across every theme, and only the skin
 -- (colour, texture, panel/button/header style) changes between them. Px
--- values approximate docs/design/mockups/2026-11-21-v1-layouts-and-
--- themes.html's .std layout (title 15px, artist/body 12px, times/labels
+-- values follow the standard layout (title 15px, artist/body 12px, times/labels
 -- 10px).
 --
--- panelInset is the ONE exception, deliberately NOT in this shared table
--- (task 8, D1 fix): UI/Widgets.lua's CreatePanel insets a content region by
--- exactly this many pixels on every side, and the task brief's own words
--- are "the inset differs per panelStyle, so it belongs in the theme/widget
--- layer." A single shared value (6, the original guess here) visibly
+-- panelInset is the ONE exception, deliberately NOT in this shared table:
+-- UI/Widgets.lua's CreatePanel insets a content region by
+-- exactly this many pixels on every side, and the inset differs per
+-- panelStyle, so it belongs in the theme/widget
+-- layer. A single shared value (6, the original guess here) visibly
 -- undershot nineslice-dialog's real decorative border -- confirmed in the
--- UIForever simulator this task: with panelInset = 6, the volume row's
+-- UIForever simulator: with panelInset = 6, the volume row's
 -- "Vol"/percentage text and the elapsed-time label rendered partly UNDER
--- Azeroth's gold corner/edge art, the literal D1 bug this task exists to
--- fix. Each preset below now carries its own panelInset, sized to clear
+-- Azeroth's gold corner/edge art. Each preset below now carries its own panelInset, sized to clear
 -- that PRESET's own panelStyle's real border art (measured by increasing
 -- the value and re-screenshotting until the border no longer overlapped
--- any content -- see the task report for the before/after screenshots).
+-- any content).
 local LAYOUT = {
     spacing = 8,
     padding = 10,
@@ -247,16 +243,16 @@ local FONT_FACE = ResolveFontFace()
 local PRESETS = {}
 
 -- Azeroth -- the accepted default (CLAUDE.md: "Azeroth v3 is the default
--- look"). Every colour below is the brief's hex value verbatim, converted
+-- look"). Every colour below is the design's hex value verbatim, converted
 -- with Color()/Gradient() to keep full float precision. panelStyle
 -- "nineslice-dialog" matches Forever's native gold DialogTemplate corners
--- (docs/research/2026-11-22-forever-ui-api.md section A, "Dialog" /
--- UI-Frame-DiamondMetal-Corner* -- VERIFIED by source read, not guessed).
+-- ("Dialog" /
+-- UI-Frame-DiamondMetal-Corner* -- verified by source read, not guessed).
 --
--- Tokens the brief does not give an explicit value for (headerBorder,
--- buttonIconOn, barBorder) are derived from the ones it does, documented
--- at each assignment below; this is this task's own design-data call, not
--- a WoW API fact, so there is nothing to verify against the facts sheet.
+-- Tokens with no explicit design value (headerBorder,
+-- buttonIconOn, barBorder) are derived from the ones that have one, documented
+-- at each assignment below; this is a design-data call, not
+-- a WoW API fact, so there is nothing to verify.
 do
     local textAccent = Color("#ffd100")
 
@@ -266,7 +262,7 @@ do
         panelBorder = Color("#8f7640"),
         -- "Dialog"'s ornate gold CORNER art (the diamond-shaped corner
         -- ornaments) is visibly bigger than its plain edge strips --
-        -- measured in the UIForever simulator this task (D1 fix) across two
+        -- measured in the UIForever simulator across two
         -- rounds: 6px (this file's old shared LAYOUT.panelInset) left the
         -- volume row's "Vol"/percentage text sitting under the corner art;
         -- 16 cleared the plain left/right edges fine (the progress bar, well
@@ -280,7 +276,7 @@ do
         headerBg = Gradient("#1b2436", "#0d1220"),
         headerBorder = Color("#8f7640"), -- same gold rim as panelBorder; no separate value given.
 
-        textTitle = textAccent, -- brief: "textAccent/textTitle #ffd100" -- the same colour.
+        textTitle = textAccent, -- textAccent and textTitle are both #ffd100 -- the same colour.
         textBody = Color("#e4dcc6"),
         textMuted = Color("#9c9480"),
         textAccent = textAccent,
@@ -309,16 +305,13 @@ do
     }
 end
 
--- Parchment -- quest-log paper with dark red accents (brief: "per the v1
--- mockup"). Colours below are read directly off docs/design/mockups/
--- 2026-11-21-v1-layouts-and-themes.html's .pa ruleset (the brief gives no
--- hex for this preset, unlike Azeroth, so the mockup is the source of
--- truth here). panelStyle "nineslice-tooltip" is this task's own call: the
--- mockup's simple 2px border + flat fill (no corner ornaments) matches
+-- Parchment -- quest-log paper with dark red accents. The original design
+-- gives no explicit hex for this preset, unlike Azeroth, so the colours
+-- below follow its look. panelStyle "nineslice-tooltip" is a design call: the
+-- design's simple 2px border + flat fill (no corner ornaments) matches
 -- Forever's real Tooltip-NineSlice layout far better than the ornate
--- Dialog corners Azeroth uses (same research doc, "Tooltip-style thin
--- border" row) -- not given verbatim anywhere, flagged for Task 3 to
--- confirm against the full accepted mockup.
+-- Dialog corners Azeroth uses ("Tooltip-style thin
+-- border"). Not given verbatim anywhere.
 do
     local textAccent = Color("#6b1f0e")
 
@@ -327,20 +320,20 @@ do
         panelBg = Gradient("#efe2c2", "#dcc89a"),
         panelBorder = Color("#6f5222"),
         -- TooltipDefaultLayout's border art is much thinner than Dialog's
-        -- (the whole reason D5 swaps to it for the compact layout) -- 10
-        -- clears it with room matching the mockup's own .pa padding (10/12px).
+        -- (the whole reason the compact layout swaps to it) -- 10
+        -- clears it with room matching the original 10/12px padding.
         panelInset = 10,
 
-        -- DELIBERATE DEVIATION from the v1 mockup, which gives .pa .std no
-        -- .hdr element at all: the user asked for the "Now playing" header
-        -- on every theme, not just Azeroth (2026-11-23). Do not "fix" this
-        -- back to "none" to match the mockup. A user who wants the
+        -- DELIBERATE DEVIATION from the original design, which gives this
+        -- theme no header element at all: the "Now playing" header
+        -- is wanted on every theme, not just Azeroth. Do not "fix" this
+        -- back to "none" to match the original design. A user who wants the
         -- headerless look still has it -- headerStyle is a user-editable
         -- enum token, and "none" is one of its values.
         headerStyle = "plate",
         -- The plate needs to read as its own surface rather than vanish
-        -- into the panel, so it reuses the mockup's OWN button surface
-        -- (.pa .btn's radial, approximated as a 2-stop gradient exactly as
+        -- into the panel, so it reuses the design's OWN button surface
+        -- (the button's radial, approximated as a 2-stop gradient exactly as
         -- buttonBg below does) instead of mirroring panelBg. Nothing new is
         -- invented: the plate is simply the same material as the controls.
         headerBg = Gradient("#f3e6c5", "#c9ad73"),
@@ -376,10 +369,10 @@ do
 end
 
 -- Minimal -- ElvUI-friendly flat dark backdrop, 1px black border, sans-
--- serif-leaning font, one accent colour. Colours read off the v1 mockup's
--- .mn ruleset, except the accent: the mockup's --acc:#1db954 is literally
--- Spotify green, which CLAUDE.md rules out as a default, and the brief
--- overrides it anyway ("defaulting to the player's class colour"). flat
+-- serif-leaning font, one accent colour. Colours come from the original
+-- design, except the accent: the design's #1db954 is literally
+-- Spotify green, which CLAUDE.md rules out as a default, so the accent
+-- instead defaults to the player's class colour. flat
 -- tokens (panelBg/buttonBg) are modelled as a gradient whose two stops are
 -- the same colour, so every preset shares one shape per the schema.
 do
@@ -390,21 +383,21 @@ do
         panelBg = Gradient("#1a1a1a", "#1a1a1a"),
         panelBorder = Color("#000000"),
         -- "flat"'s border is a plain 1px line drawn from panelBorder (no
-        -- ornate art to clear at all) -- this is just the mockup's own .mn
+        -- ornate art to clear at all) -- this is just the design's own
         -- padding (9/10px), not a border-thickness measurement like the
         -- other two.
         panelInset = 9,
 
-        -- Same deliberate deviation as Parchment above (user, 2026-11-23):
-        -- the v1 mockup's .mn .std block has no header, and it now gets one
+        -- Same deliberate deviation as Parchment above:
+        -- the original design has no header here, and it now gets one
         -- anyway. "none" is still a value of this token for anyone who
-        -- wants the mockup's bare look back.
+        -- wants the bare look back.
         headerStyle = "plate",
-        headerBg = Gradient("#242424", "#242424"), -- .mn .btn's surface, flat like every Minimal fill.
+        headerBg = Gradient("#242424", "#242424"), -- the button surface, flat like every Minimal fill.
         -- NOT #000000 like panelBorder: the side bars run across a #1a1a1a
         -- panel, and black-on-near-black reads as a gap rather than a line.
-        -- #2a2a2a is the mockup's own subtle raised-edge colour (.mn's
-        -- "inset 0 0 0 1px #2a2a2a"), which is exactly this job.
+        -- #2a2a2a is the design's own subtle raised-edge colour (an
+        -- "inset 0 0 0 1px #2a2a2a" in CSS terms), which is exactly this job.
         headerBorder = Color("#2a2a2a"),
 
         textTitle = Color("#ffffff"), -- .mn .title
@@ -516,7 +509,7 @@ end
 
 local THEME_STRING_PREFIX = "WoWify1:"
 
--- [DO] Minor fix (whole-branch review): "%.17g" (full double precision)
+-- "%.17g" (full double precision)
 -- made a serialized Azeroth theme code 2204 bytes (measured); "%.6g" (6
 -- significant digits) brings the same string down to 1360 bytes (measured,
 -- ~38% smaller) -- still well over the 255-char chat paste cap even with
@@ -587,7 +580,7 @@ end
 -- then validates it against the exact same schema validator Set() uses.
 -- Returns ok, value -- value is only meaningful when ok is true.
 local function DecodeValue(desc, str)
-    -- Minor fix (whole-branch review, class-colour sentinel): recognised
+    -- Class-colour sentinel: recognised
     -- for color/gradient kinds only -- the only kinds a class-derived
     -- token can ever be (see CLASS_DERIVED_MINIMAL_TOKENS above) -- so an
     -- enum/size/string token whose literal text happens to read
@@ -633,7 +626,7 @@ end
 -- touches no WoW API beyond what a colour needs). Not cryptographic; its
 -- only job is to make a truncated or edited payload fail to match so
 -- Deserialize rejects it as damaged rather than silently applying half a
--- theme (Review Focus 4). `% 4294967296` (2^32) keeps every intermediate
+-- theme. `% 4294967296` (2^32) keeps every intermediate
 -- value an exact integer well under Lua 5.1's 2^53 exact-double range.
 local function Checksum(s)
     local h = 0
@@ -754,7 +747,7 @@ local nextSubscriberId = 0
 -- callers must treat it as read-only and go through Set()/Apply() to
 -- change anything.
 --
--- Minor fix (whole-branch review, class-colour sentinel): an override of
+-- Class-colour sentinel: an override of
 -- CLASS_COLOR_OVERRIDE (only ever produced by Deserialize decoding the
 -- "classcolor" sentinel string -- see DecodeValue's own comment) resolves
 -- to the LIVE class accent, recomputed fresh on every single call, rather
@@ -847,7 +840,7 @@ function Themes.Serialize()
     local parts = {}
     for _, token in ipairs(TOKEN_ORDER) do
         local encoded
-        -- Minor fix (whole-branch review, class-colour sentinel): write
+        -- Class-colour sentinel: write
         -- "classcolor" literally, instead of baking Current()'s resolved
         -- colour in, for a token that is (a) class-derived under the
         -- MINIMAL preset specifically and (b) not itself explicitly

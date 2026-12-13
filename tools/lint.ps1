@@ -1,4 +1,5 @@
-# tools/lint.ps1 -- Lua syntax check for every *.lua file under addon/ and spike/.
+# tools/lint.ps1 -- Lua syntax check for every *.lua file under addon/ and, when
+# present, a local scratch folder.
 #
 # Runs `luac5.1.exe -p <file>` on each one. Prints "OK <file>" on success or the
 # luac error on failure, and exits non-zero on the first failure encountered.

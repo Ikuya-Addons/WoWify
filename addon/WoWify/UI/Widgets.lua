@@ -1,9 +1,7 @@
 -- UI/Widgets.lua -- themed widget primitives built on Blizzard's native
--- templates. Every construction detail in this file follows
--- docs/research/2026-11-22-forever-ui-api.md sections A and B, which was
--- researched against the real Forever source tree -- the task brief's own
--- instruction is to follow it exactly rather than guess, and that includes
--- the sheet's explicit warning that UIPanelSquareButton and
+-- templates. Every construction detail in this file was researched
+-- against the real Forever source tree rather than guessed, and that includes
+-- the finding that UIPanelSquareButton and
 -- SharedButtonSmallTemplate do NOT exist on this client; every "native"
 -- button below uses the real name, SquareIconButtonTemplate.
 --
@@ -24,8 +22,8 @@
 -- theme-configurable either.
 --
 -- Every constructor re-styles itself on a theme change by subscribing to
--- ns.Themes in OnShow and unsubscribing in OnHide (the brief's own mandate,
--- restated per-widget below) via AttachThemeAutoRestyle, which also handles
+-- ns.Themes in OnShow and unsubscribing in OnHide (restated
+-- per-widget below) via AttachThemeAutoRestyle, which also handles
 -- a WoW quirk worth stating once here: OnShow does NOT fire for a frame
 -- that is already shown at the moment its script is attached -- only on a
 -- later Hide->Show transition. Every widget below is created already shown
@@ -68,7 +66,7 @@ end
 -- Returns an array of byte offsets where each UTF-8 codepoint begins, plus a
 -- trailing sentinel equal to #s + 1. (#boundaries - 1) is the codepoint
 -- count; text:sub(1, boundaries[k + 1] - 1) is always exactly the first k
--- whole codepoints, never a partial one (Review Focus 1: CJK text must
+-- whole codepoints, never a partial one (CJK text must
 -- never be cut mid-character).
 local function Utf8Boundaries(s)
     local boundaries = { 1 }
@@ -86,8 +84,8 @@ end
 -- ns.Widgets.Truncate(text, maxWidth, fontString) -> truncated, wasTruncated
 --
 -- Ellipsises `text` to fit `maxWidth`, measured with the client's own
--- fontString:GetStringWidth() (the task's own design decision: "Use the
--- client's own text-measuring... rather than counting characters") --
+-- fontString:GetStringWidth() (rather than
+-- counting characters) --
 -- never splitting a multi-byte UTF-8 character. `fontString` only needs to
 -- duck-type :SetText(text) and :GetStringWidth() -> number; in production
 -- this is always the label's own FontString (CreateLabel below), in tests
@@ -96,8 +94,8 @@ end
 -- A nil/zero/negative maxWidth, or a fontString missing either method,
 -- returns the input completely unchanged and never touches fontString at
 -- all -- a disconnected/unsized label must never error just because no
--- layout pass has given it a real width yet (design 4.0: no data source,
--- not-yet-laid-out widgets, are the normal case here, not an edge case).
+-- layout pass has given it a real width yet (no data source and
+-- not-yet-laid-out widgets are the normal case here, not an edge case).
 function Widgets.Truncate(text, maxWidth, fontString)
     if type(text) ~= "string" then
         return text, false
@@ -143,9 +141,9 @@ end
 -- ns.Widgets.ResolveIndeterminateAction(wasIndeterminate, wasStatic,
 -- isIndeterminate, isStatic) -> "none" | "determinate" | "static" | "animate"
 --
--- I6 fix (whole-branch review): the actual lifecycle decision
--- CreateStatusBar's bar:SetIndeterminate pulled out into a pure function,
--- same split every other UI file in this review already uses
+-- The actual lifecycle decision of
+-- CreateStatusBar's bar:SetIndeterminate, pulled out into a pure function,
+-- same split every other UI file already uses
 -- (Player.ComputeControlState, Panes.List.ShouldRebuild, etc.) --
 -- CreateStatusBar's own closure just executes whatever this says, it
 -- decides nothing itself. Two bugs lived in this one decision:
@@ -157,7 +155,7 @@ end
 --      restarted once a second instead of continuing to bounce. "none"
 --      covers this: no change at all means touch nothing.
 --   2. There was only one indeterminate look (an animated bounce), used
---      even while disconnected -- design 4.0's NORMAL state today, not a
+--      even while disconnected -- the NORMAL state today, not a
 --      brief "still loading" moment -- which meant a 20Hz ticker ran the
 --      entire time the player sat open with no data source, animating
 --      "still working" while nothing was. "static" is the second
@@ -203,16 +201,14 @@ end
 
 -- ============================================================================
 -- Shared internals (frame assembly -- never exercised by the headless
--- harness; verified in the UIForever simulator per the task report)
+-- harness; verified in the UIForever simulator)
 -- ============================================================================
 
 -- Paints `texture` top-to-bottom with a {from, to} gradient token, matching
--- every mockup's linear-gradient(180deg, ...) direction and UI/Themes.lua's
+-- CSS linear-gradient(180deg, ...) direction and UI/Themes.lua's
 -- own Gradient() helper convention ("top colour -> bottom colour").
--- Texture:SetGradient(orientation, minColor, maxColor) is VERIFIED present
--- on Forever (SimpleTextureBaseAPIDocumentation.lua, checked via the API
--- index this task -- it is not in the facts sheet, which does not cover
--- gradient painting at all).
+-- Texture:SetGradient(orientation, minColor, maxColor) is verified present
+-- on Forever (SimpleTextureBaseAPIDocumentation.lua).
 --
 -- THE SetColorTexture CALL BELOW IS LOAD-BEARING -- do not remove it.
 -- SetGradient does not fill anything by itself: it modulates whatever the
@@ -306,8 +302,7 @@ end
 
 -- A freshly created FontString has no font at all -- calling :SetText() before any
 -- :SetFont() throws "FontString:SetText(): Font not set" (found live in the UIForever
--- simulator this task, not something the facts sheet called out). Every FontString
--- below gets this placeholder font immediately on creation, before anything else
+-- simulator). Every FontString below gets this placeholder font immediately on creation, before anything else
 -- touches it, using whatever theme is current -- ApplyStyle then re-confirms or
 -- replaces it on every real style pass. This also covers the case where the active
 -- theme's headerStyle/etc. makes a widget start invisible: ApplyStyle's own font-
@@ -319,18 +314,18 @@ local function SetPlaceholderFont(fontString)
 end
 
 -- Wires `frame` to re-run `applyStyle(theme)` on every theme change while
--- shown, and to stop while hidden -- the brief's own mandate ("each
--- re-styling itself on a theme change by subscribing in OnShow and
--- unsubscribing in OnHide") plus the "already shown at attach time" fix
+-- shown, and to stop while hidden (each widget
+-- re-styles itself on a theme change by subscribing in OnShow and
+-- unsubscribing in OnHide), plus the "already shown at attach time" fix
 -- explained in this file's header comment. `extraOnShow`/`extraOnHide`, if
 -- given, run alongside the subscribe/unsubscribe for widgets that also own
 -- a ticker or other per-visibility resource (CreateStatusBar's
 -- indeterminate animation).
 --
--- Review fix (post-approval): the bootstrap check below reads
+-- The bootstrap check below reads
 -- frame:IsVisible() (effective, ancestor-aware), not frame:IsShown() (the
 -- frame's own flag only, true by default regardless of any hidden parent).
--- Task 4 builds the player window's children while the window itself is
+-- UI/Player.lua builds the player window's children while the window itself is
 -- still hidden -- IsShown() is true for every one of those children the
 -- instant they're created (CreateFrame's own default), no OnShow ever
 -- fires to correct that because the child was never itself Hidden, and the
@@ -374,7 +369,7 @@ local function AttachThemeAutoRestyle(frame, applyStyle, extraOnShow, extraOnHid
     end
 end
 
--- Exported for Task 5 (UI/Tabs.lua, UI/Panes/List.lua, UI/Panes/Lyrics.lua): those files
+-- Exported for UI/Tabs.lua, UI/Panes/List.lua and UI/Panes/Lyrics.lua: those files
 -- build their own composite widgets (a tab strip, a scrolling list, a lyrics display) with
 -- custom ApplyStyle logic that does not fit any single CreateXxx constructor here, but they
 -- still need this exact "subscribe on OnShow, unsubscribe on OnHide, and treat a frame that is
@@ -391,7 +386,7 @@ Widgets.AttachThemeAutoRestyle = AttachThemeAutoRestyle
 
 -- Thickness of the panel's own drawn border, used by the "flat"/"backdrop"
 -- styles (the two nineslice styles draw Blizzard's real border art
--- instead). 1px matches the v1 mockup's Minimal ruleset ("1px black
+-- instead). 1px matches the Minimal theme's design ("1px black
 -- border") and reads crisply at every UI scale.
 --
 -- This replaces the previous BackdropTemplate border, which was invisible
@@ -401,10 +396,10 @@ Widgets.AttachThemeAutoRestyle = AttachThemeAutoRestyle
 -- edgeSize = 1, which squeezes that artwork down to a single pixel row of
 -- near-transparent glow. The legitimate fix for a backdrop would have been
 -- edgeSize = 16, but that draws the soft tooltip glow, not the crisp 1px
--- line the Minimal mockup specifies; four plain colour textures give
--- exactly the mockup's line AND make panelBorder a real, readable token
+-- line the Minimal theme specifies; four plain colour textures give
+-- exactly that line AND make panelBorder a real, readable token
 -- (it previously had no reader anywhere in this file for any style -- the
--- same class of dead-token bug as barBorder in round 2).
+-- same class of dead-token bug as barBorder).
 local PANEL_BORDER_THICKNESS = 1
 
 -- How far the panel's background fill is inset from the panel's own edges.
@@ -430,7 +425,7 @@ local PANEL_BORDER_THICKNESS = 1
 local PANEL_BG_INSET_DIALOG = 10
 
 -- Texture-region keys NineSliceUtil.ApplyLayout(ByName) creates on a
--- container the first time it runs (facts sheet: "GetNineSlicePiece creates
+-- container the first time it runs ("GetNineSlicePiece creates
 -- a texture with container:CreateTexture() and stores it as e.g.
 -- container.TopLeftCorner"). Hidden rather than recreated when a theme
 -- switch moves a panel away from a nineslice panelStyle -- there is no
@@ -498,8 +493,7 @@ end
 
 -- CreatePanel(parent, opts) -- opts: { width, height }.
 --
--- panelStyle picks one of four real Forever panel treatments (facts sheet
--- section A):
+-- panelStyle picks one of four real Forever panel treatments:
 --   "nineslice-dialog"  -> NineSliceUtil.ApplyLayoutByName(frame, "Dialog") --
 --                          Forever's native gold dialog corners (Azeroth).
 --   "nineslice-tooltip" -> ApplyLayoutByName(frame, "TooltipDefaultLayout") --
@@ -515,7 +509,7 @@ end
 -- gradient in all four styles; SetBackdropColor could only ever have
 -- tinted a flat colour.
 --
--- D1 fix (task 8, whole-branch review): player content used to anchor
+-- Player content used to anchor
 -- straight to `frame` (the panel itself), with Player.lua hand-rolling a
 -- border inset via theme.padding in six different, inconsistent places --
 -- one of them (the progress bar's TOPRIGHT) didn't inset AT ALL (y offset
@@ -526,22 +520,22 @@ end
 -- supported WoW anchoring pattern once a plain SetHeight call is also
 -- fighting for the same dimension, and is exactly what let the elapsed/
 -- total time labels (anchored off the BAR's own corners) end up hanging in
--- space outside the frame. `frame.Content` is the real fix the task brief
--- asks for: one child frame, inset from the panel by theme.panelInset on
+-- space outside the frame. `frame.Content` is the real fix:
+-- one child frame, inset from the panel by theme.panelInset on
 -- every side, that every piece of player content anchors into instead --
 -- Player.lua no longer touches `panel` directly for ANY content position.
 -- panelInset already existed in the token schema (UI/Themes.lua, Settings.lua's
 -- TOKEN_KINDS/SIZE_SLIDER_RANGES) but had no reader anywhere in this file
 -- until now -- this is that reader, not a new token.
 --
--- D5 fix (task 8): the compact layout's 42-unit bar is shorter than the
+-- The compact layout's 42-unit bar is shorter than the
 -- "nineslice-dialog" style's own corner art (Forever's native gold Dialog
 -- corners), so those corners stick out above/below the bar like fence
 -- posts at that height. frame:SetCompact(true) (called from Player.lua's
 -- ApplyLayout, which already knows which layout is active) swaps ONLY
 -- "nineslice-dialog" for the thinner "nineslice-tooltip" look while
 -- compact; "nineslice-tooltip"/"backdrop"/"flat" are already thin enough
--- at 42 units and pass through unchanged. This is the task's own "pick a
+-- at 42 units and pass through unchanged. This is the "pick a
 -- thinner border below a height threshold" option, implemented as an
 -- explicit setter driven by the known layout rather than frame height
 -- introspection -- Player.lua already knows definitively which layout is
@@ -584,7 +578,7 @@ function Widgets.CreatePanel(parent, opts)
         if effectiveStyle == "nineslice-dialog" then
             NineSliceUtil.ApplyLayoutByName(frame, "Dialog")
             -- Forever's gold DiamondMetal dialog art IS the accepted
-            -- Azeroth look (docs/design/mockups), so it is shown at its own
+            -- Azeroth look, so it is shown at its own
             -- native colour -- panelBorder is deliberately not applied as a
             -- tint here, because vertex-colouring gold art with a gold
             -- token only ever darkens it. Reset to white in case a previous
@@ -599,7 +593,7 @@ function Widgets.CreatePanel(parent, opts)
             -- is why Parchment's border read as "missing" in game against a
             -- dark background. Tinting the pieces with panelBorder makes
             -- the token real for this style and lands Parchment on the
-            -- brown rim its mockup specifies -- and, as a bonus, paints
+            -- brown rim its design specifies -- and, as a bonus, paints
             -- compact Azeroth's thinner border gold rather than tooltip-grey.
             ForEachNineSliceBorderPiece(frame, function(piece)
                 piece:SetVertexColor(
@@ -648,7 +642,7 @@ function Widgets.CreatePanel(parent, opts)
 
     AttachThemeAutoRestyle(frame, ApplyStyle)
 
-    -- See this function's own header comment (D5). Re-applies the CURRENT
+    -- See this function's own header comment. Re-applies the CURRENT
     -- theme immediately, same "post-construction updater" shape as
     -- CreateIconButton's own SetActive/SetButtonEnabled.
     function frame:SetCompact(compact)
@@ -667,7 +661,7 @@ end
 -- CreateHeader
 -- ============================================================================
 
-local HEADER_HEIGHT_PLATE = 22 -- matches the accepted mockup's .head height.
+local HEADER_HEIGHT_PLATE = 22 -- matches the accepted design's header height.
 local HEADER_HEIGHT_HANDLE = 10 -- headerStyle "none"/"bar": still a drag strip, invisible.
 local HEADER_SIDE_BAR_HEIGHT = 2
 
@@ -686,20 +680,19 @@ local function HeaderBandHeight(theme)
     local base = theme.headerStyle == "plate" and HEADER_HEIGHT_PLATE or HEADER_HEIGHT_HANDLE
     return math.max(base, HEADER_CLOSE_SIZE)
 end
-local HEADER_PLATE_HEIGHT = 15 -- mockup .head span: 11px text + 2px top/bottom padding + ~1px rim.
-local HEADER_PLATE_PAD_H = 11 -- mockup .head span: "padding:2px 12px" -- horizontal half approximated.
+local HEADER_PLATE_HEIGHT = 15 -- header plate: 11px text + 2px top/bottom padding + ~1px rim.
+local HEADER_PLATE_PAD_H = 11 -- header plate: "padding:2px 12px" -- horizontal half approximated.
 local HEADER_PLATE_MIN_WIDTH = 56
 local HEADER_PLATE_BORDER_THICKNESS = 1
 
--- D2 fix (task 8): the "plate" look used to be Forever's own
+-- The "plate" look used to be Forever's own
 -- DialogHeaderTemplate -- which on this client renders as the big, heavy,
 -- dark-red/gold DIALOG HEADER BAR seen in every Blizzard window that uses
--- it (Character Info, Quest Log, etc.), not a small pill -- the task's own
--- "before" screenshot ("a large ornate dark-red bar dominating the top")
--- is exactly that template doing exactly what it always does. The accepted
--- mockup's .head span is a tiny centred pill sized to its own text, nothing
--- like that bar, and the facts sheet never confirmed a parentKey or a way
--- to shrink the template down to pill size. CreateThinPlate below replaces
+-- it (Character Info, Quest Log, etc.), not a small pill: a large ornate
+-- dark-red bar dominating the top. The accepted design's header is a tiny
+-- centred pill sized to its own text, nothing
+-- like that bar, and no parentKey or way
+-- to shrink the template down to pill size was ever confirmed. CreateThinPlate below replaces
 -- it with this file's own plain, themed construction -- the same
 -- Bg-texture-plus-four-1px-border-textures technique CreateIconButton's
 -- "flat" skin already uses, just sized to fit the title text rather than a
@@ -741,17 +734,16 @@ end
 
 -- CreateHeader(panel, titleText).
 --
--- headerStyle = "plate" reproduces the accepted mockup (2026-11-21-v3-
--- azeroth-accepted.html's .head): a centred title plate with gold bars
+-- headerStyle = "plate" reproduces the accepted Azeroth design: a centred title plate with gold bars
 -- running out to each side and a close button at the right end.
 --
--- The close button (D3 fix, task 8): it used to be a bare, untemplated
+-- The close button used to be a bare, untemplated
 -- Button floating past the header's own right edge with just a text glyph
 -- on it -- "a tiny dash off to the right of the header, outside the
 -- plate." Now built by calling this file's OWN Widgets.CreateIconButton
--- (same "native" buttonStyle skin as every transport control -- the task's
--- own instruction: "a real square icon button... using
--- SquareIconButtonTemplate", which is exactly what CreateIconButton's
+-- (same "native" buttonStyle skin as every transport control -- a real
+-- square icon button using
+-- SquareIconButtonTemplate, which is exactly what CreateIconButton's
 -- "native" branch already draws), anchored to the PANEL's own top-right
 -- corner inset by theme.panelInset -- i.e. inside the border, not past it
 -- -- instead of to the header. No bare "X" icon atlas was confirmed for
@@ -764,19 +756,18 @@ end
 -- nil forever."
 --
 -- Doubles as the drag handle regardless of headerStyle, including "none" --
--- a header-less theme (Parchment, Minimal; confirmed against
--- 2026-11-21-v1-layouts-and-themes.html's .pa/.mn .std blocks, which have no
--- header element at all) still reserves an invisible HEADER_HEIGHT_HANDLE
+-- a header-less theme (Parchment, Minimal: their original
+-- design has no header element at all) still reserves an invisible HEADER_HEIGHT_HANDLE
 -- strip so the panel is still draggable without a visible header to grab.
--- SetDragEnabled(bool) exists so Task 4's planned lock/unlock feature
+-- SetDragEnabled(bool) exists so the lock/unlock feature
 -- (ns.Player.Lock) can gate dragging without this file needing to know
 -- anything about locking.
 function Widgets.CreateHeader(panel, titleText)
     local header = CreateFrame("Frame", nil, panel)
-    -- Coordinator fix round 2 (task 8, D1/D2 fallout): this used to anchor
+    -- This used to anchor
     -- flush to panel's own raw TOPLEFT/TOPRIGHT at (0,0) -- i.e. UNDER the
     -- panel's own decorative border art, which occupies exactly that band
-    -- (panelInset was tuned to its real thickness in round 1). The plate
+    -- (panelInset is tuned to its real thickness). The plate
     -- centred inside that header band then visually straddled the border
     -- line instead of sitting inside it. The real anchoring now happens in
     -- ApplyStyle below (theme.panelInset-aware, like panel.Content's own
@@ -825,13 +816,13 @@ function Widgets.CreateHeader(panel, titleText)
     header.Plate:SetPoint("CENTER", header, "CENTER", 0, 0)
     header.Plate.Text:SetText(titleText or "")
 
-    -- Fix round 1 (simulator-caught, task 8): parented to `header`, NOT
+    -- Parented to `header`, NOT
     -- `panel` -- it is still POSITIONED against panel's own corner below
-    -- (that is the actual D3 fix: "inside the border," a pure SetPoint
+    -- ("inside the border" is a pure SetPoint
     -- concern, independent of frame parentage). Parenting it to `panel`
     -- directly first broke compact: Player.lua's ApplyLayout calls
     -- `header:Hide()` for the compact layout (compact has no header/plate
-    -- at all, matching the mockup), and Hide() only cascades to actual
+    -- at all, matching the design), and Hide() only cascades to actual
     -- children -- a panel-parented close button has no hidden ancestor in
     -- compact and renders as a stray square overlapping the transport row.
     -- Parenting to `header` restores the same "hidden whenever the header
@@ -853,7 +844,7 @@ function Widgets.CreateHeader(panel, titleText)
     local function ApplyStyle(theme)
         header:SetHeight(HeaderBandHeight(theme))
 
-        -- Coordinator fix round 2 (task 8, D1 fallout): the header band
+        -- The header band
         -- itself is now inset from the panel by theme.panelInset on the
         -- top/left/right -- the SAME inset panel.Content uses -- so the
         -- band sits entirely inside the border instead of starting flush
@@ -874,17 +865,17 @@ function Widgets.CreateHeader(panel, titleText)
         -- headerStyle = "none", which used to hide the plate, the side bars
         -- AND the close button together -- leaving no on-frame way to close
         -- the player in two of the three shipped themes, exactly the
-        -- compounding failure the whole-branch review predicted (I1). The
+        -- compounding failure that was predicted. The
         -- plate and bars are a decorative header; the close button is a
         -- control, and a headerless theme still needs it. Compact still
         -- hides it, correctly, because ApplyLayout hides the whole header
         -- frame and Hide() cascades to children.
         header.CloseButton:Show()
 
-        -- D3 fix: anchored to the PANEL's corner (inset by panelInset, so
+        -- Anchored to the PANEL's corner (inset by panelInset, so
         -- it sits inside the border, never past it), not to the header --
-        -- this is what the task means by "at the panel's top-right corner,
-        -- inside the border." Re-anchored every ApplyStyle pass since
+        -- i.e. at the panel's top-right corner,
+        -- inside the border. Re-anchored every ApplyStyle pass since
         -- panelInset is itself a theme token that can change live. Since
         -- the header band above is inset by the exact same amount, this
         -- stays flush with the header's own new right edge.
@@ -929,8 +920,8 @@ end
 
 -- Widgets.HeaderHeight(theme) -- the one source of truth for how tall
 -- CreateHeader's own frame actually is for a given theme, so UI/Player.lua
--- can compute the panel's total height (D6: "tighten the vertical gaps so
--- the panel hugs its content") without duplicating HEADER_HEIGHT_PLATE/
+-- can compute the panel's total height (so
+-- the panel hugs its content) without duplicating HEADER_HEIGHT_PLATE/
 -- HANDLE as a second, driftable copy, and without reading header:GetHeight()
 -- -- which can read back 0/stale before the header's own OnShow-triggered
 -- ApplyStyle has ever run once (CreateHeader is built while `panel` is
@@ -948,7 +939,7 @@ local ICON_BUTTON_ICON_PADDING = 8
 local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
 
 -- CreateIconButton(parent, opts) -- opts:
---   size           pixel width/height (default 26; the mockup's "main"
+--   size           pixel width/height (default 26; the "main"
 --                  play/pause button passes 32).
 --   icon           { atlas = "name" } or { texture = "path" } or
 --                  { glyph = "text" } -- a plain text glyph, for a control
@@ -959,17 +950,17 @@ local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
 --                  always renders in buttonIcon. true/false means "this IS
 --                  a toggle" (shuffle/repeat/like) -- true lights it with
 --                  buttonIconOn, false dims it with buttonIconDim. This
---                  reading comes from the accepted mockup: plain prev/next
+--                  reading comes from the accepted design: plain prev/next
 --                  buttons are always the same colour, but a toggle like
 --                  shuffle is buttonIconDim when off, not buttonIcon.
---   disabledReason text shown in the tooltip while disabled -- per the
---                  task's own design decision, a disabled control is
+--   disabledReason text shown in the tooltip while disabled -- a disabled
+--                  control is
 --                  visibly disabled (buttonIconDim) with a reason in its
 --                  tooltip, never hidden.
 --   onClick        function(self), called only while enabled.
 --
 -- buttonStyle = "native" shows Forever's real SquareIconButtonTemplate
--- (facts sheet section B -- the ONLY two real small-icon-button template
+-- (the ONLY two real small-icon-button template
 -- names on this client are SquareIconButtonTemplate and
 -- CommonSquareIconButtonTemplate; UIPanelSquareButton/SharedButtonSmallTemplate
 -- do not exist here and are never used). It is created once as a purely
@@ -984,8 +975,8 @@ local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
 -- SquareIconButtonMixin icon-setting method.
 --
 -- buttonStyle = "flat" shows this file's own gradient-painted background
--- (buttonBg) plus a 1px buttonBorder-tinted edge on all four sides, per the
--- brief ("a plain frame with themed textures").
+-- (buttonBg) plus a 1px buttonBorder-tinted edge on all four sides (a plain
+-- frame with themed textures).
 function Widgets.CreateIconButton(parent, opts)
     opts = opts or {}
     local size = opts.size or ICON_BUTTON_DEFAULT_SIZE
@@ -1104,7 +1095,7 @@ function Widgets.CreateIconButton(parent, opts)
 
     AttachThemeAutoRestyle(button, ApplyStyle)
 
-    -- Post-construction updaters: Task 4's Player.lua re-renders this same
+    -- Post-construction updaters: Player.lua re-renders this same
     -- button every time State changes rather than recreating it. Each
     -- mutates the captured `opts`/enabled-state and immediately re-applies
     -- the current theme so the visual updates without waiting for an actual
@@ -1132,7 +1123,7 @@ local STATUSBAR_BORDER_THICKNESS = 1
 local STATUSBAR_INDETERMINATE_BLOCK_RATIO = 0.22
 local STATUSBAR_INDETERMINATE_TICK_SECONDS = 0.05
 local STATUSBAR_INDETERMINATE_SPEED = 0.6 -- fraction of bar width crossed per second
--- I6 fix (whole-branch review): the "static" indeterminate look's alpha --
+-- The "static" indeterminate look's alpha --
 -- not a schema token (no token for "this is a dimmed state" exists; same
 -- class of plain structural constant as ICON_BUTTON_FLAT_BORDER_THICKNESS
 -- above), applied to the SAME block/colour the animated look already uses
@@ -1141,11 +1132,10 @@ local STATUSBAR_INDETERMINATE_STATIC_ALPHA = 0.35
 local STATUSBAR_INDETERMINATE_STATIC_OFFSET = 0.5 -- parked centred, not wherever the bounce last left it.
 
 -- CreateStatusBar(parent, opts) -- opts:
---   width, height  optional; height defaults to 7 (the accepted mockup's
+--   width, height  optional; height defaults to 7 (the accepted design's
 --                  standard-layout bar).
 --   canSeek        bool, default false -- gates click/drag-to-seek.
---   disabledReason text shown in the tooltip while canSeek is false -- the
---                  carried-over Task 4 review gap this task closes: every
+--   disabledReason text shown in the tooltip while canSeek is false. Every
 --                  OTHER control already explains itself on hover when
 --                  disabled (CreateIconButton's own disabledReason), but
 --                  the progress/volume bars showed nothing, a real gap
@@ -1162,7 +1152,7 @@ local STATUSBAR_INDETERMINATE_STATIC_OFFSET = 0.5 -- parked centred, not whereve
 --                  calls ends (mouse up or drag stop). A caller that wants
 --                  one command per drag acts here, not in onSeek.
 --
--- Indeterminate mode (Review Focus 5: a live stream/podcast/any source that
+-- Indeterminate mode (a live stream/podcast/any source that
 -- has not reported a duration yet must never divide by zero or render a
 -- wrong progress ratio -- ns.State.Progress() already returns nil for
 -- exactly this case). Two distinct looks, both sharing the same block --
@@ -1179,7 +1169,7 @@ local STATUSBAR_INDETERMINATE_STATIC_OFFSET = 0.5 -- parked centred, not whereve
 --     of that stops being true.
 --   "static" -- the same block, dimmed (STATUSBAR_INDETERMINATE_STATIC_ALPHA)
 --     and parked at centre, no ticker at all -- for the DISCONNECTED case,
---     design 4.0's normal state today (no data source exists yet), where
+--     the normal state today (no data source exists yet), where
 --     an animated "still working" bounce was actively misleading (nothing
 --     is working) and its 20Hz ticker ran the whole time the player sat
 --     open with nothing playing.
@@ -1202,10 +1192,10 @@ function Widgets.CreateStatusBar(parent, opts)
     bar.Bg = bar:CreateTexture(nil, "BACKGROUND")
     bar.Bg:SetAllPoints(bar)
 
-    -- Coordinator fix round 2 (task 8): the schema's own barBorder token
+    -- The schema's own barBorder token
     -- (UI/Themes.lua, present in every preset) had no reader anywhere in
     -- this file -- the bar rendered as a bare fill on the background with
-    -- nothing to read as a groove, unlike the mockup's
+    -- nothing to read as a groove, unlike the design's
     -- "inset 0 0 0 1px #000, inset 0 0 0 2px #2a2a2a" track border. Same
     -- four-texture technique CreateIconButton's "flat" skin and
     -- CreateArtFrame already use.
@@ -1282,7 +1272,7 @@ function Widgets.CreateStatusBar(parent, opts)
         end)
     end
 
-    -- I6 fix (whole-branch review): re-renders the CURRENT indeterminate/
+    -- Re-renders the CURRENT indeterminate/
     -- indeterminateStatic state (read as upvalues, not passed in -- this is
     -- also the ApplyStyle/AttachThemeAutoRestyle bootstrap's own entry
     -- point, which has no "action" to hand it). Picks between the two
@@ -1375,7 +1365,7 @@ function Widgets.CreateStatusBar(parent, opts)
     -- indeterminate ticker above, just for a user-interaction-bound case
     -- rather than a time-bound one.
     --
-    -- Review note (post-approval, acknowledged, kept as-is): this is the
+    -- Deliberate: this is the
     -- one OnUpdate in the whole file, and CLAUDE.md's performance rule
     -- reads "use C_Timer.NewTicker, and only while something is actually
     -- animating" -- but a seek drag isn't animating on a schedule, it is
@@ -1454,7 +1444,7 @@ function Widgets.CreateStatusBar(parent, opts)
     -- picks the dimmed, parked, non-animated look over the bouncing one;
     -- see this constructor's own header comment for when each applies.
     --
-    -- I6 fix (whole-branch review): early-returns via
+    -- Early-returns via
     -- Widgets.ResolveIndeterminateAction's "none" result when NEITHER
     -- `value` nor `static` actually changed from last time -- this used to
     -- call RefreshIndeterminateVisibility (and therefore
@@ -1477,7 +1467,7 @@ function Widgets.CreateStatusBar(parent, opts)
         end
     end
 
-    -- Convenience for Task 4: mirrors ns.State.Progress()'s own nil-means-
+    -- Convenience: mirrors ns.State.Progress()'s own nil-means-
     -- indeterminate contract, so a caller can do
     -- bar:SetProgress(ns.State.Progress()) without an extra branch. Always
     -- the ANIMATED indeterminate look (static=false) -- a nil ratio from a
@@ -1505,9 +1495,9 @@ end
 -- role -> {colour token, size token}. The schema has two colour-ish text
 -- tokens for body copy (textBody, textMuted) and three font sizes
 -- (fontSizeTitle/Body/Small) for four roles -- this mapping is this file's
--- own design decision, read off the accepted mockup's actual usage:
--- .title (textTitle @ title size), .artist (textBody @ body size),
--- .album/.times (textMuted @ small size), with "small" added for a role
+-- own design decision, read off the accepted design's actual usage:
+-- title (textTitle @ title size), artist (textBody @ body size),
+-- album/times (textMuted @ small size), with "small" added for a role
 -- that wants the small size WITHOUT the muted dimming (e.g. a percentage
 -- readout, a tab label).
 local LABEL_ROLE_TOKENS = {
@@ -1520,7 +1510,7 @@ local LABEL_ROLE_TOKENS = {
 -- CreateLabel(parent, role) -- role is "title"|"body"|"muted"|"small".
 -- Returns a wrapper Frame (never a bare FontString -- see this file's
 -- header comment on why every widget here is a real Frame-derived object)
--- with a :SetText(text) and a :SetTextTruncated(text) per the brief:
+-- with a :SetText(text) and a :SetTextTruncated(text):
 -- ellipsises to the label's own current width (label:GetWidth(), which the
 -- caller sets via :SetWidth() or a two-point anchor) using
 -- ns.Widgets.Truncate, and attaches a tooltip carrying the full string only
@@ -1531,7 +1521,7 @@ function Widgets.CreateLabel(parent, role)
     local label = CreateFrame("Frame", nil, parent)
     label.Text = label:CreateFontString(nil, "OVERLAY")
     SetPlaceholderFont(label.Text)
-    -- Coordinator fix round 2 (task 8): a single "LEFT" anchor (no width)
+    -- A single "LEFT" anchor (no width)
     -- made the FontString auto-size to its own text and sit flush against
     -- the label's left edge NO MATTER WHAT :SetJustifyH said -- justify only
     -- has anything to align WITHIN once the FontString's own box is wider
@@ -1565,7 +1555,7 @@ function Widgets.CreateLabel(parent, role)
                 GameTooltip:Hide()
             end)
         else
-            -- [DO] Minor fix (whole-branch review): a label that stops
+            -- A label that stops
             -- being truncated (a theme switch shrinks the font, a longer
             -- label width frees up, etc.) WHILE the cursor is already
             -- over it used to leave whatever tooltip OnEnter had opened
@@ -1596,7 +1586,7 @@ function Widgets.CreateLabel(parent, role)
         local fontFace = theme.fontFace
         local fontSize = theme[spec.size]
 
-        -- I5 fix (whole-branch review): skip re-measuring/re-cutting when
+        -- Skip re-measuring/re-cutting when
         -- nothing that could change the result has changed since the last
         -- call. UI/Player.lua's state subscription calls this once per
         -- state tick (once a second during the fixture demo) even when the
@@ -1629,7 +1619,7 @@ function Widgets.CreateLabel(parent, role)
         self:RefreshTooltip()
     end
 
-    -- Carried-over Task 4 review fix: callers used to reach into label.Text directly
+    -- Callers used to reach into label.Text directly
     -- (label.Text:SetJustifyH/:SetWordWrap) to centre or wrap a label -- the exact "reaching
     -- past this file's documented constructors/setters" every other CreateXxx constructor in
     -- this file is careful never to require. These two delegate to the same internal
@@ -1672,7 +1662,7 @@ local DIVIDER_HEIGHT = 1
 -- buttonStyle (reusing that same native-vs-flat axis, since the schema has
 -- no separate "divider is flat" flag of its own): "native"-family themes
 -- (Azeroth, Parchment) get Blizzard's real Options_HorizontalDivider atlas
--- (facts sheet section A -- used live by Blizzard's own Settings list
+-- (used live by Blizzard's own Settings list
 -- rows); "flat" (Minimal) gets a plain 1px line tinted with panelBorder --
 -- the schema has no dedicated "divider colour" token, and panelBorder is
 -- the same rim colour every flat theme already uses for everything else.
@@ -1718,9 +1708,9 @@ local ART_FRAME_BORDER_THICKNESS = 1
 -- CreateArtFrame(parent, size). Square art region with an artBorder-coloured
 -- 1px edge; shows a themed flat placeholder fill (panelBg's top stop, no
 -- separate token for this) rather than a blank hole when there is no art --
--- design 4.0's "no data source at all" is the normal state today, so the
--- placeholder has to look deliberate, not broken (the task's own "Design
--- decisions" mandate, same spirit as CreateIconButton's disabled styling).
+-- "no data source at all" is the normal state today, so the
+-- placeholder has to look deliberate, not broken (same spirit as
+-- CreateIconButton's disabled styling).
 -- frame:SetArt({ atlas = ... } | { texture = ... } | nil) swaps between the
 -- two; nil (or never calling it) is the placeholder state.
 function Widgets.CreateArtFrame(parent, size)

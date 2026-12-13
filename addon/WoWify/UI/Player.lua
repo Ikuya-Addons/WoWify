@@ -1,6 +1,6 @@
 -- UI/Player.lua -- the player frame: one frame tree, built once, lazily on
 -- the first Show(). ns.Player.SetLayout shows/hides/resizes regions inside
--- that one tree; it never rebuilds (the task's own design decision).
+-- that one tree; it never rebuilds.
 --
 -- The player starts hidden (Core.lua creates/initialises it on ADDON_LOADED
 -- but never calls Show()) and is opened with /wowify. That is deliberate: it
@@ -15,12 +15,11 @@
 -- moment. This file never edits UI/Widgets.lua and never reaches past its
 -- documented constructors/setters.
 --
--- Design decisions that are the brief's, not this file's own invention
--- (restated here so a reader doesn't have to dig through the task brief):
+-- Design decisions:
 --   - One frame tree, built once; SetLayout never rebuilds.
 --   - The disconnected state (ns.State.Get().connected == false) is the
---     NORMAL state today -- there is no data source at all yet (design
---     4.0). Every transport control is visibly disabled with a reason in
+--     NORMAL state today -- there is no data source at all yet. Every
+--     transport control is visibly disabled with a reason in
 --     its tooltip; the title/artist area carries an explicit message
 --     instead of blank or half-populated fields; the art frame and the
 --     progress bar already know how to render "nothing yet" on their own
@@ -54,7 +53,7 @@ ns.Player = Player
 
 -- WoW anchor point name -> {fx, fy}, the point's fractional position within
 -- its own frame's box (0,0 = bottom-left, 1,1 = top-right; WoW's own screen
--- space has y increasing upward, matching the facts sheet's own note that
+-- space has y increasing upward, matching the fact that
 -- SetPoint's y offset is "not flipped").
 local ANCHOR_FRACTIONS = {
     TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 },
@@ -72,7 +71,7 @@ end
 
 -- Clamps `value` into the range a frame of `frameSize` can occupy on a
 -- screen of `screenSize` without ever producing an inverted (lo > hi)
--- range -- Review Focus 3: "a frame larger than the screen" must not
+-- range -- "a frame larger than the screen" must not
 -- invert. When frameSize <= screenSize this is exactly [0, screenSize -
 -- frameSize], the ordinary clamp; when frameSize > screenSize, lo and hi
 -- simply swap roles (lo becomes the negative "right edge pinned to the
@@ -101,7 +100,7 @@ end
 -- BOTTOMLEFT at (0,0) and TOPRIGHT at (screenW, screenH) -- the same space
 -- UIParent's own anchors live in.
 --
--- Review Focus 3, "survives a nil or zero saved position by centring":
+-- "Survives a nil or zero saved position by centring":
 -- nil (never saved) and the exact pair (0, 0) both mean "no real saved
 -- position" here and both centre the frame on screen -- computed through
 -- the same point/relPoint maths as everything else, so centring is correct
@@ -169,7 +168,7 @@ end
 -- ns.Player.ClampToScreenAtScale(point, relPoint, screenX, screenY, frameW,
 -- frameH, scale, screenW, screenH) -> rawX, rawY
 --
--- Fix round 1 (controller-caught): ClampToScreen alone is only correct at
+-- ClampToScreen alone is only correct at
 -- scale 1. Blizzard's own documented SetPoint behaviour ("increasing the
 -- Region's scale will increase the offset" -- warcraft.wiki.gg, Region:SetPoint)
 -- means the xOfs/yOfs a frame passes to its OWN SetPoint call are interpreted
@@ -202,14 +201,14 @@ function Player.ClampToScreenAtScale(point, relPoint, screenX, screenY, frameW, 
 end
 
 -- Builds one control's {enabled, active, disabledReason} entry.
--- `connected` gates everything uniformly (Review Focus 2: a disconnected
+-- `connected` gates everything uniformly (a disconnected
 -- store disables every control, with one shared reason); `capable` is the
 -- control's own finer-grained capability flag (canNext/canPrev/canSeek/
 -- canLike) for controls the snapshot actually tracks one for -- callers
 -- that have no such flag (play, shuffle, repeatMode, volume: the schema
 -- carries no canShuffle/canRepeat/canVolume) pass `true`, so those are
 -- enabled whenever merely connected, never individually gated beyond that.
--- Carried-over Task 4 review fix (item 3): `active` is forced false in the disconnected
+-- `active` is forced false in the disconnected
 -- branch rather than passed through. Inert today (ns.Fixture.Stop() always runs
 -- ns.State.Reset(), which clears shuffle/liked/repeatMode/playing back to their falsy
 -- defaults before `connected` ever goes false), but a real source that reports
@@ -230,7 +229,7 @@ end
 --
 -- Pure: decides every control's enabled/active state (and, for a disabled
 -- control, why) from the snapshot alone -- no frame touched, nothing read
--- from ns.Themes/ns.Widgets. Review Focus 1's pinned test ("a 200-character
+-- from ns.Themes/ns.Widgets. The pinned test ("a 200-character
 -- title does not change the computed control row position") is really
 -- asserting this function is what it claims to be: it never reads
 -- snapshot.title/artist/album at all, so no title length can possibly
@@ -290,7 +289,7 @@ end
 
 -- Formats a position in seconds as "m:ss"; nil (no position, or the
 -- disconnected default) becomes the localized placeholder rather than
--- "0:00" -- matching Review Focus 5's intent for the status bar (unknown
+-- "0:00" -- matching the intent of the status bar (unknown
 -- duration shows indeterminate, not a wrong number) extended to the time
 -- labels sitting next to it.
 local function FormatTime(seconds)
@@ -321,12 +320,10 @@ end
 local DEFAULT_LAYOUT = "standard"
 local LAYOUT_NAMES = { compact = true, standard = true, expanded = true }
 
--- Task 7 (carried-over item 1): Settings.lua's Scale slider's own default,
--- matching the slider's own 0.5..1.5 range it was already built with
--- (Task 6). Account-wide (ns.db.scale), not per-character profile like
--- layout/lock -- Task 6's own original choice, left as-is here since
--- "wire the control up" is this item's scope, not "decide where it
--- should live."
+-- Settings.lua's Scale slider's own default,
+-- matching the slider's 0.5..1.5 range.
+-- Account-wide (ns.db.scale), not per-character profile like
+-- layout/lock.
 local DEFAULT_SCALE = 1
 
 local COMPACT_WIDTH, COMPACT_HEIGHT = 380, 42
@@ -337,13 +334,13 @@ local COMPACT_BAR_HEIGHT = 4
 local COMPACT_TITLE_WIDTH = 120
 
 local STANDARD_WIDTH = 320
--- D6 fix (task 8): there used to be a flat STANDARD_HEIGHT = 215 guess here,
+-- There used to be a flat STANDARD_HEIGHT = 215 guess here,
 -- which left a large dead gap below the volume row (the actual stacked
 -- content needs noticeably less). ApplyLayout now computes the panel's
 -- total height from the real sum of every stacked region's own height plus
 -- the gaps between them (theme.spacing) and the top/bottom insets
 -- (theme.panelInset, via ns.Widgets.HeaderHeight for the header's own
--- contribution) -- "the panel hugs its content," per the brief, instead of
+-- contribution) -- "the panel hugs its content" instead of
 -- a constant nobody re-derived when a region's height changed.
 local STANDARD_ART_SIZE = 80
 local STANDARD_SIDE_BUTTON_SIZE = 26
@@ -438,7 +435,7 @@ end
 -- load." This only wires up the persisted-settings plumbing (so
 -- GetLayout()/IsLocked() answer correctly the instant anything asks, even
 -- before the player is ever shown); the frame tree itself still only
--- builds lazily on the first Show(), per the brief's own design decision.
+-- builds lazily on the first Show().
 function Player.Init()
     EnsureProfile()
 end
@@ -526,15 +523,15 @@ local function ApplyLock()
 end
 
 -- Repositions/resizes/shows/hides every region for `layoutName`. Never
--- creates or destroys a widget -- the brief's own rule ("SetLayout shows,
--- hides and resizes regions; it never rebuilds"). Reads theme.spacing/
+-- creates or destroys a widget (SetLayout shows,
+-- hides and resizes regions; it never rebuilds). Reads theme.spacing/
 -- theme.panelInset fresh every call (rather than caching them) so a live
 -- theme edit to either token is reflected the next time this runs, which
 -- FullRefresh below ensures happens on every theme change too, not just
 -- an explicit layout switch.
 --
--- D1 fix (task 8): every anchor below now resolves against `panel.Content`
--- (the border-inset child frame Widgets.CreatePanel now builds) instead of
+-- Every anchor below resolves against `panel.Content`
+-- (the border-inset child frame Widgets.CreatePanel builds) instead of
 -- `panel` itself, and every element that needs a specific pixel width gets
 -- it via an explicit, computed :SetWidth() number rather than a second
 -- SetPoint call sourced from a DIFFERENT relativeTo frame than its first
@@ -554,7 +551,7 @@ local function ApplyLayout(layoutName)
     local theme = ns.Themes.Current()
     local isCompact = layoutName == "compact"
 
-    -- D5 fix (task 8): forces the thinner nineslice-tooltip look under the
+    -- Forces the thinner nineslice-tooltip look under the
     -- ornate nineslice-dialog style while compact, regardless of which
     -- theme preset is active -- see Widgets.CreatePanel's own comment.
     panel:SetCompact(isCompact)
@@ -567,7 +564,7 @@ local function ApplyLayout(layoutName)
         local transportWidth = COMPACT_MAIN_BUTTON_SIZE + 2 * (COMPACT_SIDE_BUTTON_SIZE + theme.spacing)
         -- The column that holds the stacked title/artist line and the bar
         -- beneath it -- everything between the art and the transport
-        -- controls (mirrors the mockup's own `.compact .meta{flex:1}`).
+        -- controls (it takes whatever width is left over).
         local metaWidth = contentWidth - COMPACT_ART_SIZE - theme.spacing - transportWidth - theme.spacing
         local artistWidth = metaWidth - COMPACT_TITLE_WIDTH - TITLE_ARTIST_GAP
 
@@ -620,10 +617,10 @@ local function ApplyLayout(layoutName)
         local contentWidth = STANDARD_WIDTH - 2 * theme.panelInset
         local metaWidth = contentWidth - STANDARD_ART_SIZE - theme.spacing
 
-        -- Coordinator fix round 2 (task 8, D6 fallout): X used to be a
+        -- X used to be a
         -- SECOND theme.panelInset offset from header's own left edge -- that
         -- was only correct while the header itself sat flush with panel's
-        -- raw edge (the D1 bug). Now that Widgets.CreateHeader insets the
+        -- raw edge. Now that Widgets.CreateHeader insets the
         -- header band by panelInset itself (see its own ApplyStyle
         -- comment), header's left edge already IS panel.Content's left edge
         -- -- a second panelInset here would double-count the border
@@ -631,13 +628,11 @@ local function ApplyLayout(layoutName)
         -- (the only reliable way to flow below a header whose real height
         -- varies by theme without reading header:GetHeight() -- see
         -- Widgets.HeaderHeight's own comment) with a plain theme.spacing
-        -- gap, not another panelInset -- the mockup's own header-to-content
-        -- gap (measured directly off the accepted mockup's rendered pixel
-        -- boxes: head bottom y=99, next row top y=111, i.e. a 12px gap on a
+        -- gap, not another panelInset -- the accepted design's header-to-content
+        -- gap (head bottom y=99, next row top y=111, i.e. a 12px gap on a
         -- 22px header) is a small cosmetic gap, not a second border-
         -- clearance inset; the previous panelInset-sized gap here (24 for
-        -- Azeroth) was most of the "too much dead space" the coordinator
-        -- flagged.
+        -- Azeroth) was most of the "too much dead space".
         art:SetSize(STANDARD_ART_SIZE, STANDARD_ART_SIZE)
         art:ClearAllPoints()
         art:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -theme.spacing)
@@ -661,7 +656,7 @@ local function ApplyLayout(layoutName)
         -- art is taller than the stacked title/artist/album column in every
         -- theme's current font sizes, so the bar/transport/volume stack
         -- starts below ART's bottom, not the (shorter) text column's --
-        -- matching the mockup, where the bar's own top sits level with the
+        -- matching the design, where the bar's own top sits level with the
         -- art's bottom regardless of how little text space is used above it.
         bar:ClearAllPoints()
         bar:SetPoint("TOPLEFT", art, "BOTTOMLEFT", 0, -theme.spacing)
@@ -673,7 +668,7 @@ local function ApplyLayout(layoutName)
         -- elapsedLabel/totalLabel share the SAME anchor and width (the
         -- label wrapper's own justify, set once in EnsureBuilt, is what
         -- actually separates them: elapsed hugs the left edge, total hugs
-        -- the right) -- this is what keeps D1's original "0:30 and 0:42
+        -- the right) -- this is what keeps the original "0:30 and 0:42
         -- render completely outside the frame" bug from recurring: there is
         -- only ever ONE source of truth for this row's rectangle, never a
         -- second, independently-sourced point that could disagree with it.
@@ -724,7 +719,7 @@ local function ApplyLayout(layoutName)
             expandedRegion:SetPoint("BOTTOM", panel.Content, "BOTTOM", 0, 0)
         end
 
-        -- D6 fix (task 8): the panel used to be a flat STANDARD_HEIGHT = 215
+        -- The panel used to be a flat STANDARD_HEIGHT = 215
         -- guess, taller than the stack of regions it actually holds, with a
         -- dead gap below the volume row. This is the real sum: header +
         -- the gap below it, the taller of (art) or (the stacked text
@@ -739,12 +734,12 @@ local function ApplyLayout(layoutName)
             + TEXT_LINE_GAP + TIME_LABEL_HEIGHT
             + theme.spacing + STANDARD_MAIN_BUTTON_SIZE
             + theme.spacing + VOLUME_ROW_HEIGHT
-        -- Coordinator fix round 3 (regression from round 2): this summed to
+        -- This used to sum to
         -- headerHeight + spacing + contentHeight + panelInset -- ONE
         -- panelInset term. But the real anchor chain now spends a
         -- panelInset BEFORE the header even starts too (header:SetPoint
         -- insets it from panel's top by panelInset -- Widgets.CreateHeader,
-        -- round 2's own fix for the plate-clipped-by-the-border bug). The
+        -- the fix for the plate-clipped-by-the-border bug). The
         -- single panelInset term here was silently absorbed by that leading
         -- inset instead of ever reaching the bottom: volumeRow's real
         -- bottom edge (panelInset + headerHeight + spacing + contentHeight,
@@ -774,16 +769,13 @@ local function ApplyLayout(layoutName)
     nextButton:SetPoint("LEFT", playButton, "RIGHT", theme.spacing, 0)
 
     if layoutName ~= "compact" then
-        -- Coordinator fix round 3 (reverts round 2's D4 "fix"): round 2
-        -- chained shuffle/repeat/like off the prev/play/next trio because a
-        -- screenshot read as "flung to the edges." The coordinator re-checked
-        -- the accepted mockup's own CSS afterward: `.side{position:absolute;
-        -- right:0}` / `.side.l{left:0}` are flush against `.ctl`'s own
-        -- edges -- genuinely flush, not a rendering illusion -- confirmed by
-        -- directly rendering the mockup and reading its real pixel boxes
-        -- (see the task report). The "flung apart" look was the screenshot's
-        -- own 2.6x magnification, not the layout. Back to flush against
-        -- transportRow's own edges, matching the mockup exactly.
+        -- Shuffle/repeat/like sit flush against transportRow's own edges,
+        -- matching the accepted design exactly: the design's side controls
+        -- are genuinely flush against the control row's edges, not a
+        -- rendering illusion. (An earlier version chained them off the
+        -- prev/play/next trio because a screenshot read as "flung to the
+        -- edges"; that look was the screenshot's own 2.6x magnification,
+        -- not the layout.)
         shuffleButton:ClearAllPoints()
         shuffleButton:SetPoint("LEFT", transportRow, "LEFT", 0, 0)
         repeatButton:ClearAllPoints()
@@ -808,7 +800,7 @@ end
 
 -- Pushes the current ns.State snapshot into every widget: text, art,
 -- progress, and every control's enabled/active/disabledReason via
--- ComputeControlState. The disconnected state (Review Focus 2) renders
+-- ComputeControlState. The disconnected state renders
 -- through the exact same code path as connected -- no branch skips a
 -- widget entirely -- so it can never come out half-populated: the art
 -- frame and the progress bar already default to their own "nothing yet"
@@ -843,7 +835,7 @@ local function RenderSnapshot(snapshot)
         albumLabel:Hide()
     end
 
-    -- No art source exists anywhere in this plan yet (design 4.1's slot
+    -- No art source exists anywhere yet (the slot
     -- pool is a companion feature); always the themed placeholder.
     art:SetArt(nil)
 
@@ -855,12 +847,12 @@ local function RenderSnapshot(snapshot)
     -- come), so the player must stop following the cursor too.
     if not controlState.seek.enabled then seekDrag.Cancel() end
 
-    -- I6 fix (whole-branch review): disconnected -- design 4.0's NORMAL
+    -- Disconnected -- the NORMAL
     -- state today, not a transient loading moment -- now gets the static,
     -- dimmed indeterminate look (bar:SetIndeterminate(true, true)) instead
     -- of the animated bounce ns.State.Progress()'s own nil result would
     -- otherwise drive it into via SetProgress. A CONNECTED source with a
-    -- still-unknown duration (a live stream, Review Focus 5) keeps the
+    -- still-unknown duration (a live stream) keeps the
     -- genuinely-animated look via the unchanged bar:SetProgress call.
     -- While the user drags the bar it shows the cursor, not the state.
     local dragging = seekDrag.IsActive()
@@ -907,7 +899,7 @@ end
 -- Re-reads theme.spacing/padding into the layout AND re-renders the
 -- current snapshot. Called on every ns.State change and every ns.Themes
 -- change while the panel is shown (see EnsureBuilt's OnShow/OnHide hooks
--- below) -- this is what makes a live theme-preset switch (Task 6) move
+-- below) -- this is what makes a live theme-preset switch move
 -- spacing-dependent positions immediately, the same way every widget's own
 -- AttachThemeAutoRestyle already makes colours/fonts update live.
 -- The bar and the elapsed time between state changes. State only changes when
@@ -936,13 +928,13 @@ local function FullRefresh()
 end
 
 -- ============================================================================
--- Task 5: the expanded layout's tab strip (Lyrics, Playlists, Search,
--- Queue, Zones -- order matches the accepted mockup's tab row exactly).
+-- The expanded layout's tab strip (Lyrics, Playlists, Search,
+-- Queue, Zones -- order matches the accepted design's tab row exactly).
 -- Playlists/Queue share ns.Panes.List.Create; Search/Zones each get a
 -- plain centred "coming with the companion" message rather than being
--- hidden tabs -- the brief's own design decision: "they need a companion
--- that does not exist yet, so say so in the pane rather than pretending
--- they are coming imminently."
+-- hidden tabs: they need a companion
+-- that does not exist yet, so the pane says so rather than pretending
+-- they are coming imminently.
 -- ============================================================================
 
 local LIST_ROW_PADDING = 6
@@ -958,7 +950,7 @@ local function SetRowPlaceholderFont(fontString)
     fontString:SetFont(theme.fontFace, theme.fontSizeSmall, "")
 end
 
--- "%d songs"/"%d song" picked by count -- review fix (minor): a bare
+-- "%d songs"/"%d song" picked by count: a bare
 -- "%d songs" read as "1 songs" for a single-track playlist.
 local function FormatTrackCount(count)
     count = count or 0
@@ -975,8 +967,8 @@ end
 -- ownership just changed to the Playlists pane, including a hand-off from
 -- a DIFFERENT renderer (Queue's) that left ITS OWN fields on the same
 -- physical button. ns.Panes.List itself already hides every foreign
--- field the instant that happens (the real fix -- a review found the
--- first pass's per-renderer `playlistRowBuilt` flag only stopped the
+-- field the instant that happens (the real fix -- the earlier
+-- per-renderer `playlistRowBuilt` flag only stopped the
 -- CRASH, not a silent overlay: Queue's TitleText/ArtistText stayed
 -- SHOWN underneath Playlists' own NameText/CountText, same layer, no Lua
 -- error). This function's own job is now just: reuse NameText/CountText
@@ -1038,9 +1030,9 @@ local function RenderQueueRow(button, data, index, isFirstBind)
 end
 
 -- A tab whose feature does not exist yet (Search, Zones -- both need a
--- companion link that is out of scope for this whole plan): one centred,
+-- companion feature that does not exist yet): one centred,
 -- wrapped, explanatory label, built through ns.Widgets' own documented
--- constructors/setters (CreateLabel + this task's new SetJustifyH/
+-- constructors/setters (CreateLabel + the SetJustifyH/
 -- SetWordWrap wrappers) -- never a blank pane, which would read as broken
 -- rather than "not built yet."
 local function BuildComingWithCompanionPane(emptyText)
@@ -1113,7 +1105,7 @@ local function EnsureBuilt()
     EnsureProfile()
 
     -- No initial height: ApplyLayout (below) always runs before the panel is
-    -- ever shown and sets both dimensions for real (D6: the height is now
+    -- ever shown and sets both dimensions for real (the height is
     -- computed from actual content, not a fixed guess) -- an initial height
     -- here would just be a dead value overwritten a few lines down.
     panel = ns.Widgets.CreatePanel(UIParent, { width = STANDARD_WIDTH })
@@ -1158,7 +1150,7 @@ local function EnsureBuilt()
     })
     elapsedLabel = ns.Widgets.CreateLabel(panel, "muted")
     totalLabel = ns.Widgets.CreateLabel(panel, "muted")
-    -- D1 fix (task 8): elapsedLabel and totalLabel now share one full-width
+    -- elapsedLabel and totalLabel share one full-width
     -- anchor (see ApplyLayout) -- right-justify is what pins totalLabel's
     -- text to the row's right edge instead of a second, independently
     -- anchored point. Set once here (layout-invariant) rather than every
@@ -1169,24 +1161,23 @@ local function EnsureBuilt()
 
     local disabledReason = ns.L.WOWIFY_UI_REASON_NOT_CONNECTED
 
-    -- D4 fix (task 8): letter glyphs ("<<", ">", "||", "S", "R", "L") read as
+    -- Letter glyphs ("<<", ">", "||", "S", "R", "L") read as
     -- unstyled placeholder text, not transport controls. No verified Forever
     -- atlas for play/pause/shuffle/repeat/prev/next was found (checked the
-    -- facts sheet and the wow-native-ui/wow-ui-skinning reference material;
+    -- Blizzard UI reference material;
     -- also tried a live GitHub code search across Gethe/wow-ui-source for
     -- "forwardarrow"/"backwardarrow"/"icon-shuffle"/"icon-repeat"/etc --
     -- none of those strings exist in that tree, and WoW's own UI simply has
-    -- no shipped "media player" icon set) -- so per the brief's own
-    -- fallback, these are this addon's own small TGA glyphs under
+    -- no shipped "media player" icon set) -- so these are this addon's
+    -- own small TGA glyphs under
     -- addon/WoWify/media/ (play/pause/prev/next/shuffle/repeat/heart.tga),
     -- shipped the same way icon.tga already is: 32x32, 32-bit, uncompressed,
     -- solid WHITE shapes with an anti-aliased alpha mask so CreateIconButton's
     -- existing SetVertexColor tinting (buttonIcon/Dim/On) colours them
     -- exactly like a real atlas icon would be. Traced from the accepted
-    -- mockup's own inline SVG paths (see the generator script referenced in
-    -- the task report) -- shuffle/repeat are a deliberate simplification of
-    -- the mockup's own multi-segment paths, not a literal trace; see the
-    -- report for why.
+    -- design's own inline SVG paths -- shuffle/repeat are a deliberate
+    -- simplification of the design's own multi-segment paths, not a
+    -- literal trace.
     local ICON_PATH = "Interface\\AddOns\\WoWify\\media\\"
 
     prevButton = ns.Widgets.CreateIconButton(transportRow, {
@@ -1221,7 +1212,7 @@ local function EnsureBuilt()
         enabled = false, disabledReason = disabledReason,
     })
 
-    -- C1 fix (whole-branch review): these three used to be parented to
+    -- These three used to be parented to
     -- `panel` directly, unlike transportRow's own prev/play/pause/next/
     -- shuffle/repeat/like, which are all children of transportRow itself.
     -- ApplyLayout's compact branch hides volumeRow wholesale (see above);
@@ -1249,7 +1240,7 @@ local function EnsureBuilt()
     assert(volumeBar:GetParent() == volumeRow, "volumeBar must be a child of volumeRow")
     assert(volumePercentLabel:GetParent() == volumeRow, "volumePercentLabel must be a child of volumeRow")
 
-    -- Task 5: the tab strip fills the whole reserved expanded region.
+    -- The tab strip fills the whole reserved expanded region.
     -- Mounted once, here, like every other child in this function --
     -- ApplyLayout only ever shows/hides expandedRegion itself (see above),
     -- never rebuilds or repositions anything inside it, per "one frame
@@ -1281,11 +1272,9 @@ local function EnsureBuilt()
         SavePosition()
     end)
 
-    -- I1 fix (whole-branch review): the quick menu's own header comment
-    -- always claimed "UI/Player.lua calls ns.QuickMenu and
-    -- ns.QuickMenu.Toggle(frame) from its right-click handler" -- that hook
-    -- was assigned in Task 5's dispatch prose but never actually written
-    -- into this file, so the quick menu (layout/theme/lock/hide/settings)
+    -- The quick menu's own header comment says "UI/Player.lua calls
+    -- ns.QuickMenu and ns.QuickMenu.Toggle(frame) from its right-click
+    -- handler" -- this is that hook. Without it the quick menu (layout/theme/lock/hide/settings)
     -- was unreachable from the player itself, only from the minimap button.
     -- `panel` is a plain Frame, not a Button, so OnMouseUp fires on any
     -- mouse release while EnableMouse(true) (already set above) regardless
@@ -1293,7 +1282,7 @@ local function EnsureBuilt()
     -- Minimap.lua's own right-click handling: ns.QuickMenu may not exist at
     -- all (a client where MenuUtil/Blizzard_Menu never loaded).
     --
-    -- This also closes the compounding gap the same finding raised: in
+    -- This also closes a compounding gap: in
     -- Parchment/Minimal (headerStyle == "none", header hidden entirely in
     -- compact too) there was no on-frame way to close the player at all,
     -- only /wowify and the minimap button. Decided NOT to add a separate
@@ -1308,15 +1297,15 @@ local function EnsureBuilt()
         end
     end)
 
-    -- [DO] Minor fix (whole-branch review): today only the initial build
+    -- Today only the initial build
     -- (RestorePosition above/below) and an explicit Settings-slider
     -- Player.SetScale call ever re-clamp the saved position -- a
     -- mid-session resolution change (alt-tabbing out and changing display
     -- settings, moving the window to a different monitor on an ultrawide/
     -- multi-monitor setup) left a panel that was fully on screen at the
     -- OLD resolution hanging off the edge at the new one until the next
-    -- /reload. DISPLAY_SIZE_CHANGED and UI_SCALE_CHANGED (both VERIFIED
-    -- real Forever events via check_api.py -- VideoDocumentation.lua /
+    -- /reload. DISPLAY_SIZE_CHANGED and UI_SCALE_CHANGED (both verified
+    -- real Forever events -- VideoDocumentation.lua /
     -- UIManagerDocumentation.lua) fire exactly when that can happen.
     -- pcall per CLAUDE.md's hard rule: RegisterEvent throws on an event a
     -- client doesn't know, and this file must not let a future flavor's
@@ -1331,7 +1320,7 @@ local function EnsureBuilt()
     end)
 
     ApplyLayout(EnsureProfile().layout)
-    -- Task 7 fix round 1: scale MUST be applied before RestorePosition, not
+    -- Scale MUST be applied before RestorePosition, not
     -- after -- RestorePosition clamps using panel:GetScale() read fresh
     -- (see its own comment), so if scale were still the default 1 here, a
     -- persisted non-1 scale would then be applied afterward with no
@@ -1348,7 +1337,7 @@ local function EnsureBuilt()
     -- while hidden) and the same discipline every Widgets constructor
     -- already applies to itself.
     panel:HookScript("OnShow", function()
-        -- I5 fix (whole-branch review): this used to subscribe FullRefresh
+        -- This used to subscribe FullRefresh
         -- (ApplyLayout + RenderSnapshot) to EVERY state change, including
         -- the fixture's own once-a-second `position`/`positionAt` tick,
         -- which the layout depends on NOT AT ALL (ApplyLayout only ever
@@ -1447,13 +1436,13 @@ function Player.IsLocked()
     return EnsureProfile().locked == true
 end
 
--- Player.SetScale(value) / Player.GetScale() -- Task 7 (carried-over item
--- 1): the Scale slider (Settings.lua's General section) persisted to
--- ns.db.scale since Task 6 but had no consumer; this is that consumer.
+-- Player.SetScale(value) / Player.GetScale() -- the Scale slider
+-- (Settings.lua's General section) persists to
+-- ns.db.scale; this is its consumer.
 -- Same "persist unconditionally, apply live only if the frame tree
 -- already exists" shape as Lock/ApplyLock above.
 --
--- Fix round 1 (controller-caught): scaling the panel is NOT a pure resize
+-- Scaling the panel is NOT a pure resize
 -- in place -- it DOES need to touch position/clamping every time it
 -- changes. Frame:SetScale changes the panel's actual on-screen footprint
 -- (frameW/frameH * scale) while GetWidth()/GetHeight() keep reporting the
@@ -1469,7 +1458,7 @@ end
 -- live, not just once at build time.
 --
 -- Guarded against a missing ns.db exactly like Settings.lua's original
--- placeholder getScale/setScale did (Task 6), so a call before Core.lua's
+-- placeholder getScale/setScale did, so a call before Core.lua's
 -- ADDON_LOADED sets ns.db is a harmless no-op/default rather than an
 -- error -- defensive symmetry only; in practice Settings.lua never
 -- reaches either function before ns.db exists.
@@ -1567,8 +1556,8 @@ end
 -- Persists whatever is currently known (position, if the frame was ever
 -- built this session; layout/lock are already written immediately on
 -- every SetLayout/Lock call) -- called from Core.lua on PLAYER_LOGOUT as a
--- safety net alongside drag-stop's own immediate save, per the brief: "so
--- a crash loses at most the current drag." A no-op if the player was never
+-- safety net alongside drag-stop's own immediate save, so
+-- a crash loses at most the current drag. A no-op if the player was never
 -- shown this session (nothing new to capture).
 function Player.Flush()
     if panel then
@@ -1577,11 +1566,10 @@ function Player.Flush()
 end
 
 -- Not part of the documented ns.Player interface -- exposed solely so
--- UI/PanesHarness.lua's simulator check (Task 5) can select an expanded-
--- layout tab without a mouse click on the game canvas, which this
--- project's own UIForever workflow notes cannot be driven by coordinate
--- (the canvas is WebGL and unreadable; see docs/research/
--- 2026-11-22-uiforever-workflow.md). Mirrors UI/Themes.lua's own
+-- UI/PanesHarness.lua's simulator check can select an expanded-
+-- layout tab without a mouse click on the game canvas, which UIForever
+-- cannot target by coordinate
+-- (the canvas is WebGL and unreadable). Mirrors UI/Themes.lua's own
 -- Themes._internal precedent for exactly this "test-only, not a public
 -- API" exposure. A no-op (returns false) before the player has ever been
 -- built or outside the expanded layout, same as ns.Tabs' own SelectTab.
