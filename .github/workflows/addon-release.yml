@@ -17,17 +17,14 @@ jobs:
       # Builds one zip per flavor by reading the Interface line out of each TOC.
       # Secrets are optional: with none set, this still produces artifacts you can
       # download from the workflow run, which is useful for testing the pipeline.
+      # It uploads to the addon sites only; the GitHub release is created by the
+      # "Companion release" workflow, so no GitHub token is passed here.
       #
-      # I12: pinned to a commit SHA, not the moving `master` branch ref, since this
-      # step receives four secrets (CF_API_KEY, WOWI_API_TOKEN, WAGO_API_TOKEN,
-      # GITHUB_TOKEN). SHA resolved from the v2.7.0 tag (an annotated tag; dereferenced
-      # to its underlying commit) via:
-      #   gh api repos/BigWigsMods/packager/git/ref/tags/v2.7.0 --jq '.object.sha'
-      #   gh api repos/BigWigsMods/packager/git/tags/<that sha> --jq '.object.sha'
+      # The action is pinned to a commit SHA, not a moving branch, because this
+      # step receives the addon-site API tokens. The SHA is the v2.7.0 tag.
       - name: Package and release
         uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
           WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
-          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

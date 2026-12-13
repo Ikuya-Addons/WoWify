@@ -41,7 +41,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{applog,capture,config,engine,link,media,protocol,tray,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,autostart,capture,config,engine,link,media,protocol,tray,ui,update,version,wow}
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
 .github/workflows/   CI and release builds
@@ -76,6 +76,15 @@ Go:
   AddOns folder and `%APPDATA%\WoWify`.
 - The default log holds rare events only (start, stop, link, errors). Per-request diagnostic
   lines are opt-in (`-trace`).
+- The settings window is a WebView2 page served from embedded assets. It opens no local port and
+  loads nothing remote. No DLL ships.
+- Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
+  registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
+  during an update the companion's own exe plus one sibling file.
+- The only network use is anonymous HTTPS to GitHub, for release lookup and download.
+- Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
+  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata`) and `checksums.txt`
+  (`<sha256>  <name>` lines). The release build sets `version.Version` and `update.Repo` with `-X`.
 
 ## Commands
 
@@ -110,6 +119,8 @@ regardless of what it enables:
 - Never use captured pixels for anything but decoding the addon's own strip (no OCR of game
   state, no bot logic, no automation triggers).
 - No multi-client broadcasting of any input, ever.
+- Write only to the locations listed under the Go conventions. The registry value is the only
+  registry write. Network use is anonymous HTTPS to GitHub and nothing else.
 
 ## What not to do
 

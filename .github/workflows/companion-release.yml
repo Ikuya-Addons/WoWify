@@ -1,0 +1,124 @@
+name: Companion release
+
+# Publishes the GitHub release for a version tag: the companion exe, the addon
+# archive and a checksum file. The Release workflow publishes the addon to the
+# addon sites and does not create the GitHub release, so the two never race.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Windows runner: the Go tests need Windows, and 7z is preinstalled.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+            throw "Release tags must look like v1.2.3 (three numbers). Got '$tag'."
+          }
+          "VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: companion/go.mod
+
+      - name: Vet and test
+        working-directory: companion
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the companion
+        working-directory: companion
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
+          $ld = "-s -w -H=windowsgui " +
+            "-X github.com/wowify/wowify/companion/internal/version.Version=$env:VERSION " +
+            "-X github.com/wowify/wowify/companion/internal/update.Repo=${{ github.repository }}"
+          go build -ldflags $ld -o "$env:RUNNER_TEMP/out/wowify-companion.exe" ./cmd/wowify-companion
+          if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
+
+      - name: Package the addon
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item addon/WoWify (Join-Path $stage 'WoWify') -Recurse
+          $dir = Join-Path $stage 'WoWify'
+          Remove-Item (Join-Path $dir 'linkdata') -Recurse -Force -ErrorAction SilentlyContinue
+          # Same exclusions as the addon packager metadata: no runtime link
+          # folder, no dev-only harnesses, no packager file.
+          foreach ($rel in 'UI/WidgetsHarness.lua', 'UI/PanesHarness.lua', '.pkgmeta') {
+            Remove-Item (Join-Path $dir $rel) -Force -ErrorAction SilentlyContinue
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          foreach ($name in 'WoWify.toc', 'WoWify_Camelot.toc') {
+            $path = Join-Path $dir $name
+            $text = [IO.File]::ReadAllText($path)
+            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:VERSION")
+            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:VERSION))\s*$") {
+              throw "$name has no '## Version:' line"
+            }
+            [IO.File]::WriteAllText($path, $new, $utf8)
+          }
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          Push-Location $stage
+          7z a -tzip $zip WoWify | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          Pop-Location
+
+      - name: Check the archive layout
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          $za = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $bad = @($za.Entries | Where-Object {
+              $_.FullName.Contains('\') -or -not $_.FullName.StartsWith('WoWify/') -or
+              $_.FullName -match '(?i)(^|/)linkdata(/|$)'
+            })
+            if ($bad.Count -gt 0) {
+              $bad | ForEach-Object { Write-Error "Bad entry: $($_.FullName)" }
+              throw 'The addon archive layout is wrong.'
+            }
+            if (-not ($za.Entries | Where-Object { $_.FullName -eq 'WoWify/WoWify.toc' })) {
+              throw 'WoWify/WoWify.toc is missing from the archive.'
+            }
+          } finally { $za.Dispose() }
+
+      - name: Write checksums
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          $lines = foreach ($name in "wowify-companion.exe", "WoWify-$env:VERSION.zip") {
+            $h = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower()
+            "$h  $name"
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::WriteAllText((Join-Path $out 'checksums.txt'), (($lines -join "`n") + "`n"), $utf8)
+          Get-Content (Join-Path $out 'checksums.txt')
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          gh release create $env:GITHUB_REF_NAME `
+            (Join-Path $out 'wowify-companion.exe') `
+            (Join-Path $out "WoWify-$env:VERSION.zip") `
+            (Join-Path $out 'checksums.txt') `
+            --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }

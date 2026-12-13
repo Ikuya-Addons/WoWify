@@ -47,7 +47,12 @@ other companion apps. The companion:
 
 ## Using it
 
-Start the companion, then the game. Open the player with `/wowify`.
+Start the companion, then the game. The first time, the companion opens a setup window: it finds
+your game folder, installs the addon and links to the game by itself. After that it lives in the
+tray; open the window again from the tray icon. Open the player in game with `/wowify`.
+
+The window needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already
+have. The link to the game works without it.
 
 | Command | What it does |
 |---|---|
@@ -58,6 +63,11 @@ Start the companion, then the game. Open the player with `/wowify`.
 | `/wowify version` | Print the addon version |
 
 More options, including themes, are in the game's Options under AddOns, WoWify.
+
+## Updates
+
+The companion checks for updates from its window. Automatic updating is off by default. The check
+is one anonymous request to GitHub. The addon is updated together with the companion.
 
 ## If the player says "not connected"
 
@@ -72,6 +82,11 @@ More options, including themes, are in the game's Options under AddOns, WoWify.
 
 WoWify has no accounts and collects nothing. The companion keeps a small settings file and a log
 on your own PC, under `%APPDATA%\WoWify`.
+
+## Third-party notices
+
+The background effect in the companion window is adapted from the NoiseField component by
+BAGHERIFarzad (fb-components), used under the MIT licence.
 
 ## Licence
 
