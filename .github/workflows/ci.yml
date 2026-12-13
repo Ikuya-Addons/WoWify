@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  go:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: companion/go.mod
+      - run: cd companion && go vet ./...
+      - run: cd companion && go test ./...
+
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # I4: nothing ran tools/test.ps1, so the Lua half of the golden-vector
+      # suite -- the whole point of companion/internal/protocol/testdata/
+      # golden.json -- had never run in CI. tests/run.lua is plain Lua 5.1
+      # (io.open, io.stderr, os.exit) and every path it builds is joined with
+      # a forward slash, so it runs here unchanged; tools/test.ps1 resolves
+      # the same interpreter name as a last resort, so the two cannot end up
+      # pinned to different Luas.
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Lua specs
+        run: lua5.1 tests/run.lua "$PWD" tests/*_spec.lua
+      - name: Determine luacheck args
+        id: luacheck_args
+        run: |
+          if [ -d "spike" ]; then
+            echo "args=addon tests spike --config .luacheckrc" >> $GITHUB_OUTPUT
+          else
+            echo "args=addon tests --config .luacheckrc" >> $GITHUB_OUTPUT
+          fi
+      - uses: lunarmodules/luacheck@v1
+        with:
+          args: ${{ steps.luacheck_args.outputs.args }}

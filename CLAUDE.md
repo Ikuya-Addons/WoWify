@@ -1,0 +1,118 @@
+# WoWify
+
+A music player inside World of Warcraft: Forever, for Spotify and any other Windows media app.
+Two deliverables in one repo: a Lua addon and a Go companion that bridges the game's sandbox.
+
+## Target client
+
+WoW: Forever only for v1. Interface `16001`, game type `camelot` (alias `forever`). It is
+**mainline-family**, not Classic: `C_Item`, `C_Spell`, `C_GamePad`, Edit Mode exist; the
+Classic globals do not. Hard rules that follow from Forever's restrictions:
+
+- Guard `WOW_PROJECT_CAMELOT` before comparing to it. Never write `if iface < 20000`.
+- `pcall(frame.RegisterEvent, frame, event)` for every registration.
+- Guard every Blizzard frame global with `if Frame then`.
+- `ReloadUI()` is protected: tell the user to `/reload`, never offer a button that calls it.
+- Never override `PAD*` bindings (`SetOverrideBinding*` with PAD keys taints the interact path).
+- Any CVar the addon changes needs an explicit confirmation dialog and must be restored on unlink.
+- Budget: < 0.3 ms per frame idle, < 1 ms during a transfer. Prefer `C_Timer` over `OnUpdate`;
+  localize hot globals only inside hot paths.
+- Flavor-agnostic code: feature detection, one `Compat.lua`, no negative flavor tests. Retail and
+  Classic ports are a TOC-and-test task later, not a rewrite.
+
+Verify any WoW API you are not certain of (name, arguments, return order, event payload) against
+the client's generated documentation or `https://warcraft.wiki.gg/wiki/API:<Name>` before using
+it. Comment any call that could not be verified with `-- UNVERIFIED:`.
+
+## How the two halves talk
+
+There are exactly two channels, and no input channel of any kind:
+
+- **Pixel strip, addon to companion.** The addon draws a row of coloured cells in the bottom-left
+  corner of the game window; the companion reads them from the screen.
+- **Slot files, companion to addon.** The companion writes small font files into pre-existing
+  placeholders under `Interface\AddOns\WoWify\linkdata`; the addon reads them by measuring text.
+
+Protocol constants (message ids, CRC-8, frame layout) live in `companion/internal/protocol` and
+`addon/WoWify/Link/Protocol.lua` and must stay byte-identical; both sides run the same golden
+test vectors in CI.
+
+## Layout
+
+```
+addon/WoWify/        Lua/XML addon
+companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{applog,capture,config,engine,link,media,protocol,tray,version,wow}
+tests/               headless Lua specs, run against a WoW API stub
+tools/               test and lint runners
+.github/workflows/   CI and release builds
+```
+
+The two `.toc` files (`WoWify.toc`, `WoWify_Camelot.toc`) must always list the same files in the
+same order.
+
+Pure logic belongs in files the headless harness can test: `powershell -NoProfile -File
+tools/test.ps1` runs every `tests/*_spec.lua` under Lua 5.1 against a WoW API stub. Anything that
+builds real frames has to be checked in a UI simulator or in game.
+
+## Conventions
+
+Lua:
+- Every file starts `local addonName, ns = ...`, or `local _, ns = ...` when it never references
+  `addonName` (an unused chunk local trips luacheck W211). No globals except the SavedVariables
+  (`WoWifyDB`, `WoWifyThemes`) and the `BINDING_*` strings.
+- Event handlers live in a dispatch table, one named function per event.
+- All user-visible text goes through `ns.L[...]` with a complete enUS fallback.
+- UI is built from Blizzard templates and atlases first; custom textures only where stock has
+  nothing. Theme values are tokens read from `UI/Themes.lua`, never literals in widget code.
+- A line meant to be one pixel thick goes through `Widgets.SetHairline`, so it stays a whole
+  screen pixel at every UI and player scale.
+
+Go:
+- Go 1.26, `GOOS=windows`, `CGO_ENABLED=0`. No native DLL ships with the companion: the only
+  non-stdlib native calls are Win32 screen capture (`user32`/`gdi32`) and WinRT for the Windows
+  media session, both loaded via `syscall`/`golang.org/x/sys/windows`.
+- Secrets are DPAPI-encrypted in `%APPDATA%\WoWify\config.json`.
+- The companion only ever reads pixels from the WoW window region and writes files under its own
+  AddOns folder and `%APPDATA%\WoWify`.
+- The default log holds rare events only (start, stop, link, errors). Per-request diagnostic
+  lines are opt-in (`-trace`).
+
+## Commands
+
+```
+luacheck addon tests --config .luacheckrc
+powershell -NoProfile -File tools/test.ps1
+cd companion && go vet ./... && go test ./...
+cd companion && go build -ldflags "-s -w -H=windowsgui" -o dist/wowify-companion.exe ./cmd/wowify-companion
+```
+
+## Testing
+
+Changes to `## SavedVariables`, `## Interface` or dependencies in the TOC need a full client
+restart, not `/reload`. New files added under `addon/WoWify` also need a restart before the
+client indexes them.
+
+Never describe something as working in game unless it was actually run in game. State what was
+verified and at which level: static checks, headless tests, simulator, or in game.
+
+## Account safety (non-negotiable)
+
+The companion must stay in the "peripheral and overlay" category that streaming software, voice
+overlays and other companion apps occupy. Any change that crosses one of these lines is rejected
+regardless of what it enables:
+
+- Never inject code into, attach a debugger to, or open a handle to the WoW process beyond what
+  `PrintWindow`/`BitBlt` on its window needs.
+- Never read or write WoW process memory, hook game functions, or touch Blizzard DLLs or files
+  outside `Interface\AddOns\WoWify`.
+- Never send keyboard or mouse input to the game, and never type into chat.
+- Do not add a virtual input device of any kind. Users should never need a driver.
+- Never use captured pixels for anything but decoding the addon's own strip (no OCR of game
+  state, no bot logic, no automation triggers).
+- No multi-client broadcasting of any input, ever.
+
+## What not to do
+
+- Do not pull Ace3 or other libraries without a written reason.
+- Do not use the Spotify logo or Spotify green as a default anywhere in the default theme.
+- Do not create files in the game's AddOns folder directly; everything goes through `addon/WoWify`.

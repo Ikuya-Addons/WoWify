@@ -1,0 +1,653 @@
+-- tests/player_spec.lua -- spec for addon/WoWify/UI/Player.lua, run by
+-- tests/run.lua under tools/test.ps1. Pins down the Task 4 brief's two
+-- pure, headlessly-testable functions: ns.Player.ClampToScreen and
+-- ns.Player.ComputeControlState. Frame assembly (EnsureBuilt/ApplyLayout/
+-- RenderSnapshot and everything Show/Hide/SetLayout/Lock touch) needs a
+-- real client and is checked in the UIForever simulator instead, same
+-- split tests/widgets_spec.lua already established for Task 3.
+--
+-- Review Focus coverage pinned to this task: RF1 (a 200-character title
+-- must not move the control row), RF2 (no data source at all disables
+-- every control; a single false capability flag disables only its own
+-- control), RF3 (an off-screen or nil/zero saved position is clamped or
+-- centred).
+
+-- Loads a brand-new copy of Player.lua into a brand-new namespace table,
+-- same FreshThemes/FreshState/FreshWidgets pattern as the other UI specs
+-- -- except Player.lua's ComputeControlState reads ns.L directly (for
+-- disabled-reason strings), so Locales/enUS.lua is loaded into the SAME
+-- fresh `ns` table first, mirroring the real TOC's own load order
+-- (Locales/enUS.lua loads before UI/Player.lua in both committed TOCs).
+-- Player.lua's module body itself touches no other WoW API or ns.*
+-- member at load time (every CreateFrame/ns.State/ns.Themes/ns.Widgets
+-- call lives inside a function body this spec never invokes), so loading
+-- it alone (plus the locale file) under the headless stub is safe.
+local function FreshPlayer()
+    local ns = {}
+
+    local localeChunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Locales/enUS.lua"))
+    localeChunk("WoWify", ns)
+
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Player.lua"))
+    chunk("WoWify", ns)
+
+    return ns.Player
+end
+
+-- Same load as FreshPlayer, except `ns.db` is a plain table before
+-- Player.lua's chunk ever runs -- standing in for Core.lua's own
+-- `ns.db = WoWifyDB` assignment (ADDON_LOADED), which always happens
+-- before Settings.lua can ever reach ns.Player.GetScale/SetScale in the
+-- real client. `panel` stays nil (EnsureBuilt is never called here --
+-- frame assembly needs a real client, see this file's own header
+-- comment), so these specs exercise ONLY the ns.db persistence half of
+-- SetScale/GetScale, not the panel:SetScale(...) live-apply half (that
+-- half is checked in the UIForever simulator per the task report).
+local function FreshPlayerWithDB()
+    local ns = {}
+
+    local localeChunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Locales/enUS.lua"))
+    localeChunk("WoWify", ns)
+
+    ns.db = {}
+
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Player.lua"))
+    chunk("WoWify", ns)
+
+    return ns.Player, ns
+end
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local function assertClose(actual, expected, message)
+    if type(actual) ~= "number" or math.abs(actual - expected) > 1e-6 then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+-- Base snapshot shape (ns.State's own DefaultSnapshot, retyped here --
+-- black-box, same philosophy as tests/themes_spec.lua's own retyped
+-- TOKENS table -- so a shared bug between State.lua and Player.lua can't
+-- hide a real failure from this spec).
+local function DisconnectedSnapshot()
+    return {
+        connected = false, source = nil, playing = false, title = nil, artist = nil,
+        album = nil, duration = nil, position = nil, positionAt = nil, artSlot = nil,
+        shuffle = false, repeatMode = "off", liked = false, volume = nil,
+        canSeek = false, canNext = false, canPrev = false, canLike = false,
+    }
+end
+
+local function ConnectedSnapshot(overrides)
+    local snapshot = DisconnectedSnapshot()
+    snapshot.connected = true
+    snapshot.playing = true
+    snapshot.title = "Invincible"
+    snapshot.artist = "Russell Brower, Jason Hayes"
+    snapshot.album = "Wrath of the Lich King Soundtrack"
+    snapshot.duration = 236
+    snapshot.position = 102
+    snapshot.volume = 0.7
+    snapshot.canSeek = true
+    snapshot.canNext = true
+    snapshot.canPrev = true
+    snapshot.canLike = true
+    snapshot.canShuffle = true
+    snapshot.canRepeat = true
+    for key, value in pairs(overrides or {}) do
+        snapshot[key] = value
+    end
+    return snapshot
+end
+
+-- ============================================================================
+-- ClampToScreen
+-- ============================================================================
+
+test("ClampToScreen leaves an on-screen position untouched", function()
+    local Player = FreshPlayer()
+
+    local x, y = Player.ClampToScreen("TOPLEFT", "TOPLEFT", 100, -50, 300, 100, 1920, 1080)
+
+    assertClose(x, 100, "an on-screen x should be returned unchanged")
+    assertClose(y, -50, "an on-screen y should be returned unchanged")
+end)
+
+-- Review Focus 3.
+test("ClampToScreen pulls a frame back when saved coords are off the right edge", function()
+    local Player = FreshPlayer()
+
+    local x, y = Player.ClampToScreen("TOPLEFT", "TOPLEFT", 5000, -50, 300, 100, 1920, 1080)
+
+    -- The frame's right edge must land exactly on the screen's right edge
+    -- (x + frameW == screenW), never still hanging off it.
+    assertClose(x, 1920 - 300, "x should be pulled back so the frame's right edge meets the screen edge")
+    assertClose(y, -50, "the untouched axis should be left alone")
+end)
+
+-- Review Focus 3: the same off-screen pull-back, but on the vertical axis
+-- and from BELOW the bottom edge, to prove both axes clamp independently.
+test("ClampToScreen pulls a frame back when saved coords are off the bottom edge", function()
+    local Player = FreshPlayer()
+
+    -- BOTTOMLEFT/BOTTOMLEFT with a very negative y means "pushed far below
+    -- the screen's bottom edge."
+    local x, y = Player.ClampToScreen("BOTTOMLEFT", "BOTTOMLEFT", 50, -9000, 300, 100, 1920, 1080)
+
+    assertClose(x, 50, "the untouched axis should be left alone")
+    assertClose(y, 0, "y should be pulled back to the screen's bottom edge (BOTTOMLEFT's own y=0)")
+end)
+
+-- Review Focus 3.
+test("ClampToScreen handles a frame larger than the screen without inverting", function()
+    local Player = FreshPlayer()
+
+    -- A 2000px-wide frame on a 1920px-wide screen: no valid "fully on
+    -- screen" position exists on this axis at all.
+    local x, y = Player.ClampToScreen("TOPLEFT", "TOPLEFT", 9999, 0, 2000, 100, 1920, 1080)
+
+    -- The result must still describe a frame whose right edge is not left
+    -- of its left edge (trivially true since width is unchanged), and the
+    -- clamp must have picked one of the two well-defined extremes rather
+    -- than some nonsensical value outside [screenW - frameW, 0].
+    assert(x <= 0 and x >= 1920 - 2000, "x must land within the well-formed (if partially off-screen) range")
+    assertClose(y, 0, "the untouched axis should be left alone")
+end)
+
+-- Review Focus 3.
+test("ClampToScreen survives a nil saved position by centring", function()
+    local Player = FreshPlayer()
+
+    local x, y = Player.ClampToScreen("CENTER", "CENTER", nil, nil, 300, 100, 1920, 1080)
+
+    assertClose(x, 0, "a never-saved position should centre the frame (CENTER/CENTER offset 0,0)")
+    assertClose(y, 0, "a never-saved position should centre the frame (CENTER/CENTER offset 0,0)")
+end)
+
+-- Review Focus 3: a LITERAL (0, 0) saved pair, under an anchor pair where
+-- (0, 0) does NOT already mean "centred" (TOPLEFT/TOPLEFT's origin is the
+-- screen's top-left corner), must still centre -- proving this is real
+-- nil-or-zero handling, not just nil defaulting to an anchor-specific zero.
+test("ClampToScreen survives a zero saved position by centring, even off-centre anchors", function()
+    local Player = FreshPlayer()
+
+    local x, y = Player.ClampToScreen("TOPLEFT", "TOPLEFT", 0, 0, 300, 100, 1920, 1080)
+
+    -- Centred means the frame's own left/top edge sits at
+    -- ((screenW - frameW) / 2, screenH - (screenH - frameH) / 2) measured
+    -- from TOPLEFT/TOPLEFT -- i.e. x should NOT be 0 (the screen's left
+    -- edge) here, it should be the horizontal centring offset.
+    assertClose(x, (1920 - 300) / 2, "a (0,0) saved pair should centre, not pin to the TOPLEFT corner")
+    assertClose(y, -((1080 - 100) / 2), "a (0,0) saved pair should centre vertically too")
+end)
+
+test("ClampToScreen never errors on a zero-sized screen or frame", function()
+    local Player = FreshPlayer()
+    local ok = pcall(Player.ClampToScreen, "CENTER", "CENTER", 10, 10, 0, 0, 0, 0)
+    assertEqual(ok, true, "degenerate sizes must not raise an error")
+end)
+
+-- ============================================================================
+-- ClampToScreenAtScale
+--
+-- Fix round 1 (controller-caught): ClampToScreen alone is only correct at
+-- scale 1 -- a non-1 Frame:SetScale both grows the panel's real on-screen
+-- footprint beyond what GetWidth()/GetHeight() report AND (per Blizzard's
+-- own documented SetPoint behaviour) scales the anchor offset itself, since
+-- that offset is interpreted in the panel's own scaled coordinate space.
+-- These pin ClampToScreenAtScale -- the wrapper that does both corrections
+-- -- directly, with concrete numbers, rather than trusting the shape of the
+-- fix alone.
+-- ============================================================================
+
+-- A saved screen-pixel position whose footprint fits on a 1920-wide screen
+-- at scale 1 (right edge at 1900) but overflows it at scale 1.5 (a 300px-
+-- wide frame becomes 450px -- right edge would land at 2050).
+local SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y = 1600, -50
+local SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H = 300, 100
+local SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H = 1920, 1080
+
+test("ClampToScreenAtScale at scale 1 matches plain ClampToScreen exactly", function()
+    local Player = FreshPlayer()
+
+    local plainX, plainY = Player.ClampToScreen(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+    local scaledX, scaledY = Player.ClampToScreenAtScale(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, 1, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+
+    assertClose(scaledX, plainX, "scale 1 must not change the clamped x from the unscaled result")
+    assertClose(scaledY, plainY, "scale 1 must not change the clamped y from the unscaled result")
+end)
+
+test("ClampToScreenAtScale treats a nil, zero or negative scale as 1", function()
+    local Player = FreshPlayer()
+
+    local expectedX, expectedY = Player.ClampToScreen(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+
+    for _, badScale in ipairs({ nil, 0, -5 }) do
+        local x, y = Player.ClampToScreenAtScale(
+            "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+            SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, badScale, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+        assertClose(x, expectedX, "a scale of " .. tostring(badScale) .. " should fall back to 1 (x)")
+        assertClose(y, expectedY, "a scale of " .. tostring(badScale) .. " should fall back to 1 (y)")
+    end
+end)
+
+-- The coordinator's own pinned case: a position valid at scale 1.0 must be
+-- pulled back at scale 1.5, because the frame's real on-screen footprint
+-- grew even though frameW/frameH (what GetWidth/GetHeight report) did not.
+test("a position valid at scale 1.0 is pulled back at scale 1.5 so the scaled footprint stays on screen", function()
+    local Player = FreshPlayer()
+    local scale = 1.5
+
+    local rawX, rawY = Player.ClampToScreenAtScale(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, scale, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+
+    -- The raw (x, y) is in the panel's own scaled coordinate space -- what
+    -- SetPoint will multiply by `scale` again when it renders. Converting
+    -- back to actual screen pixels must land fully within the screen.
+    local onScreenLeft = rawX * scale
+    local onScreenRight = onScreenLeft + SCALE_TEST_FRAME_W * scale
+
+    assert(onScreenRight <= SCALE_TEST_SCREEN_W + 1e-6,
+        "the scaled footprint's right edge must not overflow the screen width")
+    assert(onScreenLeft >= -1e-6, "the scaled footprint's left edge must not go negative")
+
+    -- The same claim on the other axis. ClampToScreenAtScale is symmetric --
+    -- it clamps both axes through ClampToScreen and divides both by scale --
+    -- but rawY was captured and never asserted, so only the horizontal half
+    -- was ever covered.
+    -- A TOPLEFT/TOPLEFT y offset is NEGATIVE downward from the screen top
+    -- (SCALE_TEST_SCREEN_Y is -50: fifty pixels down), so the top edge's
+    -- distance below the screen top is -rawY, and the footprint grows
+    -- downward from there.
+    local topBelowScreenTop = -rawY * scale
+    local bottomBelowScreenTop = topBelowScreenTop + SCALE_TEST_FRAME_H * scale
+
+    assert(topBelowScreenTop >= -1e-6,
+        "the scaled footprint's top edge must not rise above the screen top")
+    assert(bottomBelowScreenTop <= SCALE_TEST_SCREEN_H + 1e-6,
+        "the scaled footprint's bottom edge must not overflow the screen height")
+
+    -- Concrete pinned values (see this test file's own derivation in the
+    -- fix-round report): the 450px-wide scaled footprint is pulled back so
+    -- its right edge sits exactly at the screen's right edge.
+    assertClose(onScreenRight, SCALE_TEST_SCREEN_W, "the pulled-back right edge should sit exactly on screen")
+    assertClose(rawX, 980, "the raw x SetPoint receives should be the clamped screen position divided by scale")
+end)
+
+-- Ordering regression: this is exactly the bug the fix round addressed --
+-- clamping as if scale were still 1 (the OLD order: clamp, THEN apply scale
+-- with no re-clamp) leaves the frame hanging off screen the moment a non-1
+-- scale renders; clamping with the scale already known (ClampToScreenAtScale,
+-- what RestorePosition and Player.SetScale now both call) does not.
+test("clamping before the scale is known (the old order) overflows the screen; "
+    .. "clamping with scale known up front does not", function()
+    local Player = FreshPlayer()
+    local scale = 1.5
+
+    -- The old, buggy order: EnsureBuilt called RestorePosition (which
+    -- clamped using the frame's UNSCALED size, since scale was still the
+    -- default 1 at that point) and only applied the real scale afterward,
+    -- with no re-clamp -- so the raw (x, y) RestorePosition computed is
+    -- exactly plain ClampToScreen's own result.
+    local oldRawX, oldRawY = Player.ClampToScreen(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+    local oldOnScreenRight = (oldRawX * scale) + (SCALE_TEST_FRAME_W * scale)
+
+    assert(oldOnScreenRight > SCALE_TEST_SCREEN_W,
+        "sanity check: the old order's own result must actually overflow the screen once scale renders")
+
+    -- The fixed order: scale is already known before clamping ever happens.
+    local newRawX, newRawY = Player.ClampToScreenAtScale(
+        "TOPLEFT", "TOPLEFT", SCALE_TEST_SCREEN_X, SCALE_TEST_SCREEN_Y,
+        SCALE_TEST_FRAME_W, SCALE_TEST_FRAME_H, scale, SCALE_TEST_SCREEN_W, SCALE_TEST_SCREEN_H)
+    local newOnScreenRight = (newRawX * scale) + (SCALE_TEST_FRAME_W * scale)
+
+    assert(newOnScreenRight <= SCALE_TEST_SCREEN_W + 1e-6,
+        "the fixed order must keep the scaled footprint fully on screen")
+
+    -- Even on the y axis, which neither order's clamp actually needed to pull
+    -- back (it stayed in range at both the unscaled and scaled footprint),
+    -- the old order still ends up WRONG once it renders: SetPoint multiplies
+    -- whatever raw value it's given by the frame's current scale regardless
+    -- of whether that value was ever clamped, so the old order's un-rescaled
+    -- -50 becomes an actual on-screen -75 the moment scale 1.5 is live,
+    -- drifting the panel even on an axis that was never "off-range." The
+    -- fixed order's own raw value (-50 / 1.5) renders back to the intended
+    -- -50 actual screen pixels.
+    assertClose(oldRawY * scale, -75, "the old order's y drifts once scale actually renders")
+    assertClose(newRawY * scale, SCALE_TEST_SCREEN_Y,
+        "the fixed order's y renders back to the real saved screen position")
+end)
+
+-- ============================================================================
+-- ComputeControlState
+-- ============================================================================
+
+-- Review Focus 2.
+test("render state for a disconnected store disables every transport control", function()
+    local Player = FreshPlayer()
+    local state = Player.ComputeControlState(DisconnectedSnapshot())
+
+    for _, name in ipairs({ "play", "next", "prev", "seek", "like", "shuffle", "repeatMode", "volume" }) do
+        assertEqual(state[name].enabled, false, name .. " should be disabled while disconnected")
+        assert(type(state[name].disabledReason) == "string" and #state[name].disabledReason > 0,
+            name .. " should carry a non-empty disabled reason while disconnected")
+    end
+end)
+
+-- Review Focus 2.
+test("render state for a connected store with canNext=false disables only next", function()
+    local Player = FreshPlayer()
+    local snapshot = ConnectedSnapshot({ canNext = false })
+
+    local state = Player.ComputeControlState(snapshot)
+
+    assertEqual(state.next.enabled, false, "next should be disabled")
+    assert(type(state.next.disabledReason) == "string" and #state.next.disabledReason > 0,
+        "next should carry a disabled reason")
+
+    for _, name in ipairs({ "play", "prev", "seek", "like", "shuffle", "repeatMode", "volume" }) do
+        assertEqual(state[name].enabled, true, name .. " should stay enabled when only canNext is false")
+        assertEqual(state[name].disabledReason, nil, name .. " should carry no disabled reason while enabled")
+    end
+end)
+
+test("ComputeControlState gates shuffle on canShuffle and repeat on canRepeat", function()
+    local Player = FreshPlayer()
+    local ns = {}
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Locales/enUS.lua"))("WoWify", ns)
+
+    local off = Player.ComputeControlState(ConnectedSnapshot({ canShuffle = false, canRepeat = false }))
+    assertEqual(off.shuffle.enabled, false, "shuffle disabled without canShuffle")
+    assertEqual(off.shuffle.disabledReason, ns.L.WOWIFY_UI_REASON_NO_SHUFFLE, "shuffle reason key")
+    assertEqual(off.repeatMode.enabled, false, "repeat disabled without canRepeat")
+    assertEqual(off.repeatMode.disabledReason, ns.L.WOWIFY_UI_REASON_NO_REPEAT, "repeat reason key")
+    assert(ns.L.WOWIFY_UI_REASON_NO_SHUFFLE ~= ns.L.WOWIFY_UI_REASON_NO_REPEAT)
+
+    local on = Player.ComputeControlState(ConnectedSnapshot({ canShuffle = true, canRepeat = true }))
+    assertEqual(on.shuffle.enabled, true)
+    assertEqual(on.repeatMode.enabled, true)
+
+    local unsetSnapshot = ConnectedSnapshot()
+    unsetSnapshot.canShuffle, unsetSnapshot.canRepeat = nil, nil
+    local unset = Player.ComputeControlState(unsetSnapshot)
+    assertEqual(unset.shuffle.enabled, false, "only canShuffle == true enables shuffle")
+    assertEqual(unset.repeatMode.enabled, false, "only canRepeat == true enables repeat")
+end)
+
+test("ComputeControlState keeps like disabled with its reason when canLike is false", function()
+    local Player = FreshPlayer()
+    local ns = {}
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Locales/enUS.lua"))("WoWify", ns)
+    local state = Player.ComputeControlState(ConnectedSnapshot({ canLike = false }))
+    assertEqual(state.like.enabled, false)
+    assertEqual(state.like.disabledReason, ns.L.WOWIFY_UI_REASON_NO_LIKE)
+end)
+
+test("NextRepeatMode cycles off -> all -> one -> off", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.NextRepeatMode("off"), "all")
+    assertEqual(Player.NextRepeatMode("all"), "one")
+    assertEqual(Player.NextRepeatMode("one"), "off")
+    assertEqual(Player.NextRepeatMode(nil), "all", "unknown starts the cycle")
+end)
+
+test("SeekDrag: updates while dragging, release returns the last ratio once", function()
+    local Player = FreshPlayer()
+    local drag = Player.NewSeekDrag()
+    assertEqual(drag.IsActive(), false)
+    assertEqual(drag.Release(), nil, "release with no drag is nothing")
+    drag.Update(0.25)
+    assertEqual(drag.IsActive(), true, "a drag is in progress")
+    drag.Update(0.6)
+    assertEqual(drag.Release(), 0.6, "release reports the last ratio")
+    assertEqual(drag.IsActive(), false)
+    assertEqual(drag.Release(), nil, "a second release sends nothing")
+end)
+
+test("SeekDrag.Cancel drops a drag without a seek", function()
+    local Player = FreshPlayer()
+    local drag = Player.NewSeekDrag()
+    drag.Update(0.5)
+    drag.Cancel()
+    assertEqual(drag.IsActive(), false)
+    assertEqual(drag.Release(), nil)
+end)
+
+test("ComputeControlState disables only like when canLike=false", function()
+    local Player = FreshPlayer()
+    local snapshot = ConnectedSnapshot({ canLike = false })
+
+    local state = Player.ComputeControlState(snapshot)
+
+    assertEqual(state.like.enabled, false, "like should be disabled")
+    for _, name in ipairs({ "play", "next", "prev", "seek", "shuffle", "repeatMode", "volume" }) do
+        assertEqual(state[name].enabled, true, name .. " should stay enabled when only canLike is false")
+    end
+end)
+
+test("ComputeControlState reflects playing, shuffle, liked and repeatMode as active", function()
+    local Player = FreshPlayer()
+
+    local playing = Player.ComputeControlState(ConnectedSnapshot({ playing = true }))
+    assertEqual(playing.play.active, true, "play should be active while playing")
+
+    local paused = Player.ComputeControlState(ConnectedSnapshot({ playing = false }))
+    assertEqual(paused.play.active, false, "play should be inactive while paused")
+
+    local shuffled = Player.ComputeControlState(ConnectedSnapshot({ shuffle = true }))
+    assertEqual(shuffled.shuffle.active, true, "shuffle should be active when snapshot.shuffle is true")
+
+    local liked = Player.ComputeControlState(ConnectedSnapshot({ liked = true }))
+    assertEqual(liked.like.active, true, "like should be active when snapshot.liked is true")
+
+    local repeatAll = Player.ComputeControlState(ConnectedSnapshot({ repeatMode = "all" }))
+    assertEqual(repeatAll.repeatMode.active, true, "repeatMode should be active for any mode but 'off'")
+    assertEqual(repeatAll.repeatMode.mode, "all", "repeatMode should carry the raw mode through")
+
+    local repeatOff = Player.ComputeControlState(ConnectedSnapshot({ repeatMode = "off" }))
+    assertEqual(repeatOff.repeatMode.active, false, "repeatMode should be inactive when off")
+end)
+
+test("ComputeControlState carries the snapshot's volume value through, defaulting to 0", function()
+    local Player = FreshPlayer()
+
+    local withVolume = Player.ComputeControlState(ConnectedSnapshot({ volume = 0.42 }))
+    assertClose(withVolume.volume.value, 0.42, "volume.value should mirror snapshot.volume")
+
+    local snapshotWithNilVolume = ConnectedSnapshot()
+    snapshotWithNilVolume.volume = nil
+    local withoutVolume = Player.ComputeControlState(snapshotWithNilVolume)
+    assertClose(withoutVolume.volume.value, 0, "a nil snapshot.volume should default to 0, not nil or an error")
+end)
+
+test("ComputeControlState never errors on a nil snapshot", function()
+    local Player = FreshPlayer()
+    local ok, state = pcall(Player.ComputeControlState, nil)
+
+    assertEqual(ok, true, "a nil snapshot must not raise an error")
+    assertEqual(state.play.enabled, false, "a nil snapshot should behave like a disconnected one")
+end)
+
+-- Carried-over Task 4 review fix (item 3), pinned down by Task 5: a disconnected
+-- snapshot must force play/shuffle/like/repeatMode's `active` to false even if those
+-- flags are still true in the snapshot. Inert with today's ns.Fixture (Fixture.Stop()
+-- always runs ns.State.Reset() first, which clears these before connected ever goes
+-- false), but wrong if a real source ever reports disconnected without clearing them --
+-- "every control visibly disabled" must mean exactly that, not "disabled but still lit."
+test("ComputeControlState forces play, shuffle, like and repeatMode inactive while "
+    .. "disconnected, even if their flags are still true", function()
+    local Player = FreshPlayer()
+    local snapshot = DisconnectedSnapshot()
+    snapshot.playing = true
+    snapshot.shuffle = true
+    snapshot.liked = true
+    snapshot.repeatMode = "all"
+
+    local state = Player.ComputeControlState(snapshot)
+
+    assertEqual(state.play.active, false, "play must not read active while disconnected")
+    assertEqual(state.shuffle.active, false, "shuffle must not read active while disconnected")
+    assertEqual(state.like.active, false, "like must not read active while disconnected")
+    assertEqual(state.repeatMode.active, false, "repeatMode must not read active while disconnected")
+end)
+
+-- I10 fix (whole-branch review, "Review Focus 1's player-side test is a
+-- tautology"): this file used to carry a test here comparing
+-- ComputeControlState's output for a short vs. a 200-character title.
+-- That assertion was true but vacuous -- ComputeControlState (above) never
+-- reads snapshot.title/artist/album at all (see its own doc comment), so
+-- NO title, let alone a 200-character one, could ever change what it
+-- returns. The test could not fail short of deleting code, so it implied
+-- coverage of Review Focus 1 ("a 200-character title does not move the
+-- control row") that it never actually provided -- a plan defect (Task 4
+-- pinned the check to a function it had defined as title-blind), not an
+-- implementation bug.
+--
+-- The REAL risk Review Focus 1 cares about lives entirely in
+-- UI/Widgets.lua's rendering path: CreateLabel:SetTextTruncated calls
+-- self:GetWidth() on a label that UI/Player.lua's ApplyLayout anchored
+-- microseconds earlier in the SAME pass -- if GetWidth() returns 0 or a
+-- stale value at that point, Truncate short-circuits (maxWidth <= 0) and
+-- the title overflows uncut. That depends on the real client's frame
+-- layout timing and cannot be exercised by a headless stub (tests/wowstub.lua
+-- does not model GetWidth at all -- see UI/Widgets.lua's own "frame
+-- assembly... checked in the UIForever simulator instead" split). Deleted
+-- rather than rewritten into something equally hollow; the actual check is
+-- now a named step in docs/testing/2026-11-22-final-pass.md (a
+-- 200-character CJK title in all three layouts).
+
+-- ============================================================================
+-- SetScale / GetScale -- Task 7 (carried-over item 1): Settings.lua's
+-- Scale slider persisted to ns.db.scale since Task 6 but had no consumer.
+-- These pin the ns.db persistence half (see FreshPlayerWithDB's own
+-- comment for why panel:SetScale's live-apply half is NOT covered here).
+-- ============================================================================
+
+test("GetScale defaults to 1 when ns.db.scale was never set", function()
+    local Player = FreshPlayerWithDB()
+
+    assertEqual(Player.GetScale(), 1, "an untouched ns.db.scale should default to 1")
+end)
+
+test("GetScale defaults to 1 even when ns.db itself does not exist yet", function()
+    local Player = FreshPlayer() -- no ns.db at all -- before Core.lua's ADDON_LOADED
+
+    local ok, scale = pcall(Player.GetScale)
+
+    assertEqual(ok, true, "GetScale must not error when ns.db is nil")
+    assertEqual(scale, 1, "a missing ns.db should default to 1, same as a missing ns.db.scale")
+end)
+
+test("SetScale persists the value to ns.db.scale and GetScale reflects it back", function()
+    local Player, ns = FreshPlayerWithDB()
+
+    Player.SetScale(1.25)
+
+    assertEqual(ns.db.scale, 1.25, "SetScale should write straight through to ns.db.scale")
+    assertEqual(Player.GetScale(), 1.25, "GetScale should read back exactly what SetScale wrote")
+end)
+
+test("SetScale coerces a non-numeric value to the default rather than storing garbage", function()
+    local Player, ns = FreshPlayerWithDB()
+
+    Player.SetScale("not a number")
+
+    assertEqual(ns.db.scale, 1, "a non-numeric value should fall back to the default (1), never be stored as-is")
+end)
+
+test("SetScale(nil) resets to the default -- the Reset button's own use", function()
+    local Player, ns = FreshPlayerWithDB()
+
+    Player.SetScale(1.4)
+    Player.SetScale(nil)
+
+    assertEqual(ns.db.scale, 1, "SetScale(nil) should resolve to the default, matching Settings.lua's Reset button")
+end)
+
+test("SetScale never errors when ns.db does not exist yet", function()
+    local Player = FreshPlayer() -- no ns.db at all
+
+    local ok = pcall(Player.SetScale, 1.1)
+
+    assertEqual(ok, true, "SetScale must not error when ns.db is nil (no profile/frame yet)")
+end)
+
+-- ============================================================================
+-- Player.RectToCenterOffset
+--
+-- Regression for "scaling the player makes it disappear" (user, 2026-11-23).
+--
+-- SavePosition read panel:GetPoint(1) and kept only the x/y, discarding the
+-- anchor POINT those offsets were measured from. Dragging re-anchors a frame
+-- -- /wowify debug reported point=LEFT/LEFT in the live client after a drag
+-- -- so the saved numbers were then re-applied by RestorePosition as a
+-- CENTER/CENTER offset and meant a completely different place. The panel
+-- jumped sideways the instant anything re-applied the position, which the
+-- scale slider does on every notch.
+--
+-- Deriving the saved position from the frame's RECT instead is anchor-
+-- agnostic: wherever the frame actually is, its offset from screen centre is
+-- the same number however WoW chose to anchor it. The numbers below are the
+-- real ones from the bug report's two /wowify debug dumps.
+-- ============================================================================
+
+local function assertNearly(actual, expected, tolerance, message)
+    if type(actual) ~= "number" or math.abs(actual - expected) > tolerance then
+        error(("%s (expected ~%s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+test("RectToCenterOffset converts a LEFT-anchored frame's rect correctly", function()
+    local Player = FreshPlayer()
+    -- Dump 1: scale 1.05, rect L=40.95 B=549.95 R=360.95 T=771.95 on 1920x1080.
+    -- The old code saved x = 40.95 * 1.05 = 43. The frame's real offset from
+    -- screen centre is about -749: a ~790 unit error, which is the teleport.
+    local x, y = Player.RectToCenterOffset(40.95, 549.95, 360.95, 771.95, 1.05, 1920, 1080)
+    assertNearly(x, -749, 1, "x: a LEFT-anchored frame sits far left of centre")
+    assertNearly(y, 154, 1, "y: LEFT and CENTER share a vertical fraction, so y was never wrong")
+end)
+
+test("RectToCenterOffset reads a horizontally centred frame as zero", function()
+    local Player = FreshPlayer()
+    -- Dump 2: scale 1.1, already CENTER-anchored with x = 0.
+    local x = Player.RectToCenterOffset(712.73, 522.64, 1032.73, 744.64, 1.1, 1920, 1080)
+    assertNearly(x, 0, 1, "x: dead centre must read as zero offset")
+end)
+
+test("RectToCenterOffset is unaffected by which corner WoW anchored from", function()
+    local Player = FreshPlayer()
+    -- The rect is the whole input: two frames in the same place give the same
+    -- answer no matter what GetPoint would have reported for either.
+    local ax, ay = Player.RectToCenterOffset(100, 200, 420, 422, 1, 1920, 1080)
+    local bx, by = Player.RectToCenterOffset(100, 200, 420, 422, 1, 1920, 1080)
+    assertClose(ax, bx, "x is a function of the rect alone")
+    assertClose(ay, by, "y is a function of the rect alone")
+end)
+
+test("RectToCenterOffset scales the frame's own coordinates into screen units", function()
+    local Player = FreshPlayer()
+    -- A frame whose own coords span the whole screen is centred at scale 1.
+    local x, y = Player.RectToCenterOffset(0, 0, 1920, 1080, 1, 1920, 1080)
+    assertClose(x, 0, "x")
+    assertClose(y, 0, "y")
+    -- At scale 2 the same coords describe a frame twice as big, still centred
+    -- on its own midpoint -- which is now off the screen's centre.
+    local x2 = Player.RectToCenterOffset(0, 0, 1920, 1080, 2, 1920, 1080)
+    assertClose(x2, 960, "x at scale 2: the midpoint doubles to 1920, 960 past centre")
+end)

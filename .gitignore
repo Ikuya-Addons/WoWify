@@ -1,0 +1,13 @@
+dist/
+*.exe
+*.log
+
+CLAUDE.local.md
+.claude/
+.superpowers/
+docs/
+
+spike/
+companion/cmd/padprobe/
+
+addon/WoWify/linkdata/

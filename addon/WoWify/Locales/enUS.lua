@@ -1,0 +1,235 @@
+-- Locales/enUS.lua -- the enUS string catalog and the fallback behaviour
+-- every later locale file relies on: ns.L[key] always returns a string,
+-- never nil, so a translation that hasn't been added yet degrades to the
+-- key itself (readable English-ish text) instead of crashing a caller
+-- that assumes L[key] is always present.
+--
+-- enUS is the base: it must define every key the addon ever displays.
+-- Later locale files (Locales/<locale>.lua) load after this one and only
+-- override the keys they have translations for, leaving everything else
+-- on the enUS fallback via this same metatable.
+--
+-- No addon code displays user-visible text yet (State.lua and Fixture.lua
+-- are pure logic with no UI), so there is nothing to seed the catalog with
+-- this task. Future UI tasks add their keys here.
+--
+-- Task 3 (UI/Widgets.lua) is the first UI code to render real text, so it is
+-- the first to add keys below -- CLAUDE.md: "All user-visible text goes
+-- through ns.L[...] with a complete enUS fallback," which applies even to
+-- the handful of short strings a themed widget primitive owns outright
+-- (a close button's tooltip, a placeholder label), not just to future
+-- player/settings copy.
+
+local _, ns = ...
+
+local L = setmetatable({}, {
+    __index = function(_, key)
+        return key
+    end,
+})
+
+-- UI/Widgets.lua
+L.WOWIFY_UI_CLOSE_GLYPH = "X" -- ASCII, not "\xc3\x97" (U+00D7) -- guaranteed glyph
+-- coverage on every locale's fallback font (see UI/Themes.lua's own
+-- ResolveFontFace comment on why this addon never assumes a Latin-only font).
+L.WOWIFY_UI_CLOSE = "Close"
+L.WOWIFY_UI_NO_ART = "No album art"
+L.WOWIFY_UI_UNKNOWN_DURATION = "Unknown length"
+
+-- UI/Player.lua
+L.WOWIFY_UI_NOW_PLAYING = "Now playing" -- static header title, every layout/connection state.
+L.WOWIFY_UI_NOT_CONNECTED = "Not connected" -- title-row text while ns.State.Get().connected is false.
+L.WOWIFY_UI_NOT_CONNECTED_HINT = "Type /wowify demo to try it." -- artist-row text in the same state.
+L.WOWIFY_UI_UNKNOWN_TRACK = "Unknown track" -- connected, but the source reported no title.
+L.WOWIFY_UI_TIME_PLACEHOLDER = "--:--" -- elapsed/total labels when there is no position/duration yet.
+L.WOWIFY_UI_VOLUME_LABEL = "Vol" -- the volume row's own static leading label.
+L.WOWIFY_UI_VOLUME_PLACEHOLDER = "--" -- volume percent label while the volume control is disabled.
+
+-- Disabled-control tooltip reasons (ns.Player.ComputeControlState).
+L.WOWIFY_UI_REASON_NOT_CONNECTED = "Not connected to a source yet."
+L.WOWIFY_UI_REASON_NO_NEXT = "This source doesn't support skipping forward."
+L.WOWIFY_UI_REASON_NO_PREV = "This source doesn't support skipping back."
+L.WOWIFY_UI_REASON_NO_SEEK = "This source doesn't support seeking."
+L.WOWIFY_UI_REASON_NO_SHUFFLE = "This source doesn't support shuffle."
+L.WOWIFY_UI_REASON_NO_REPEAT = "This source doesn't support repeat."
+L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify to like tracks."
+
+-- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
+-- accepted v1 mockup's tab strip exactly (Lyrics, Playlists, Search, Queue, Zones).
+L.WOWIFY_TAB_LYRICS = "Lyrics"
+L.WOWIFY_TAB_PLAYLISTS = "Playlists"
+L.WOWIFY_TAB_SEARCH = "Search"
+L.WOWIFY_TAB_QUEUE = "Queue"
+L.WOWIFY_TAB_ZONES = "Zones"
+
+-- UI/Panes/List.lua -- generic emptyText default; Player.lua's Playlists/Queue tabs pass
+-- their own more specific strings below instead.
+L.WOWIFY_PANE_LIST_EMPTY_DEFAULT = "Nothing here yet."
+
+-- UI/Player.lua's concrete tab panes.
+L.WOWIFY_PANE_PLAYLISTS_EMPTY = "No playlists yet. Connect a source to see yours here."
+L.WOWIFY_PANE_QUEUE_EMPTY = "Nothing queued."
+L.WOWIFY_PANE_SEARCH_EMPTY = "Search is coming with the companion -- not available yet."
+L.WOWIFY_PANE_ZONES_EMPTY = "Zone rules are coming with the companion -- not available yet."
+L.WOWIFY_PANE_LIST_TRACK_COUNT = "%d songs" -- playlist row's right-hand column, %d = trackCount
+-- other than exactly 1 (review fix: a bare "%d songs" read as "1 songs" for a single-track list).
+L.WOWIFY_PANE_LIST_TRACK_COUNT_ONE = "%d song"
+
+-- UI/Panes/Lyrics.lua
+L.WOWIFY_PANE_LYRICS_EMPTY = "No lyrics available for this track."
+-- Task 7: shown instead of the above whenever Settings.lua's "Enable
+-- lyrics" checkbox is off, even for a track that otherwise has real lines.
+L.WOWIFY_PANE_LYRICS_DISABLED = "Lyrics are turned off. Enable them in Settings -> Lyrics."
+
+-- Core.lua slash-command feedback.
+L.WOWIFY_CMD_USAGE = "WoWify commands: /wowify (toggle), /wowify demo, "
+    .. "/wowify layout <compact|standard|expanded>, /wowify lock"
+L.WOWIFY_CMD_DEMO_STARTED = "WoWify demo started. Type \"/wowify demo\" again to stop it."
+L.WOWIFY_CMD_DEMO_STOPPED = "WoWify demo stopped."
+L.WOWIFY_CMD_LAYOUT_USAGE = "Usage: /wowify layout compact|standard|expanded"
+L.WOWIFY_CMD_LOCKED = "WoWify player locked."
+L.WOWIFY_CMD_UNLOCKED = "WoWify player unlocked."
+
+-- Settings.lua / UI/QuickMenu.lua / Minimap.lua (Task 6: chrome -- quick
+-- menu, minimap/compartment entry, Blizzard settings panel). Appended
+-- here rather than interleaved with the sections above so this block
+-- stays a clean, independent diff next to whatever else lands in this
+-- file from a parallel task -- every key below is net-new, nothing above
+-- this point is touched.
+
+-- Settings.lua: the panel shell.
+L.WOWIFY_SETTINGS_UNAVAILABLE = "WoWify: the options panel isn't available on this client. Use /wowify instead."
+L.WOWIFY_SETTINGS_CATEGORY = "WoWify"
+L.WOWIFY_SETTINGS_THEME_SUBCATEGORY = "Theme"
+L.WOWIFY_SETTINGS_IMPORT_EXPORT_SUBCATEGORY = "Import / Export"
+L.WOWIFY_SETTINGS_LYRICS_SUBCATEGORY = "Lyrics"
+L.WOWIFY_SETTINGS_ADVANCED_SUBCATEGORY = "Advanced"
+
+-- Settings.lua: General section.
+L.WOWIFY_SETTINGS_GENERAL_LAYOUT = "Layout"
+L.WOWIFY_SETTINGS_GENERAL_LAYOUT_TOOLTIP = "Which player layout to use."
+L.WOWIFY_SETTINGS_LAYOUT_COMPACT = "Compact"
+L.WOWIFY_SETTINGS_LAYOUT_STANDARD = "Standard"
+L.WOWIFY_SETTINGS_LAYOUT_EXPANDED = "Expanded"
+L.WOWIFY_SETTINGS_GENERAL_LOCK = "Lock position"
+L.WOWIFY_SETTINGS_GENERAL_LOCK_TOOLTIP = "Prevents the player from being dragged."
+L.WOWIFY_SETTINGS_GENERAL_SCALE = "Scale"
+L.WOWIFY_SETTINGS_GENERAL_SCALE_TOOLTIP = "Resizes the player window."
+L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED = "Hide automatically when disconnected"
+L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED_TOOLTIP = "When off, WoWify hides itself if it is "
+    .. "open and the connection drops."
+
+-- Settings.lua: Theme section (preset dropdown + the per-token editor).
+L.WOWIFY_SETTINGS_THEME_PRESET = "Preset"
+L.WOWIFY_SETTINGS_THEME_PRESET_TOOLTIP = "Switches the whole look. Clears any individual colour or size changes below."
+L.WOWIFY_SETTINGS_PRESET_AZEROTH = "Azeroth"
+L.WOWIFY_SETTINGS_PRESET_PARCHMENT = "Parchment"
+L.WOWIFY_SETTINGS_PRESET_MINIMAL = "Minimal"
+-- I7 fix (whole-branch review): the sentinel option Settings.lua's preset
+-- dropdown shows once a one-off token edit means Settings_.DetectPresetName
+-- honestly reports "none of these" (nil) -- see that function's own comment.
+-- A Settings dropdown has no option whose data is nil, so without this the
+-- control was asked to render a value outside its own option set.
+L.WOWIFY_SETTINGS_PRESET_CUSTOM = "Custom"
+
+-- Settings.lua: per-token labels (ns.Settings.BuildThemeControlSpecs()'s
+-- own labelKey for every colour/size/enum control). "(Top)"/"(Bottom)"
+-- matches UI/Themes.lua's own Gradient() convention (top colour -> bottom
+-- colour).
+L.WOWIFY_SETTINGS_TOKEN_PANELBORDER = "Panel Border"
+L.WOWIFY_SETTINGS_TOKEN_HEADERBORDER = "Header Border"
+L.WOWIFY_SETTINGS_TOKEN_TEXTTITLE = "Title Text"
+L.WOWIFY_SETTINGS_TOKEN_TEXTBODY = "Body Text"
+L.WOWIFY_SETTINGS_TOKEN_TEXTMUTED = "Muted Text"
+L.WOWIFY_SETTINGS_TOKEN_TEXTACCENT = "Accent Text"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONICON = "Button Icon"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONICONDIM = "Button Icon (Dim)"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONICONON = "Button Icon (Active)"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONBORDER = "Button Border"
+L.WOWIFY_SETTINGS_TOKEN_BARBG = "Progress Bar Background"
+L.WOWIFY_SETTINGS_TOKEN_BARBORDER = "Progress Bar Border"
+L.WOWIFY_SETTINGS_TOKEN_ARTBORDER = "Album Art Border"
+L.WOWIFY_SETTINGS_TOKEN_PANELBG_FROM = "Panel Background (Top)"
+L.WOWIFY_SETTINGS_TOKEN_PANELBG_TO = "Panel Background (Bottom)"
+L.WOWIFY_SETTINGS_TOKEN_HEADERBG_FROM = "Header Background (Top)"
+L.WOWIFY_SETTINGS_TOKEN_HEADERBG_TO = "Header Background (Bottom)"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONBG_FROM = "Button Background (Top)"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONBG_TO = "Button Background (Bottom)"
+L.WOWIFY_SETTINGS_TOKEN_BARFILL_FROM = "Progress Bar Fill (Top)"
+L.WOWIFY_SETTINGS_TOKEN_BARFILL_TO = "Progress Bar Fill (Bottom)"
+L.WOWIFY_SETTINGS_TOKEN_PANELSTYLE = "Panel Style"
+L.WOWIFY_SETTINGS_TOKEN_HEADERSTYLE = "Header Style"
+L.WOWIFY_SETTINGS_TOKEN_BUTTONSTYLE = "Button Style"
+L.WOWIFY_SETTINGS_TOKEN_DIVIDERSTYLE = "Divider Style"
+L.WOWIFY_SETTINGS_TOKEN_PANELINSET = "Panel Inset"
+L.WOWIFY_SETTINGS_TOKEN_FONTSIZETITLE = "Title Font Size"
+L.WOWIFY_SETTINGS_TOKEN_FONTSIZEBODY = "Body Font Size"
+L.WOWIFY_SETTINGS_TOKEN_FONTSIZESMALL = "Small Font Size"
+L.WOWIFY_SETTINGS_TOKEN_SPACING = "Spacing"
+L.WOWIFY_SETTINGS_TOKEN_PADDING = "Padding"
+
+-- Settings.lua: enum dropdown value labels (shared across every enum
+-- token whose schema happens to reuse the same raw value, e.g. "flat"
+-- and "none" each appear on two different tokens).
+L.WOWIFY_SETTINGS_VALUE_NINESLICE_DIALOG = "Dialog Border"
+L.WOWIFY_SETTINGS_VALUE_NINESLICE_TOOLTIP = "Tooltip Border"
+L.WOWIFY_SETTINGS_VALUE_BACKDROP = "Backdrop"
+L.WOWIFY_SETTINGS_VALUE_FLAT = "Flat"
+L.WOWIFY_SETTINGS_VALUE_PLATE = "Plate"
+L.WOWIFY_SETTINGS_VALUE_BAR = "Bar"
+L.WOWIFY_SETTINGS_VALUE_NONE = "None"
+L.WOWIFY_SETTINGS_VALUE_NATIVE = "Native"
+L.WOWIFY_SETTINGS_VALUE_LINE = "Line"
+
+-- Settings.lua: import/export canvas subcategory.
+L.WOWIFY_SETTINGS_IMPORT_EXPORT_HINT =
+    "This box always shows the current theme as a code. Copy it to share your look, "
+    .. "or paste a code here and click Import."
+L.WOWIFY_SETTINGS_IMPORT_BUTTON = "Import"
+L.WOWIFY_SETTINGS_IMPORT_SUCCESS = "Theme imported."
+
+-- Settings.lua: Lyrics section.
+L.WOWIFY_SETTINGS_LYRICS_ENABLED = "Enable lyrics"
+L.WOWIFY_SETTINGS_LYRICS_ENABLED_TOOLTIP = "Turns the Lyrics tab's scrolling line off if you'd rather not see it."
+
+-- Settings.lua: Advanced section.
+L.WOWIFY_SETTINGS_ADVANCED_DEBUG = "Print debug info on login"
+L.WOWIFY_SETTINGS_ADVANCED_DEBUG_TOOLTIP = "Prints the same version/build line as /wowify version, once, on login."
+L.WOWIFY_SETTINGS_RESET_NAME = "Reset WoWify to defaults"
+L.WOWIFY_SETTINGS_RESET_BUTTON = "Reset"
+L.WOWIFY_SETTINGS_RESET_TOOLTIP = "Resets the theme to Azeroth, the layout to Standard, and clears "
+    .. "lock/scale/show-when-disconnected/lyrics overrides."
+
+-- UI/QuickMenu.lua
+L.WOWIFY_QUICKMENU_LAYOUT_COMPACT = "Compact Layout"
+L.WOWIFY_QUICKMENU_LAYOUT_STANDARD = "Standard Layout"
+L.WOWIFY_QUICKMENU_LAYOUT_EXPANDED = "Expanded Layout"
+L.WOWIFY_QUICKMENU_THEME_AZEROTH = "Azeroth Theme"
+L.WOWIFY_QUICKMENU_THEME_PARCHMENT = "Parchment Theme"
+L.WOWIFY_QUICKMENU_THEME_MINIMAL = "Minimal Theme"
+L.WOWIFY_QUICKMENU_LOCK = "Lock Position"
+L.WOWIFY_QUICKMENU_HIDE = "Hide Player"
+L.WOWIFY_QUICKMENU_OPEN_SETTINGS = "Open Settings"
+L.WOWIFY_QUICKMENU_UNAVAILABLE = "WoWify: the quick menu isn't available on this client."
+
+-- Link/Session.lua and /wowify debug. The nonce is 8 hex digits (a %s).
+L.WOWIFY_LINK_NONCE = "WoWify link: session nonce %s. To test without the companion, type /wowify linkcheck"
+L.WOWIFY_LINK_DEBUG = "WoWify link: nonce=%s connected=%s cadence=%s gen=%d lastPayload=%s requests=%d commands=%d "
+    .. "repeats=%d stale=%d probes=%d generations=%d (decoded=%d nochange=%d abandoned=%d discarded=%d) "
+    .. "refused=%d"
+
+-- %s is the nonce, %d the first slot the harness must write.
+L.WOWIFY_LINK_CADENCE_ARMED = "WoWify link: harness test armed, requests paused. Run: linkcheck -nonce %s -slot %d "
+    .. "-- then type /wowify linkcheck again and press Enter in the linkcheck console at the same moment."
+L.WOWIFY_LINK_CADENCE = "WoWify link: harness cadence on (one request every %d s). "
+    .. "Press Enter in the linkcheck console now."
+L.WOWIFY_LINK_POOL_MISSING = "WoWify link: the link files are not installed yet. Start the WoWify companion, "
+    .. "then type /reload."
+L.WOWIFY_LINK_EXHAUSTED = "WoWify link: this game session has used up its link files. Restart the game client "
+    .. "to carry on syncing."
+
+-- Minimap.lua
+L.WOWIFY_MINIMAP_TOOLTIP_TITLE = "WoWify"
+L.WOWIFY_MINIMAP_TOOLTIP_HINT = "Left-click to open the player. Right-click for the quick menu."
+
+ns.L = L

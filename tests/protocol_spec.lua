@@ -1,0 +1,430 @@
+-- tests/protocol_spec.lua -- spec for addon/WoWify/Link/Protocol.lua. Reads
+-- the SAME companion/internal/protocol/testdata/golden.json the Go suite
+-- reads, so the two sides cannot drift apart while both stay green.
+
+-- Minimal JSON reader: objects, arrays, strings (no escapes beyond \" and
+-- \), numbers, true/false/null. Enough for golden.json and nothing more.
+local function ParseJSON(text)
+    local pos = 1
+    local function skip() pos = text:find("%S", pos) or #text + 1 end
+    local value
+    local function str()
+        local out = {}
+        pos = pos + 1
+        while true do
+            local c = text:sub(pos, pos)
+            if c == '"' then pos = pos + 1 return table.concat(out) end
+            if c == "\\" then pos = pos + 1 c = text:sub(pos, pos) end
+            if c == "" then error("unterminated string") end
+            out[#out + 1] = c
+            pos = pos + 1
+        end
+    end
+    function value()
+        skip()
+        local c = text:sub(pos, pos)
+        if c == "{" then
+            local t = {}
+            pos = pos + 1
+            skip()
+            if text:sub(pos, pos) == "}" then pos = pos + 1 return t end
+            while true do
+                skip()
+                local k = str()
+                skip()
+                assert(text:sub(pos, pos) == ":", "expected ':' at " .. pos)
+                pos = pos + 1
+                t[k] = value()
+                skip()
+                local d = text:sub(pos, pos)
+                pos = pos + 1
+                if d == "}" then return t end
+                assert(d == ",", "expected ',' at " .. pos)
+            end
+        elseif c == "[" then
+            local t = {}
+            pos = pos + 1
+            skip()
+            if text:sub(pos, pos) == "]" then pos = pos + 1 return t end
+            while true do
+                t[#t + 1] = value()
+                skip()
+                local d = text:sub(pos, pos)
+                pos = pos + 1
+                if d == "]" then return t end
+                assert(d == ",", "expected ',' at " .. pos)
+            end
+        elseif c == '"' then
+            return str()
+        end
+        local lit = text:match("^[%w%.%-+]+", pos)
+        assert(lit, "bad JSON at " .. pos)
+        pos = pos + #lit
+        if lit == "true" then return true elseif lit == "false" then return false
+        elseif lit == "null" then return nil end
+        return assert(tonumber(lit), "bad literal " .. lit)
+    end
+    return value()
+end
+
+local function ReadFile(path)
+    local f = assert(io.open(path, "rb"))
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+local function HexToBytes(hex)
+    local t = {}
+    for i = 1, #hex, 2 do t[#t + 1] = tonumber(hex:sub(i, i + 1), 16) end
+    return t
+end
+
+local function BytesToHex(bytes)
+    local t = {}
+    for i = 1, #bytes do t[i] = ("%02x"):format(bytes[i]) end
+    return table.concat(t)
+end
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local golden = ParseJSON(ReadFile(
+    WOWIFY_REPO_ROOT .. "/companion/internal/protocol/testdata/golden.json"))
+
+local function FreshProtocol()
+    local ns = {}
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Protocol.lua"))
+    chunk("WoWify", ns)
+    return ns.Link.Protocol
+end
+
+test("golden: CRC8 check value and constants agree with the file", function()
+    local P = FreshProtocol()
+    local c = golden.constants
+    assertEqual(P.CRC8({ 49, 50, 51, 52, 53, 54, 55, 56, 57 }), c.crc8_123456789, "crc8 check")
+    assertEqual(c.crc8_123456789, 0xF4, "check value is the standard one")
+    assertEqual(P.BITS_PER_GENERATION, c.bitsPerGeneration, "bits per generation")
+    assertEqual(P.FRAME_BYTES, c.frameBytes, "frame bytes")
+    assertEqual(P.MAX_CHUNK_PAYLOAD, c.chunkPayloadBytes, "chunk payload bytes")
+    assertEqual(P.HEADER_BYTES, c.headerBytes, "header bytes")
+    assertEqual(P.HEADER_BITS, c.headerBits, "header bits")
+    assertEqual(P.HEADER_BITS, 56, "header bits literal")
+    assertEqual(BytesToHex({ P.MAGIC0, P.MAGIC1 }), c.magic, "magic")
+end)
+
+test("golden: at least six frame cases", function()
+    assert(#golden.frames >= 6, "too few frame cases")
+end)
+
+for _, case in ipairs(golden.frames) do
+    test("golden frames: " .. case.name, function()
+        local P = FreshProtocol()
+        local payload = {}
+        for i, hex in ipairs(case.frames) do
+            local f, err = P.DecodeFrame(HexToBytes(hex))
+            assert(f, "frame " .. i .. " rejected: " .. tostring(err))
+            assertEqual(f.msgType, case.msgType, "msgType")
+            assertEqual(f.seq, case.seq, "seq")
+            assertEqual(f.index, i - 1, "chunk index")
+            assertEqual(f.count, #case.frames, "chunk count")
+            assertEqual(f.length, #f.payload, "length matches payload")
+            local hb = HexToBytes(hex)
+            local mt, seq, idx, cnt, len = P.DecodeHeader(hb)
+            assertEqual(mt, case.msgType, "header msgType")
+            assertEqual(seq, case.seq, "header seq")
+            assertEqual(idx, i - 1, "header index")
+            assertEqual(cnt, #case.frames, "header count")
+            assertEqual(len, #f.payload, "header length")
+            for _, b in ipairs(f.payload) do payload[#payload + 1] = b end
+        end
+        assertEqual(BytesToHex(payload), case.payload, "reassembled payload")
+    end)
+end
+
+test("golden rejects: every listed frame fails to decode, for the stated reason", function()
+    local P = FreshProtocol()
+    assert(#golden.rejects >= 9, "too few reject cases")
+    for _, case in ipairs(golden.rejects) do
+        assert(case.reason and case.reason ~= "", case.name .. " has no reason")
+        local rejected = false
+        for _, hex in ipairs(case.frames) do
+            local f, err = P.DecodeFrame(HexToBytes(hex))
+            if not f then
+                rejected = true
+                assert(tostring(err):find(case.reason, 1, true),
+                    case.name .. ": reason '" .. tostring(err) .. "' does not name '" .. case.reason .. "'")
+            end
+        end
+        assert(rejected, case.name .. " was accepted")
+    end
+end)
+
+test("DecodeHeader needs a full header and sane chunk numbers", function()
+    local P = FreshProtocol()
+    assert(not P.DecodeHeader({ 0x57, 0x46, 1, 0, 0, 1 }), "6 bytes is short")
+    assert(not P.DecodeHeader({ 0, 0x46, 1, 0, 0, 1, 0 }), "bad magic")
+    assert(not P.DecodeHeader({ 0x57, 0x46, 1, 0, 1, 1, 0 }), "index >= count")
+    assert(not P.DecodeHeader({ 0x57, 0x46, 1, 0, 0, 0, 0 }), "count 0")
+    local _, _, _, _, len = P.DecodeHeader({ 0x57, 0x46, 1, 0, 0, 1, 200 })
+    assertEqual(len, 200, "length is reported unverified")
+end)
+
+test("DecodeFrame rejects bad magic, bad crc, bad length, bad index", function()
+    local P = FreshProtocol()
+    local good = HexToBytes(golden.frames[2].frames[1])
+    assert(P.DecodeFrame(good), "control frame must decode")
+
+    local function mutated(i, v)
+        local t = {}
+        for k, b in ipairs(good) do t[k] = b end
+        t[i] = v
+        return t
+    end
+    assert(not P.DecodeFrame(mutated(1, 0)), "bad magic")
+    assert(not P.DecodeFrame(mutated(#good, (good[#good] + 1) % 256)), "bad crc")
+    assert(not P.DecodeFrame({ 0x57, 0x46, 1, 0, 0, 1, 0 }), "too short")
+    assert(not P.DecodeFrame(mutated(7, 2)), "length disagrees with frame size")
+    assert(not P.DecodeFrame({}), "empty")
+    local long = {}
+    for k = 1, P.FRAME_BYTES + 1 do long[k] = good[1] end
+    assert(not P.DecodeFrame(long), "too long")
+    assert(not P.DecodeFrame(nil), "nil")
+end)
+
+test("golden strip section is self-consistent (consumed by later tasks)", function()
+    assert(#golden.strip >= 4, "too few strip cases")
+    for _, case in ipairs(golden.strip) do
+        local bytes = HexToBytes(case.bytes)
+        assertEqual(#bytes, 3 * #case.cells, case.name .. " length")
+        for i, cell in ipairs(case.cells) do
+            for ch = 1, 3 do
+                assertEqual(bytes[3 * (i - 1) + ch], cell[ch], case.name .. " cell " .. i)
+            end
+        end
+    end
+end)
+
+test("golden: nonce rendering agrees with the file", function()
+    local ns = { Link = {} }
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Reader.lua"))
+    chunk("WoWify", ns)
+    assert(#golden.nonces >= 4, "too few nonce cases")
+    for _, c in ipairs(golden.nonces) do
+        assertEqual(ns.Link.Reader.FormatNonce(c.value), c.hex, "nonce " .. c.value)
+    end
+end)
+
+-- Finding I8: the production payload format was pinned by two independently
+-- hand-copied byte literals, one in state_test.go and one in session_spec.lua,
+-- so a coordinated edit to one language plus its own literal left the other
+-- side green and silently drifted. This is the shared vector both sides read:
+-- golden.json's "state" section, decoded here by the real Ingest.Apply.
+--
+-- The JSON reader above walks the text a BYTE at a time, so the vector's
+-- multi-byte UTF-8 title survives it unchanged -- which is also exactly how
+-- the addon handles it (Lua 5.1 strings are bytes; Ingest only validates the
+-- UTF-8, it never decodes it).
+local function FreshIngest()
+    WowStub.Reset()
+    WowStub.SetTime(4242.5)
+    local ns = { Link = {} }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/State.lua"))("WoWify", ns)
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Ingest.lua"))("WoWify", ns)
+    return ns
+end
+
+test("golden state: the shared MsgState body applies field for field", function()
+    local ns = FreshIngest()
+    local v = golden.state
+    assert(v and v.bytes and v.fields, "golden.json has no usable 'state' section")
+    local f = v.fields
+
+    -- album is the empty string in the vector, which CLEARS the field: put
+    -- something there first, so the assertion proves it was cleared rather
+    -- than never set.
+    ns.State.Set({ album = "Something Else" })
+
+    local ok, reason = ns.Link.Ingest.Apply(v.bytes)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+
+    local s = ns.State.Get()
+    assertEqual(s.playing, f.playing, "playing")
+    assertEqual(s.title, f.title, "title (multi-byte UTF-8, byte for byte)")
+    assertEqual(#s.title, 14, "title byte length, as the vector's u16 says")
+    assertEqual(s.artist, f.artist, "artist")
+    assertEqual(s.album, nil, "the empty string arrived as State.CLEAR and cleared the field")
+    assertEqual(s.duration, f.durationMs / 1000, "duration, ms -> seconds")
+    assertEqual(s.position, f.positionMs / 1000, "position, ms -> seconds")
+    assertEqual(s.shuffle, f.shuffle, "shuffle")
+    assertEqual(s.repeatMode, "all", "repeat 1 is 'all'")
+    assertEqual(s.liked, f.liked, "liked")
+    assertEqual(s.volume, f.volume / 100, "volume, percent -> 0..1")
+    assertEqual(s.canSeek, f.canSeek, "canSeek")
+    assertEqual(s.canNext, f.canNext, "canNext")
+    assertEqual(s.canPrev, f.canPrev, "canPrev")
+    assertEqual(s.canLike, f.canLike, "canLike")
+    assertEqual(s.source, f.source, "source")
+    assertEqual(s.canShuffle, f.canShuffle, "canShuffle")
+    assertEqual(s.canRepeat, f.canRepeat, "canRepeat")
+    assertEqual(s.canShuffle, true, "canShuffle is true in the vector")
+    assertEqual(s.canRepeat, true, "canRepeat is true in the vector")
+    assertEqual(s.connected, true, "a received message implies connected")
+    -- Invariant 1 of the design's timing model: the stamp is ours, taken on
+    -- receipt, never a timestamp from the payload -- WoW's clock runs ~15 s
+    -- from the machine's.
+    assertEqual(s.positionAt, GetTime(), "positionAt stamped from GetTime() on receipt")
+end)
+
+test("golden state: the title's bytes are the vector's own bytes", function()
+    -- Independent of the JSON string reader: the title is read out of the
+    -- byte array (tag 0x02, u16 length) rather than out of "fields".
+    local ns = FreshIngest()
+    local bytes = golden.state.bytes
+    assertEqual(bytes[1], 1, "version 1")
+    assertEqual(bytes[2], 0x01, "playing is the first tag")
+    assertEqual(bytes[4], 0x02, "then title")
+    local length = bytes[5] * 256 + bytes[6]
+    assertEqual(length, 14, "title is 14 bytes")
+    local chars = {}
+    for i = 1, length do chars[i] = string.char(bytes[6 + i]) end
+    local expected = table.concat(chars)
+    assert(ns.Link.Ingest.Apply(bytes), "applies")
+    assertEqual(ns.State.Get().title, expected, "title is those exact bytes")
+    assertEqual(golden.state.fields.title, expected, "and the JSON field agrees with them")
+end)
+
+test("golden state: the vector exercises every tag exactly once, in tag order", function()
+    local ns = FreshIngest()
+    local bytes = golden.state.bytes
+    -- Walking the body with Ingest's own grammar: version, then tag/value
+    -- pairs. A tag out of order, missing or repeated would mean the vector no
+    -- longer covers what its _doc claims.
+    local seen, i, last = {}, 2, 0
+    while i <= #bytes do
+        local tag = bytes[i]
+        assertEqual(seen[tag], nil, "tag " .. tag .. " appears twice")
+        assertEqual(tag > last, true, "tags are in order, " .. tag .. " after " .. last)
+        seen[tag], last = true, tag
+        i = i + 1
+        if tag == 0x02 or tag == 0x03 or tag == 0x04 or tag == 0x10 then
+            i = i + 2 + bytes[i] * 256 + bytes[i + 1]
+        elseif tag == 0x05 or tag == 0x06 then
+            i = i + 4
+        else
+            i = i + 1
+        end
+    end
+    assertEqual(i, #bytes + 1, "the body ends exactly on a value boundary")
+    local n = 0
+    for _ in pairs(seen) do n = n + 1 end
+    assertEqual(n, 17, "every tag the companion writes (0x0F artSlot is not sent)")
+    assertEqual(seen[0x11], true, "canShuffle present")
+    assertEqual(seen[0x12], true, "canRepeat present")
+    assert(ns.Link.Ingest.Apply(bytes), "and the whole thing is accepted")
+end)
+
+test("golden commands: constants and EncodeCommand agree with the file", function()
+    local P = FreshProtocol()
+    assertEqual(P.CMD_PLAY, 1, "play")
+    assertEqual(P.CMD_PAUSE, 2, "pause")
+    assertEqual(P.CMD_NEXT, 3, "next")
+    assertEqual(P.CMD_PREV, 4, "prev")
+    assertEqual(P.CMD_SEEK, 5, "seek")
+    assertEqual(P.CMD_SHUFFLE, 6, "shuffle")
+    assertEqual(P.CMD_REPEAT, 7, "repeat")
+    assert(#golden.commands >= 8, "too few command cases")
+    for _, c in ipairs(golden.commands) do
+        assertEqual(BytesToHex(P.EncodeCommand(c.id, c.arg)), c.hex, c.name)
+    end
+    assert(#golden.commandRejects >= 7, "too few reject cases")
+end)
+
+-- The slot channel (docs/superpowers/specs/2026-12-12-wowify-slot-channel-design.md).
+-- golden.json's "slots" section is read by slot_test.go on the other side.
+
+test("golden slots: constants agree with the file", function()
+    local P = FreshProtocol()
+    local c = golden.slots.constants
+    assertEqual(P.POOL_SIZE, c.poolSize, "pool size")
+    assertEqual(P.SLOT_PREFIX_BYTES, c.prefixBytes, "prefix bytes")
+    assertEqual(P.SLOT_KIND_FRAME, c.kindFrame, "kind frame")
+    assertEqual(P.SLOT_KIND_NO_CHANGE, c.kindNoChange, "kind no-change")
+    assertEqual(P.SLOT_KIND_SESSION, c.kindSession, "kind session")
+end)
+
+test("golden slots: file names agree with the file", function()
+    local ns = { Link = {} }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Reader.lua"))("WoWify", ns)
+    local R = ns.Link.Reader
+    assert(#golden.slots.names >= 3, "too few name cases")
+    for _, c in ipairs(golden.slots.names) do
+        assertEqual(R.SlotPath(c.slot):match("[^\\]+$"), c.name, "slot " .. c.slot)
+    end
+    assertEqual(R.SessionPath():match("[^\\]+$"), golden.slots.constants.sessionFile, "sentinel name")
+end)
+
+test("golden slots: every body's prefix decodes to its kind, slot and nonce", function()
+    local P = FreshProtocol()
+    assert(#golden.slots.bodies >= 4, "too few body cases")
+    for _, c in ipairs(golden.slots.bodies) do
+        local body = HexToBytes(c.body)
+        local kind, slot, nonce = P.DecodeSlotPrefix(body)
+        assertEqual(kind, c.kind, c.name .. ": kind")
+        assertEqual(slot, c.slot, c.name .. ": slot")
+        assertEqual(nonce, tonumber(c.nonce, 16), c.name .. ": nonce")
+        -- What follows the prefix is the frame, byte for byte.
+        local rest = {}
+        for i = P.SLOT_PREFIX_BYTES + 1, #body do rest[#rest + 1] = body[i] end
+        assertEqual(BytesToHex(rest), c.frame, c.name .. ": frame")
+        if c.frame ~= "" then
+            assert(P.DecodeFrame(rest), c.name .. ": the frame decodes")
+        end
+    end
+end)
+
+test("DecodeSlotPrefix rejects a short prefix and any single corrupted byte", function()
+    local P = FreshProtocol()
+    local good = HexToBytes(golden.slots.bodies[1].body)
+    local kind, reason = P.DecodeSlotPrefix({ 1, 2, 3 })
+    assertEqual(kind, nil, "short")
+    assertEqual(reason, "short prefix", "short reason")
+    assertEqual(P.DecodeSlotPrefix(nil), nil, "not a table")
+    for i = 1, P.SLOT_PREFIX_BYTES do
+        local bad = {}
+        for j = 1, #good do bad[j] = good[j] end
+        bad[i] = (bad[i] + 1) % 256
+        local k, why = P.DecodeSlotPrefix(bad)
+        assertEqual(k, nil, "corrupt byte " .. i)
+        assertEqual(why, "bad crc", "reason for byte " .. i)
+    end
+end)
+
+-- The meter in Link/Probe.lua reads a byte as (width - low) * 255 / span at
+-- the font size below; these are the numbers that make that an integer.
+test("golden slots: advances put each byte a whole pixel apart at the read size", function()
+    local c = golden.slots.constants
+    local pxPerUnit = c.fontSize / c.unitsPerEm
+    for _, a in ipairs(golden.slots.advances) do
+        assertEqual(a.units, (c.advanceBase + a.byte) * c.advanceScale, "advance of byte " .. a.byte)
+        local px = a.units * pxPerUnit
+        assertEqual(px, math.floor(px), "byte " .. a.byte .. " is a whole pixel count")
+        assertEqual(px - c.advanceBase * c.advanceScale * pxPerUnit, a.byte, "one pixel per value")
+    end
+end)
+
+test("golden slots: the meter reads with the numbers the companion builds with", function()
+    local ns = { Link = {} }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Probe.lua"))("WoWify", ns)
+    local Probe, c = ns.Link.Probe, golden.slots.constants
+    assertEqual(Probe.FONT_SIZE, c.fontSize, "font size")
+    assertEqual(Probe.DATA_BASE, c.dataBase, "first data code point")
+    assertEqual(Probe.CAL_LOW, c.calibrationLow, "low calibration glyph")
+    assertEqual(Probe.CAL_HIGH, c.calibrationHigh, "high calibration glyph")
+    assertEqual(Probe.TRAILER, c.trailer, "trailing glyph")
+end)

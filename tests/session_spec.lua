@@ -1,0 +1,1303 @@
+-- tests/session_spec.lua -- spec for addon/WoWify/Link/Session.lua: the wiring
+-- of Reader + Ingest + Strip, the slot counter and its persistence, restart
+-- detection, the staleness timeout, requests and command repeats. A Lua
+-- "companion" answers by putting slot bodies into the stub's font files
+-- (tests/wowstub.lua), so the whole addon side of the downlink -- the real
+-- Probe included -- runs end to end.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local POOL = 400 -- slots that exist in the fake client unless a test says otherwise
+
+local STRINGS = {
+    WOWIFY_LINK_NONCE = "nonce %s",
+    WOWIFY_LINK_POOL_MISSING = "pool missing",
+    WOWIFY_LINK_EXHAUSTED = "exhausted",
+}
+
+-- Loads the link stack into a new namespace WITHOUT touching the fake client:
+-- this is a /reload. `db` is the SavedVariables table that survives it.
+local function Load(db)
+    local ns = { Link = {}, L = STRINGS, db = db }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Ingest", "Strip", "Session" }) do
+        assert(loadfile(base .. "Link/" .. f .. ".lua"))("WoWify", ns)
+    end
+    return ns
+end
+
+-- A new client session: fresh fake client, `pool` empty slot files, new
+-- SavedVariables. Returns ns, db (the second value was the old fake disk; the
+-- helpers below ignore it), nil, print.
+local printed
+local function Fresh(pool)
+    WowStub.Reset()
+    WowStub.SetTime(100)
+    local db = {}
+    local ns = Load(db)
+    for slot = 1, pool or POOL do
+        WowStub.SetFontFile(ns.Link.Reader.SlotPath(slot), true)
+    end
+    return ns, db, nil, print
+end
+
+local function Done() end -- print is no longer captured globally; kept so call sites stay simple
+
+local function Flatten(cells)
+    local t = {}
+    for _, c in ipairs(cells) do t[#t + 1] = c[1] t[#t + 1] = c[2] t[#t + 1] = c[3] end
+    return t
+end
+
+-- The protocol frame currently on the strip, or nil when idle/undecodable.
+local function OnStrip(ns)
+    local bytes = Flatten(ns.Link.Strip.CellColors())
+    local _, _, _, _, len = ns.Link.Protocol.DecodeHeader(bytes)
+    if not len then return nil end
+    local trimmed = {}
+    for i = 1, 8 + len do trimmed[i] = bytes[i] end
+    return ns.Link.Protocol.DecodeFrame(trimmed)
+end
+
+local function GenOf(frame)
+    local p = frame.payload
+    return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4]
+end
+
+local function Str(tag, s)
+    local b = { tag, math.floor(#s / 256), #s % 256 }
+    for i = 1, #s do b[#b + 1] = s:byte(i) end
+    return b
+end
+local function Ms(tag, secs)
+    local v = secs * 1000
+    return { tag, math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256,
+             math.floor(v / 256) % 256, v % 256 }
+end
+local function Body(title, playing, position, duration)
+    local b = { 1, 0x01, playing and 1 or 0 }
+    for _, part in ipairs({ Str(0x02, title), Ms(0x06, position), Ms(0x05, duration) }) do
+        for _, v in ipairs(part) do b[#b + 1] = v end
+    end
+    return b
+end
+
+-- A slot body: the 8-byte prefix, then `frame` if there is one.
+local function SlotBody(ns, kind, slot, nonce, frame)
+    local P = ns.Link.Protocol
+    local n = tonumber(nonce, 16)
+    local body = { kind, math.floor(slot / 256), slot % 256,
+        math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256 }
+    body[8] = P.CRC8(body)
+    for _, b in ipairs(frame or {}) do body[#body + 1] = b end
+    return body
+end
+
+local function StateFrame(ns, body, seq, index, count)
+    local P = ns.Link.Protocol
+    local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_STATE, seq or 1, index or 0, count or 1, #body }
+    for _, b in ipairs(body) do bytes[#bytes + 1] = b end
+    bytes[#bytes + 1] = P.CRC8(bytes)
+    return bytes
+end
+
+-- The companion's side: one STATE frame into slot `gen`.
+local function Answer(ns, _, nonce, gen, body)
+    WowStub.SetFontData(ns.Link.Reader.SlotPath(gen),
+        SlotBody(ns, ns.Link.Protocol.SLOT_KIND_FRAME, gen, nonce, StateFrame(ns, body)))
+end
+
+-- The companion's "nothing changed" answer (companion link.Writer.SendNoChange).
+local function AnswerNoChange(ns, _, nonce, gen)
+    WowStub.SetFontData(ns.Link.Reader.SlotPath(gen),
+        SlotBody(ns, ns.Link.Protocol.SLOT_KIND_NO_CHANGE, gen, nonce))
+end
+
+-- A multi-chunk STATE message: chunk k lands in slot gen+k, exactly as the
+-- companion writer places it.
+local function AnswerChunked(ns, _, nonce, gen, bodies)
+    for k = 1, #bodies do
+        WowStub.SetFontData(ns.Link.Reader.SlotPath(gen + k - 1),
+            SlotBody(ns, ns.Link.Protocol.SLOT_KIND_FRAME, gen + k - 1, nonce,
+                StateFrame(ns, bodies[k], 9, k - 1, #bodies)))
+    end
+end
+
+-- The companion's session sentinel.
+local function WriteSession(ns, token)
+    WowStub.SetFontData(ns.Link.Reader.SessionPath(),
+        SlotBody(ns, ns.Link.Protocol.SLOT_KIND_SESSION, 0, token))
+end
+
+local function Step(seconds, dt)
+    for _ = 1, seconds / (dt or 0.25) do WowStub.AdvanceTime(dt or 0.25) end
+end
+
+-- Runs `seconds` with a companion that watches the strip 20 times a second and
+-- calls answer(slot) for each request it has not seen before -- inside the
+-- reader's READ_DELAY, as the real one must be. Stops early when `stop()` is
+-- true. Returns the slots it saw, in order.
+local function Run(ns, seconds, answer, stop)
+    local seen, order = {}, {}
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == ns.Link.Protocol.MSG_REQUEST and not seen[GenOf(f)] then
+            seen[GenOf(f)] = true
+            order[#order + 1] = GenOf(f)
+            answer(GenOf(f))
+        end
+        if stop and stop() then break end
+    end
+    return order
+end
+
+-- Runs fn with print captured; returns the lines. The capture cannot leak: the
+-- runner prints through _G.print, so a leaked one would silence the suite.
+local function Capture(fn)
+    local lines, realPrint = {}, _G.print
+    _G.print = function(...) lines[#lines + 1] = table.concat({ ... }, " ") end
+    local ok, err = pcall(fn)
+    _G.print = realPrint
+    assert(ok, tostring(err))
+    return lines
+end
+
+local function Count(list, value)
+    local n = 0
+    for _, v in ipairs(list) do if v == value then n = n + 1 end end
+    return n
+end
+
+test("Start wires reader, ingest, strip and announces the nonce", function()
+    local ns, _, _, realPrint = Fresh()
+    local S = ns.Link.Session
+    printed = {}
+    _G.print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+    -- pcall so that a throw inside Start cannot leave the capture installed:
+    -- the runner prints through _G.print, so a leaked capture silences the
+    -- whole rest of the suite instead of reporting this one failure.
+    local ok, nonce = pcall(S.Start, "0badcafe")
+    _G.print = realPrint
+    assert(ok, tostring(nonce))
+    assertEqual(nonce, "0badcafe", "nonce returned")
+    assertEqual(S.GetNonce(), "0badcafe", "nonce kept")
+    assertEqual(ns.Link.Strip.IsShown(), true, "strip shown")
+    assertEqual(ns.Link.Strip.IsAnnouncing(), true, "announcing while disconnected")
+    assertEqual(OnStrip(ns).msgType, ns.Link.Protocol.MSG_HELLO, "hello on the strip first")
+    assertEqual(printed[1], "nonce 0badcafe", "nonce printed for the user")
+    S.Stop()
+end)
+
+test("a drawn nonce is 8 hex digits", function()
+    local ns, _, _, realPrint = Fresh()
+    local nonce = ns.Link.Session.Start()
+    Done(realPrint)
+    assert(nonce:match("^%x%x%x%x%x%x%x%x$"), nonce)
+    ns.Link.Session.Stop()
+end)
+
+test("disconnected: the strip says hello and asks for slot 1, then backs off", function()
+    local ns, _, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    local P = ns.Link.Protocol
+    assertEqual(OnStrip(ns).msgType, P.MSG_HELLO, "t0 hello")
+    WowStub.AdvanceTime(1)
+    local f = OnStrip(ns)
+    assertEqual(f.msgType, P.MSG_REQUEST, "t1 request")
+    assertEqual(GenOf(f), 1, "the first slot of a client session is 1")
+    WowStub.AdvanceTime(1)
+    assertEqual(OnStrip(ns).msgType, P.MSG_HELLO, "t2 hello again")
+    -- Every request spends a slot, so they thin out: 3, 6, 12, 24 ... s apart.
+    local at, last = {}, nil
+    for _ = 1, 400 do -- 100 s
+        WowStub.AdvanceTime(0.25)
+        local g = OnStrip(ns)
+        if g and g.msgType == P.MSG_REQUEST and GenOf(g) ~= last then
+            last = GenOf(g)
+            at[#at + 1] = GetTime()
+            assertEqual(last, #at + 1, "a counter, not a clock")
+        end
+    end
+    assertEqual(#at >= 4 and #at <= 6, true, "a handful of requests in 100 s, got " .. #at)
+    for i = 2, #at do
+        assertEqual(at[i] - at[i - 1] >= (at[i - 1] - (at[i - 2] or (at[1] - 3))), true,
+            "the gaps never shrink")
+    end
+    assertEqual(at[#at] - at[#at - 1] >= 24, true, "and are long by the end")
+    ns.Link.Session.Stop()
+end)
+
+test("a request names a generation the reader then reads: end to end", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    WowStub.AdvanceTime(1)
+    local gen = GenOf(OnStrip(ns))
+    Answer(ns, disk, "0badcafe", gen, Body("Elwynn Morning", true, 3, 40))
+    Step(3)
+    local state = ns.State.Get()
+    assertEqual(state.connected, true, "connected")
+    assertEqual(state.title, "Elwynn Morning", "title")
+    assertEqual(state.position, 3, "position")
+    assertEqual(ns.Link.Strip.IsAnnouncing(), false, "announce stopped by connected")
+    ns.Link.Session.Stop()
+end)
+
+local function Connected(ns, disk)
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    Answer(ns, disk, "0badcafe", GenOf(OnStrip(ns)), Body("A", true, 0, 100))
+    Step(3)
+    assertEqual(ns.State.Get().connected, true, "precondition: connected")
+end
+
+test("connecting triggers a request", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    assert(ns.Link.Session.Stats().requests >= 2, "hello-phase request plus the on-connect one")
+    ns.Link.Session.Stop()
+end)
+
+test("heartbeat: a request every 3 s while connected", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    assertEqual(ns.Link.Session.HEARTBEAT_SECONDS, 3, "the slot budget's rate")
+    local before = ns.Link.Session.Stats().requests
+    -- Answer each one so the reader never holds a request and back-pressure
+    -- never suppresses a heartbeat.
+    Run(ns, 12, function(slot) AnswerNoChange(ns, disk, "0badcafe", slot) end)
+    local sent = ns.Link.Session.Stats().requests - before
+    assertEqual(sent >= 3 and sent <= 5, true, "about one heartbeat every 3 s, got " .. sent)
+    ns.Link.Session.Stop()
+end)
+
+-- The Critical from the final review. 24 probes at 0.1 s is 240 probes/s,
+-- and a ~109-byte state body is 936 bit probes: 3.9 s per frame against a
+-- heartbeat measured in seconds, so the reader could never keep up.
+test("the reader is polled once per rendered frame", function()
+    local ns, _, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    local polls = 0
+    local orig = ns.Link.Reader.PollOnce
+    ns.Link.Reader.PollOnce = function() polls = polls + 1 return orig() end
+    WowStub.AdvanceTime(0.1) -- six frames at 60 fps
+    assertEqual(polls >= 5, true, "polled every frame, got " .. polls .. " in 0.1 s")
+    ns.Link.Session.Stop()
+    local after = polls
+    WowStub.AdvanceTime(1)
+    assertEqual(polls, after, "and not at all once the session is stopped")
+    -- Polling must come BACK on a restart. Stop() hides the driver frame (that
+    -- is what stops OnUpdate in the client), so Start() has to show it again;
+    -- a missing Show() is invisible here unless this is asserted, because a
+    -- freshly created stub frame is already shown. Ruling 31 made Stop -> Start
+    -- a routine user path: every /wowify demo toggle goes through it, and
+    -- without this the link would never poll again after the first toggle.
+    ns.Link.Session.Start("0badcaff")
+    WowStub.AdvanceTime(0.1)
+    assert(polls > after + 4, "polling resumes after a restart, got " .. (polls - after))
+    ns.Link.Session.Stop()
+end)
+
+-- Finding M7. Every Claim caller discards the refusal, so if a generation is
+-- ever asked for twice the request still goes out on the strip and nothing
+-- watches for its answer. Unreachable in production (every real Start draws a
+-- fresh nonce) but a live trap for a fixed one, so it needs a diagnostic.
+test("a generation asked for twice is refused, counted, and not watched", function()
+    local ns, _, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    assertEqual(ns.Link.Reader.Expect(7), true, "first claim accepted")
+    assertEqual(ns.Link.Reader.Stats().refused, 0, "nothing refused yet")
+    local ok, reason = ns.Link.Reader.Expect(7)
+    assertEqual(ok, false, "the same generation is refused")
+    assertEqual(reason, "slot already used", "with a reason")
+    assertEqual(ns.Link.Reader.Stats().refused, 1, "and counted, so /wowify debug shows it")
+    assertEqual(ns.Link.Session.Stats().refused, 1, "surfaced through Session.Stats")
+    ns.Link.Session.Stop()
+end)
+
+-- Ruling 26. The request queue had no bound and no relation to read time, so
+-- requests outran reads, the companion swept generations the reader had not
+-- reached, and the queue head became permanently unanswerable: connected went
+-- false and never came back for the rest of the client session.
+test("one request in flight: a request is refused while the reader has one", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    WowStub.AdvanceTime(1)
+    AnswerNoChange(ns, disk, "0badcafe", GenOf(OnStrip(ns)))
+    Step(1)
+    assertEqual(ns.State.Get().connected, true, "connected")
+    assertEqual(ns.Link.Reader.HasPending(), true, "the on-connect request is in flight")
+    local before = ns.Link.Session.Stats().requests
+    assertEqual(ns.Link.Session.Request(), false, "refused")
+    assertEqual(ns.Link.Session.Stats().requests, before, "a refusal allocates no generation")
+    Step(0.25)
+    assertEqual(ns.Link.Reader.HasPending(), true, "still unanswered")
+    assertEqual(ns.Link.Session.Stats().requests, before, "and no heartbeat slipped past")
+    ns.Link.Session.Stop()
+end)
+
+test("a suppressed heartbeat retries as soon as the reader is free", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    WowStub.AdvanceTime(1)
+    AnswerNoChange(ns, disk, "0badcafe", GenOf(OnStrip(ns)))
+    Step(1)
+    local before = ns.Link.Session.Stats().requests
+    -- Hold the reader busy well past the moment the heartbeat falls due.
+    local busyUntil = GetTime() + 6
+    local orig = ns.Link.Reader.HasPending
+    ns.Link.Reader.HasPending = function() return GetTime() < busyUntil or orig() end
+    local asked
+    for _ = 1, 100 do
+        WowStub.AdvanceTime(0.1)
+        if ns.Link.Session.Stats().requests > before then asked = GetTime() break end
+    end
+    assert(asked, "the suppressed heartbeat did go out in the end")
+    assertEqual(asked >= busyUntil, true, "and not while the reader was busy")
+    -- Tick retries every 0.5 s and a refusal must NOT push nextHeartbeatAt
+    -- forward, or each refusal would delay the retry by a whole heartbeat.
+    assertEqual(asked - busyUntil <= 1, true, "asked within a tick of the reader freeing up")
+    ns.Link.Session.Stop()
+end)
+
+test("a track predicted to have ended triggers a request", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    Answer(ns, disk, "0badcafe", GenOf(OnStrip(ns)), Body("A", true, 0, 12))
+    Step(3)
+    Done(realPrint)
+    local before = ns.Link.Session.Stats().requests
+    ns.State.Set({ positionAt = GetTime() - 11, position = 0 }) -- 11 s into a 12 s track... then 1 s more
+    Step(1.5)
+    assert(ns.Link.Session.Stats().requests > before, "asked as the track ended")
+    ns.Link.Session.Stop()
+end)
+
+test("staleness: connected drops after 15 s of silence, announcing resumes", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Step(12) -- silence, but inside the window
+    assertEqual(ns.State.Get().connected, true, "still connected at 12 s")
+    Step(5)
+    assertEqual(ns.State.Get().connected, false, "stale after 15 s")
+    assertEqual(ns.Link.Strip.IsAnnouncing(), true, "announcing again")
+    assertEqual(ns.Link.Session.Stats().stale, 1, "counted")
+    ns.Link.Session.Stop()
+end)
+
+-- The disconnect path cleared the strip queue but not the reader's, so
+-- generations named before the companion died stayed queued and the first
+-- thing a returning companion had to answer was a generation it had never
+-- been asked for.
+test("losing the companion flushes the reader's queue", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Run(ns, 6, function() end, function() return ns.Link.Reader.HasPending() end)
+    assertEqual(ns.Link.Reader.HasPending(), true, "precondition: a slot is being watched")
+    ns.State.Set({ connected = false }) -- what the staleness timeout does
+    assertEqual(ns.Link.Reader.HasPending(), false, "the queue went with the connection")
+    ns.Link.Session.Stop()
+end)
+
+-- I7. Tick returns early while the player is hidden, but Strip's own announce
+-- ticker kept calling DisconnectedFrame, which named a fresh generation every
+-- ~4 s and Expected it. The player is not auto-shown at login, so a user who
+-- never opened it burned paths forever.
+test("a hidden player names no generations while disconnected, but still says hello", function()
+    local ns, _, _, realPrint = Fresh()
+    local shown = false
+    ns.Player = { IsShown = function() return shown end }
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    Step(20)
+    assertEqual(ns.Link.Session.Stats().requests, 0, "nothing was asked for")
+    assertEqual(ns.Link.Reader.Stats().probes, 0, "so no path was burned")
+    assertEqual(ns.Link.Strip.IsAnnouncing(), true, "still announcing")
+    assertEqual(OnStrip(ns).msgType, ns.Link.Protocol.MSG_HELLO,
+        "the hello still goes out: a companion must be able to learn the nonce")
+    shown = true
+    Step(3)
+    assert(ns.Link.Session.Stats().requests >= 1, "and asks once the player is open")
+    ns.Link.Session.Stop()
+end)
+
+test("a payload inside the window keeps the link up; a restarted companion reconnects", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    -- Answer every heartbeat for 40 s: never stale.
+    Run(ns, 40, function(slot) Answer(ns, disk, "0badcafe", slot, Body("A", true, 0, 1000)) end)
+    assertEqual(ns.State.Get().connected, true, "alive while answered")
+    -- Companion dies: silence until stale, then comes back and hears the hello.
+    Step(20)
+    assertEqual(ns.State.Get().connected, false, "dead companion noticed")
+    Run(ns, 14, function(slot) Answer(ns, disk, "0badcafe", slot, Body("Back", true, 0, 1000)) end)
+    Step(3)
+    assertEqual(ns.State.Get().connected, true, "reconnected")
+    assertEqual(ns.State.Get().title, "Back", "fresh data")
+    ns.Link.Session.Stop()
+end)
+
+-- The doorbell (Ruling 27). A no-change answer carries no payload at all, so
+-- nothing sets positionAt and nothing touches State: the answer itself is the
+-- proof the companion is alive, and only Session sees it.
+test("a no-change answer connects the link and feeds the staleness clock", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    WowStub.AdvanceTime(1)
+    AnswerNoChange(ns, disk, "0badcafe", GenOf(OnStrip(ns)))
+    Step(3)
+    assertEqual(ns.State.Get().connected, true, "connected on a no-change answer")
+    assertEqual(ns.State.Get().title, nil, "and no data was invented")
+    local age = ns.Link.Session.Stats().lastPayloadAge
+    assert(age ~= nil and age < 3, "the staleness clock was fed, age " .. tostring(age))
+    ns.Link.Session.Stop()
+end)
+
+test("no-change answers alone keep the link from going stale", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Run(ns, 40, function(slot) AnswerNoChange(ns, disk, "0badcafe", slot) end)
+    assertEqual(ns.State.Get().connected, true, "40 s of no-change answers, never stale")
+    assert(ns.Link.Reader.Stats().noChange >= 5, "they really were no-change answers")
+    -- The FINAL connected value is not enough to pin this: a Session that only
+    -- stamped lastPayloadAt for a frame-carrying answer also ends connected,
+    -- because the next answer reconnects it. It flaps -- measured, 5 transitions
+    -- and stale = 2 across these 40 s -- re-announcing and naming fresh
+    -- generations on every cycle. The staleness count is what distinguishes
+    -- "never went stale" from "went stale twice and recovered".
+    assertEqual(ns.Link.Session.Stats().stale, 0, "never went stale at all, not even briefly")
+    ns.Link.Session.Stop()
+end)
+
+-- Finding I2: the companion puts chunk k in gen+k and refuses a reused
+-- generation, so the span of a multi-chunk answer must be reserved before the
+-- next request names one.
+test("a multi-chunk answer reserves every generation it spans", function()
+    local ns, disk, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    WowStub.AdvanceTime(1)
+    local gen = GenOf(OnStrip(ns))
+    local body = Body("Chunked", true, 4, 60)
+    local head, tail = {}, {}
+    for i = 1, 6 do head[i] = body[i] end
+    for i = 7, #body do tail[#tail + 1] = body[i] end
+    AnswerChunked(ns, disk, "0badcafe", gen, { head, tail })
+    local named = {}
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g) named[#named + 1] = g return orig(g) end
+    Step(8)
+    assertEqual(ns.State.Get().title, "Chunked", "both chunks arrived and applied")
+    for _, g in ipairs(named) do
+        assertEqual(g > gen + 1, true, "named " .. g .. ", inside the answer's span " ..
+            gen .. ".." .. (gen + 1))
+    end
+    assert(#named >= 1, "and it did ask again")
+    -- Finding M2: exactly the span, not more. `gen` in OnAnswer is the
+    -- generation the CHUNK arrived in, so the span ends at
+    -- gen + (count - 1 - index); using gen + count - 1 reserves an extra
+    -- (count - 1 - index) and skips generations the companion may already have
+    -- answered. Asserting only "past the span" above passes either way, which
+    -- is how this got through the first time.
+    assertEqual(named[1], gen + 2, "resumes at the generation right after the span")
+    ns.Link.Session.Stop()
+end)
+
+test("a command repeats with the same seq until the state changes", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Step(2)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    local seqs, requests = {}, 0
+    for _ = 1, 4 do
+        local f = OnStrip(ns)
+        if f and f.msgType == ns.Link.Protocol.MSG_COMMAND then seqs[#seqs + 1] = f.seq end
+        if f and f.msgType == ns.Link.Protocol.MSG_REQUEST then requests = requests + 1 end
+        WowStub.AdvanceTime(1)
+    end
+    assert(#seqs >= 2, "repeated, saw " .. #seqs)
+    for i = 2, #seqs do assertEqual(seqs[i], seqs[1], "same seq on every repeat") end
+    assert(requests >= 1, "a request follows the command")
+    ns.State.Set({ title = "B" }) -- the effect arrives
+    local n = 0
+    for _ = 1, 6 do
+        WowStub.AdvanceTime(1)
+        local f = OnStrip(ns)
+        if f and f.msgType == ns.Link.Protocol.MSG_COMMAND then n = n + 1 end
+    end
+    assert(n <= 1, "stopped repeating once the title changed, saw " .. n .. " more")
+    ns.Link.Session.Stop()
+end)
+
+test("a command that never takes effect is repeated a bounded number of times", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    ns.Link.Session.Command({ 0x02 }, { "title" })
+    for _ = 1, 40 do WowStub.AdvanceTime(1) ns.State.Set({ positionAt = GetTime() }) end
+    assertEqual(ns.Link.Session.Stats().commandRepeats, 5, "COMMAND_REPEATS then give up")
+    ns.Link.Session.Stop()
+end)
+
+test("a command is refused while disconnected or stopped", function()
+    local ns, _, _, realPrint = Fresh()
+    local S = ns.Link.Session
+    assertEqual(S.Command({ 1 }, {}), false, "not running")
+    S.Start("0badcafe")
+    Done(realPrint)
+    assertEqual(S.Command({ 1 }, {}), false, "not connected")
+    S.Stop()
+end)
+
+test("Stop tears everything down", function()
+    local ns, _, _, realPrint = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    ns.Link.Session.Stop()
+    assertEqual(ns.Link.Session.IsRunning(), false)
+    assertEqual(ns.Link.Strip.IsAnnouncing(), false)
+    -- Stop used to leave the 24-cell strip on screen, painted black.
+    assertEqual(ns.Link.Strip.IsShown(), false, "the strip is off screen")
+end)
+
+-- The hand-copied MsgState byte literal that used to live here is gone
+-- (finding I8). It pinned the Go encoder's output in a literal only this
+-- language read, so a coordinated edit to Go plus its own literal left this
+-- side green and silently drifted. The vector both sides now read is
+-- golden.json's "state" section, consumed by protocol_spec.lua here and by
+-- state_test.go there; the field grammar itself is ingest_spec.lua's.
+
+test("pause freezes the bar and resume does not jump it by the pause length", function()
+    local ns = Fresh()
+    local I, St = ns.Link.Ingest, ns.State
+    assertEqual(I.Apply(Body("A", true, 10, 100)), true)
+    WowStub.AdvanceTime(5)
+    assertEqual(I.Apply(Body("A", false, 15, 100)), true, "pause payload")
+    assertEqual(St.EffectivePosition(), 15, "frozen at the paused position")
+    WowStub.AdvanceTime(60)
+    assertEqual(St.EffectivePosition(), 15, "still frozen a minute later")
+    assertEqual(I.Apply(Body("A", true, 15, 100)), true, "resume payload")
+    assertEqual(St.EffectivePosition(), 15, "no jump on resume")
+    WowStub.AdvanceTime(2)
+    assertEqual(St.EffectivePosition(), 17, "advances from where it paused")
+end)
+
+test("production generations are a plain counter 1, 2, 3 per nonce", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    local seen, base = {}, ns.Link.Session.Stats().gen
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g) seen[#seen + 1] = g orig(g) end
+    Step(16)
+    assert(#seen >= 3, "a few heartbeats")
+    for i, g in ipairs(seen) do assertEqual(g, base + i, "next counter value") end
+    ns.Link.Session.Stop()
+end)
+
+test("Expect is called when the request is shown, not when it is queued", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Step(2)
+    local expects = 0
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g) expects = expects + 1 orig(g) end
+    ns.Link.Session.Command({ 0x02 }, { "title" }) -- its request is queued behind it
+    assertEqual(expects, 0, "the queued request has not been shown")
+    -- Nobody answers here, so after 5 s of silence a hello may also be queued
+    -- ahead of the request: wait for the request itself.
+    local shown
+    for _ = 1, 24 do
+        WowStub.AdvanceTime(0.25)
+        local f = OnStrip(ns)
+        if f and f.msgType == ns.Link.Protocol.MSG_REQUEST then shown = true break end
+        assertEqual(expects, 0, "nothing is expected before a request is on the strip")
+    end
+    assertEqual(shown, true, "a request was shown")
+    assertEqual(expects, 1, "shown, so the window starts now")
+    ns.Link.Session.Stop()
+end)
+
+test("a hidden player is not asked for data and not judged stale; showing asks at once", function()
+    local ns, disk, _, realPrint = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    Done(realPrint)
+    shown = false
+    Step(1)
+    local before = ns.Link.Session.Stats().requests
+    Step(30)
+    assertEqual(ns.Link.Session.Stats().requests, before, "no heartbeat while hidden")
+    assertEqual(ns.State.Get().connected, true, "silence while hidden is not staleness")
+    shown = true
+    Step(1)
+    assertEqual(ns.Link.Session.Stats().requests, before + 1, "asked as soon as it was shown")
+    assertEqual(ns.State.Get().connected, true, "still connected")
+    ns.Link.Session.Stop()
+end)
+
+-- The Critical from review: no clock may address a slot. Here the stand-in
+-- harness keeps its own clock 15000 s away from the addon's and starts
+-- counting 1 s after the addon does (two human keypresses). Both count elapsed
+-- time at the same rate; it must still connect and follow data. Like
+-- companion/cmd/linkcheck, at its index j it has slots base+j-1 .. base+j+1
+-- written: the write-ahead is what absorbs the gap between the keypresses.
+test("harness cadence: arm, then start; connects across clocks that disagree", function()
+    local ns, _, _, realPrint = Fresh()
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    Done(realPrint)
+    Step(3) -- a disconnected request or two go out first
+    local gens = {}
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g) gens[#gens + 1] = g orig(g) end
+
+    local step, base = S.StartCadence()
+    assertEqual(step, "armed", "the first call arms")
+    assertEqual(base, S.Stats().gen + 1, "and names the next unused slot")
+    Step(10)
+    assertEqual(#gens, 0, "armed: no request moves the slot while the user types the command")
+    assertEqual(S.Stats().gen + 1, base, "so the printed slot is still the next one")
+
+    assertEqual(S.StartCadence(), "started", "the second call starts the clock")
+    assertEqual(S.StartCadence(), false, "a third does nothing")
+    local SKEW = 15000
+    local companionStart, written = nil, 0
+    for step20 = 1, 400 do -- 20 s
+        WowStub.AdvanceTime(0.05)
+        if step20 == 20 then companionStart = GetTime() + SKEW end -- starts a second later
+        if companionStart then
+            local idx = math.floor((GetTime() + SKEW - companionStart) / S.CADENCE_SECONDS) + 1
+            while written < idx + 2 do
+                written = written + 1
+                local title = written >= 6 and "Two" or "One"
+                Answer(ns, nil, "0badcafe", base + written - 1, Body(title, true, written, 100))
+            end
+        end
+    end
+    local state = ns.State.Get()
+    assertEqual(state.connected, true, "connected")
+    assertEqual(state.title, "Two", "follows the data")
+    assert(#gens >= 8, "requested on the cadence, got " .. #gens)
+    -- While disconnected the announce loop offers a request every other tick,
+    -- so the first index or two can pass unasked; after that, one per index.
+    assertEqual(gens[1] >= base and gens[1] <= base + 1, true, "starts at the armed base: " .. gens[1])
+    for i = 2, #gens do
+        local gap = gens[i] - gens[i - 1]
+        assertEqual(gap >= 1 and gap <= 2, true, "slots only go up, by the cadence: gap " .. gap)
+    end
+    assertEqual(gens[#gens] <= base + 10, true, "a counter, not a clock: " .. gens[#gens])
+    assert(ns.Link.Reader.Stats().decoded >= 8, "and nearly every one was answered in time")
+    assertEqual(S.Stats().cadence, true)
+    S.Stop()
+end)
+
+test("StartCadence needs a running link", function()
+    local ns = Fresh()
+    local ok, reason = ns.Link.Session.StartCadence()
+    assertEqual(ok, false, "refused")
+    assertEqual(reason, "link not running", "with a reason")
+end)
+
+-- SLOTS BELONG TO THE CLIENT SESSION. A loaded file's content is fixed until
+-- the client exits, so a counter that restarted at 1 after a /reload would
+-- re-read slots whose content the client cached -- every one a dead look.
+
+test("the slot counter is saved and survives a Stop and a new Start", function()
+    local ns, db = Fresh()
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    Step(12)
+    local used = S.Stats().gen
+    assert(used >= 2, "a few slots were named")
+    assertEqual(db.link.slot, used, "saved as it goes")
+    S.Stop()
+    S.Start("0badcaff")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns)), used + 1, "carries on, though the nonce is new")
+    S.Stop()
+end)
+
+test("a /reload carries on from the saved slot", function()
+    local ns, db = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    Step(12)
+    local used = ns.Link.Session.Stats().gen
+    ns.Link.Session.Stop()
+    -- /reload: new Lua state, same client (same font cache), same SavedVariables.
+    local ns2 = Load(db)
+    ns2.Link.Session.Start("11112222")
+    WowStub.AdvanceTime(1)
+    local slot = GenOf(OnStrip(ns2))
+    assertEqual(slot, used + 1, "the first slot after a reload is the next unused one")
+    AnswerNoChange(ns2, nil, "11112222", slot)
+    Step(2)
+    assertEqual(ns2.State.Get().connected, true, "and it is readable")
+    ns2.Link.Session.Stop()
+end)
+
+test("a new session token means a new client session: the counter starts again", function()
+    local ns, db = Fresh()
+    WriteSession(ns, "00000a01")
+    ns.Link.Session.Start("0badcafe")
+    Step(12)
+    assert(ns.Link.Session.Stats().gen >= 2, "slots were named")
+    assertEqual(db.link.token, 0xa01, "the token is remembered")
+    ns.Link.Session.Stop()
+
+    -- The client restarts: nothing is cached, the companion wrote a new token.
+    WowStub.Reset()
+    WowStub.SetTime(500)
+    local ns2 = Load(db)
+    for slot = 1, POOL do WowStub.SetFontFile(ns2.Link.Reader.SlotPath(slot), true) end
+    WriteSession(ns2, "00000a02")
+    ns2.Link.Session.Start("11112222")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns2)), 1, "back to slot 1")
+    assertEqual(db.link.token, 0xa02, "new token remembered")
+    ns2.Link.Session.Stop()
+end)
+
+test("the same session token after a reload keeps the counter", function()
+    local ns, db = Fresh()
+    WriteSession(ns, "00000a01")
+    ns.Link.Session.Start("0badcafe")
+    Step(12)
+    local used = ns.Link.Session.Stats().gen
+    ns.Link.Session.Stop()
+    local ns2 = Load(db)
+    ns2.Link.Session.Start("11112222")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns2)), used + 1, "same client session: carry on")
+    ns2.Link.Session.Stop()
+end)
+
+test("no sentinel at all keeps the counter: wasting slots is safe, reusing them is not", function()
+    local ns, db = Fresh()
+    db.link = { slot = 37, token = 0xa01 }
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns)), 38, "carries on from the saved slot")
+    ns.Link.Session.Stop()
+end)
+
+test("no slot is named until the sentinel has been read", function()
+    local ns = Fresh()
+    WowStub.SetFontLatency(0.2) -- the sentinel takes a moment to load
+    WriteSession(ns, "00000a01")
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    assertEqual(S.Stats().booting, true, "still reading the sentinel")
+    assertEqual(S.Stats().requests, 0, "nothing asked")
+    Step(0.5, 0.05)
+    assertEqual(S.Stats().booting, false, "sentinel read")
+    Step(2)
+    assert(S.Stats().requests >= 1, "then it asks")
+    S.Stop()
+end)
+
+test("the hello carries the session token once it is known", function()
+    local ns = Fresh()
+    WriteSession(ns, "00000a01")
+    ns.Link.Session.Start("0badcafe")
+    Step(2.25)
+    local hello
+    for _ = 1, 8 do
+        local f = OnStrip(ns)
+        if f and f.msgType == ns.Link.Protocol.MSG_HELLO then hello = f break end
+        WowStub.AdvanceTime(0.5)
+    end
+    assert(hello, "a hello was shown")
+    assertEqual(#hello.payload, 8, "nonce + token")
+    assertEqual(table.concat(hello.payload, ","), "11,173,202,254,0,0,10,1", "0badcafe then 00000a01")
+    ns.Link.Session.Stop()
+end)
+
+test("a missing pool is reported once and no more slots are spent", function()
+    local ns = Fresh(0)
+    local S = ns.Link.Session
+    local lines = Capture(function()
+        S.Start("0badcafe")
+        Step(60)
+    end)
+    assertEqual(Count(lines, "pool missing"), 1, "the user is told once")
+    assertEqual(S.Stats().poolMissing, true, "flagged")
+    assertEqual(S.Stats().requests, 1, "one request found out; none followed")
+    assertEqual(OnStrip(ns).msgType, ns.Link.Protocol.MSG_HELLO, "the hello still goes out")
+    -- /wowify link restarts the session: it may try again (the companion may
+    -- have been started and the UI reloaded since).
+    lines = Capture(function()
+        S.Start("0badcaff")
+        Step(10)
+    end)
+    assertEqual(Count(lines, "pool missing"), 1, "told again after a restart")
+    S.Stop()
+end)
+
+test("the pool running out stops requests and tells the user once", function()
+    local ns, db = Fresh()
+    local P = ns.Link.Protocol
+    db.link = { slot = P.POOL_SIZE - 1 }
+    WowStub.SetFontFile(ns.Link.Reader.SlotPath(P.POOL_SIZE), true)
+    local S = ns.Link.Session
+    local lines = Capture(function()
+        S.Start("0badcafe")
+        Step(60)
+    end)
+    assertEqual(S.Stats().gen, P.POOL_SIZE, "the last slot was used")
+    assertEqual(S.Stats().requests, 1, "and nothing after it")
+    assertEqual(Count(lines, "exhausted"), 1, "the user is told once")
+    assertEqual(S.Stats().exhausted, true, "flagged")
+    S.Stop()
+end)
+
+test("showing the player resets the disconnected backoff", function()
+    local ns = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    Step(50) -- deep into the backoff: the next request is tens of seconds away
+    shown = false
+    Step(1)
+    shown = true
+    local before = S.Stats().requests
+    Step(3)
+    assertEqual(S.Stats().requests, before + 1, "asked promptly once the player is open again")
+    S.Stop()
+end)
+
+-- Review finding 1. The companion rotates the sentinel only when a hello
+-- reports the token, and a companion that answers the first request ends the
+-- announce for good -- so the very first hello must already carry it.
+test("the first hello ever shown already carries the session token", function()
+    local ns = Fresh()
+    WowStub.SetFontLatency(0.02)
+    WriteSession(ns, "00000a01")
+    local hellos = {}
+    local orig = ns.Link.Strip.SendBytes
+    ns.Link.Strip.SendBytes = function(bytes)
+        local frame = ns.Link.Protocol.DecodeFrame(bytes)
+        if frame and frame.msgType == ns.Link.Protocol.MSG_HELLO then
+            hellos[#hellos + 1] = table.concat(frame.payload, ",")
+        end
+        return orig(bytes)
+    end
+    ns.Link.Session.Start("0badcafe")
+    assertEqual(#hellos, 0, "nothing is announced before the sentinel is read")
+    Run(ns, 4, function(slot) AnswerNoChange(ns, nil, "0badcafe", slot) end)
+    assertEqual(ns.State.Get().connected, true, "the companion answered the first request")
+    assert(#hellos >= 1, "a hello was shown")
+    for _, h in ipairs(hellos) do
+        assertEqual(h, "11,173,202,254,0,0,10,1", "every hello carries the token")
+    end
+    ns.Link.Session.Stop()
+end)
+
+-- Review finding 7. A sentinel that could not be read at one load may still
+-- have been cached by the client; reading it at the next /reload is not a
+-- restart and must not send the counter back over slots already opened.
+test("a token first seen after an unreadable sentinel is adopted without a reset", function()
+    local ns, db = Fresh()
+    WowStub.SetFontFile(ns.Link.Reader.SessionPath(), true) -- exists, empty: unreadable
+    ns.Link.Session.Start("0badcafe")
+    Step(12)
+    local used = ns.Link.Session.Stats().gen
+    assert(used >= 2, "slots were named")
+    ns.Link.Session.Stop()
+    -- The next load can read a token (modelled as a new client so the stub
+    -- serves it; the saved state is what is under test).
+    WowStub.Reset()
+    WowStub.SetTime(500)
+    local ns2 = Load(db)
+    for slot = 1, POOL do WowStub.SetFontFile(ns2.Link.Reader.SlotPath(slot), true) end
+    WriteSession(ns2, "00000a05")
+    ns2.Link.Session.Start("11112222")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns2)), used + 1, "carries on")
+    assertEqual(db.link.token, 0xa05, "the token is adopted")
+    ns2.Link.Session.Stop()
+    -- And from then on a different token IS a restart.
+    WowStub.Reset()
+    WowStub.SetTime(900)
+    local ns3 = Load(db)
+    for slot = 1, POOL do WowStub.SetFontFile(ns3.Link.Reader.SlotPath(slot), true) end
+    WriteSession(ns3, "00000a06")
+    ns3.Link.Session.Start("33334444")
+    WowStub.AdvanceTime(1)
+    assertEqual(GenOf(OnStrip(ns3)), 1, "a later new token resets")
+    ns3.Link.Session.Stop()
+end)
+
+-- Review finding 2. A command's follow-up request used to take its slot when
+-- it was queued. With a request still in flight whose answer turned out to be
+-- two chunks, that was the continuation slot: the reader claimed it, the
+-- follow-up's Expect was refused, and the answer confirming the command was
+-- never read.
+test("a command sent while a multi-chunk answer is in flight still gets its own slot", function()
+    local ns = Fresh()
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    local first = GenOf(OnStrip(ns))
+    Answer(ns, nil, "0badcafe", first, Body("A", true, 0, 100))
+    local body = Body("Chunked", true, 4, 60)
+    local head, tail = {}, {}
+    for i = 1, 6 do head[i] = body[i] end
+    for i = 7, #body do tail[#tail + 1] = body[i] end
+    local clicked = false
+    Run(ns, 12, function(slot)
+        if slot == first then return end -- already answered above
+        if not clicked then
+            -- The on-connect request: click while it is in flight, then answer
+            -- it with two chunks.
+            clicked = true
+            assertEqual(S.Command({ 0x02 }, { "title" }), true, "command accepted")
+            AnswerChunked(ns, nil, "0badcafe", slot, { head, tail })
+        else
+            Answer(ns, nil, "0badcafe", slot, Body("After", true, 0, 100))
+        end
+    end)
+    assertEqual(clicked, true, "the scenario ran")
+    assertEqual(ns.Link.Reader.Stats().refused, 0, "no slot was named twice")
+    assertEqual(ns.State.Get().title, "After", "and the command's effect was read")
+    S.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- Hiding the player, and re-announcing after silence (final review C1, I1).
+-- ---------------------------------------------------------------------------
+
+-- Records every frame put on the strip as { at, type, seq }.
+local function RecordFrames(ns)
+    local log = {}
+    local orig = ns.Link.Strip.SendBytes
+    ns.Link.Strip.SendBytes = function(bytes)
+        local frame = ns.Link.Protocol.DecodeFrame(bytes)
+        if frame then
+            log[#log + 1] = { at = GetTime(), type = frame.msgType, seq = frame.seq, payload = frame.payload }
+        end
+        return orig(bytes)
+    end
+    return log
+end
+
+local function OfType(log, msgType)
+    local out = {}
+    for _, e in ipairs(log) do if e.type == msgType then out[#out + 1] = e end end
+    return out
+end
+
+-- C1. A command frame left on the strip when the player is hidden is captured
+-- again and again by the companion.
+test("hiding the player mid-command idles the strip and it stays idle", function()
+    local ns, disk = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    assertEqual(OnStrip(ns).msgType, P.MSG_COMMAND, "precondition: the command is on the strip")
+    shown = false
+    Step(0.5)
+    assertEqual(OnStrip(ns), nil, "the strip is idle once the player is hidden")
+    local emits, repeats = ns.Link.Strip.GetEmitCount(), ns.Link.Session.Stats().commandRepeats
+    for _ = 1, 120 do -- 30 s
+        WowStub.AdvanceTime(0.25)
+        assertEqual(OnStrip(ns), nil, "and stays idle while hidden")
+    end
+    assertEqual(ns.Link.Strip.GetEmitCount(), emits, "nothing was put on the strip while hidden")
+    assertEqual(ns.Link.Session.Stats().commandRepeats, repeats, "the command is not repeated")
+    -- Showing again continues the link, but the dropped command does not return.
+    shown = true
+    local log = RecordFrames(ns)
+    Step(8)
+    assertEqual(#OfType(log, P.MSG_COMMAND), 0, "the dropped command is not shown again")
+    assert(#OfType(log, P.MSG_REQUEST) >= 1, "the link continues with requests")
+    ns.Link.Session.Stop()
+end)
+
+test("a command is refused while the player is hidden", function()
+    local ns, disk = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    shown = false
+    Step(1)
+    local ok, reason = ns.Link.Session.Command({ 0x02 }, { "title" })
+    assertEqual(ok, false, "refused")
+    assertEqual(reason, "player hidden", "with a reason")
+    assertEqual(OnStrip(ns), nil, "and nothing is on the strip")
+    ns.Link.Session.Stop()
+end)
+
+-- I1(a). The companion drops a window that shows nothing for 20 s, and a
+-- request from an unlinked window is ignored: the first thing after reshow has
+-- to be a hello.
+test("showing the player again says hello first, then asks", function()
+    local ns, disk = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    shown = false
+    Step(25)
+    local slotBefore = ns.Link.Session.Stats().gen
+    shown = true
+    local log = RecordFrames(ns)
+    Step(4)
+    local P = ns.Link.Protocol
+    assert(#log >= 2, "frames were shown, got " .. #log)
+    assertEqual(log[1].type, P.MSG_HELLO, "the first frame is a hello")
+    assertEqual(table.concat(log[1].payload, ","), "11,173,202,254,0,0,0,0", "carrying this load's nonce and token")
+    assertEqual(log[2].type, P.MSG_REQUEST, "then the request")
+    assertEqual(#OfType(log, P.MSG_HELLO), 1, "one hello")
+    assertEqual(GenOf({ payload = log[2].payload }), slotBefore + 1, "the counter went on, not back")
+    assertEqual(ns.State.Get().connected, true, "the hello did not touch the connected state")
+    ns.Link.Session.Stop()
+end)
+
+-- I1(b). Answers have stopped (the companion lost the window, or restarted).
+test("answers older than the heartbeat plus two seconds bring one hello before the next request", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    local log = RecordFrames(ns)
+    Step(10) -- silence; the link is not stale until 15 s
+    assertEqual(ns.State.Get().connected, true, "precondition: still connected")
+    local P = ns.Link.Protocol
+    local hellos = OfType(log, P.MSG_HELLO)
+    assert(#hellos >= 1, "a hello went out")
+    for i = 2, #hellos do
+        assertEqual(hellos[i].at - hellos[i - 1].at >= ns.Link.Session.HEARTBEAT_SECONDS, true,
+            "no hello spam: at most one per heartbeat")
+    end
+    local first
+    for i, e in ipairs(log) do if e.type == P.MSG_HELLO then first = i break end end
+    local nextFrame = log[first + 1]
+    assert(nextFrame and nextFrame.type == P.MSG_REQUEST, "the hello is followed by a request")
+    -- The hello is not shown before the answers are overdue.
+    assertEqual(hellos[1].at - (log[1].at) >= 0, true)
+    ns.Link.Session.Stop()
+end)
+
+test("with timely answers no hello is ever shown", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    local log = RecordFrames(ns)
+    Run(ns, 40, function(slot) AnswerNoChange(ns, disk, "0badcafe", slot) end)
+    assertEqual(ns.State.Get().connected, true, "connected throughout")
+    assert(#OfType(log, ns.Link.Protocol.MSG_REQUEST) >= 8, "requests did go out")
+    assertEqual(#OfType(log, ns.Link.Protocol.MSG_HELLO), 0, "no hello")
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- A state is dated to its request's show time, and confirmation of commands.
+-- ---------------------------------------------------------------------------
+
+-- Records { at, askedAt, position, positionAt, effective } for every state the
+-- link applies, by wrapping State.Set's observer: positionAt moving means a
+-- full state landed.
+local function Landed(ns)
+    local list = {}
+    ns.State.Subscribe("positionAt", function(_, s)
+        list[#list + 1] = { at = GetTime(), positionAt = s.positionAt, position = s.position,
+            effective = ns.State.EffectivePosition() }
+    end)
+    return list
+end
+
+test("end to end: the bar is credited with the time between the request and the read", function()
+    local ns, disk = Fresh()
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    local f = OnStrip(ns)
+    assertEqual(f.msgType, ns.Link.Protocol.MSG_REQUEST, "a request is on the strip")
+    local shownAt = GetTime()
+    local landed = Landed(ns)
+    Answer(ns, disk, "0badcafe", GenOf(f), Body("A", true, 20, 300))
+    Step(2, 0.05)
+    assert(#landed >= 1, "the state landed")
+    local first = landed[1]
+    assertEqual(first.positionAt <= shownAt + 0.05, true, "dated to when the request was shown, got "
+        .. first.positionAt .. " vs " .. shownAt)
+    assertEqual(first.at - first.positionAt >= 0.5, true, "it was read at least READ_DELAY later")
+    assertEqual(math.abs(first.effective - (20 + (first.at - first.positionAt))) < 1e-6, true,
+        "so the bar already includes that time")
+    ns.Link.Session.Stop()
+end)
+
+-- Drives a command through the real Controls and the real Session. Returns
+-- ns, and the slot of the request that was on the strip before the command.
+local function PendingRequestThenCommand()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "Link/Controls.lua"))("WoWify", ns)
+    return ns, disk
+end
+
+test("an answer to a request shown BEFORE the command does not confirm it", function()
+    local ns, disk = PendingRequestThenCommand()
+    local P = ns.Link.Protocol
+    -- Let a request go out and sit on the strip, unanswered.
+    local stale
+    for _ = 1, 80 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_REQUEST then stale = GenOf(f) break end
+    end
+    assert(stale, "a request is on the strip")
+    -- The user clicks while it is there: the command queues BEHIND it.
+    assertEqual(ns.Link.Controls.Seek(30), true, "accepted")
+    assertEqual(ns.Link.Session.Stats().commands >= 1, true)
+    -- The companion answers the OLD request (it has not seen the command yet).
+    Answer(ns, disk, "0badcafe", stale, Body("A", true, 5, 300))
+    local before = ns.Link.Session.Stats().commandRepeats
+    local sawCommand = 0
+    for _ = 1, 60 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_COMMAND then sawCommand = sawCommand + 1 end
+        if ns.Link.Session.Stats().commandRepeats > before then break end
+    end
+    assertEqual(ns.State.Get().position, 5, "the stale answer was applied")
+    assert(ns.Link.Session.Stats().commandRepeats > before,
+        "but the command was NOT taken as confirmed: it is repeated")
+    ns.Link.Session.Stop()
+end)
+
+test("an answer to a request shown AFTER the command confirms it", function()
+    local ns, disk = PendingRequestThenCommand()
+    assertEqual(ns.Link.Controls.Seek(30), true, "accepted")
+    -- The companion answers every request it sees, after the command, with the
+    -- effect of the command (31 s: not the optimistic 30, so the answer is
+    -- visibly the companion's).
+    Run(ns, 14, function(slot)
+        Answer(ns, disk, "0badcafe", slot, Body("A", true, 31, 300))
+    end)
+    assertEqual(ns.State.Get().position, 31, "the companion's answer landed")
+    local repeats = ns.Link.Session.Stats().commandRepeats
+    assert(repeats < 5, "the command was confirmed and not repeated to exhaustion, repeats = " .. repeats)
+    ns.Link.Session.Stop()
+end)
+
+test("successive applied states have different positionAt", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    local stamps = {}
+    ns.State.Subscribe("positionAt", function(_, s) stamps[#stamps + 1] = s.positionAt end)
+    Run(ns, 20, function(slot)
+        Answer(ns, disk, "0badcafe", slot, Body("A", true, 1, 300))
+    end)
+    assert(#stamps >= 3, "several states landed, got " .. #stamps)
+    for i = 2, #stamps do
+        assertEqual(stamps[i] ~= stamps[i - 1], true, "stamp " .. i .. " differs from the one before")
+    end
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- Click latency (in-game 2026-12-12: seeks took several clicks, then all ran).
+-- ---------------------------------------------------------------------------
+
+test("a second command is on the strip well inside a second of the first", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x02 }, { "title" })
+    WowStub.AdvanceTime(0.05)
+    ns.Link.Session.Command({ 0x03 }, { "title" })
+    Step(1, 0.05)
+    local commands = OfType(log, P.MSG_COMMAND)
+    assert(#commands >= 2, "both commands were shown within a second, got " .. #commands)
+    assert(commands[2].seq ~= commands[1].seq, "the second frame is the second command")
+    assert(commands[2].at - commands[1].at <= 0.75,
+        "the second command waited " .. (commands[2].at - commands[1].at) .. " s")
+    ns.Link.Session.Stop()
+end)
+
+test("a command clicked while a request is on the strip does not wait out its second", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    Run(ns, 4, function() end, function()
+        local f = OnStrip(ns)
+        return f ~= nil and f.msgType == P.MSG_REQUEST
+    end)
+    assertEqual(OnStrip(ns).msgType, P.MSG_REQUEST, "precondition: a request is on the strip")
+    local log = RecordFrames(ns)
+    local at = GetTime()
+    ns.Link.Session.Command({ 0x02 }, { "title" })
+    Step(1, 0.05)
+    local commands = OfType(log, P.MSG_COMMAND)
+    assert(#commands >= 1, "the command was shown")
+    assert(commands[1].at - at <= 0.35, "the command waited " .. (commands[1].at - at) .. " s")
+    ns.Link.Session.Stop()
+end)
+
+test("a newer seek replaces the ones still waiting, and the one on the strip is not repeated", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x10, 0 }, { "positionAt" }, "seek")
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x20, 0 }, { "positionAt" }, "seek")
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x30, 0 }, { "positionAt" }, "seek")
+    Step(4, 0.05)
+    local shown, order = {}, {}
+    for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
+        if not shown[e.seq] then order[#order + 1] = e end
+        shown[e.seq] = (shown[e.seq] or 0) + 1
+    end
+    assertEqual(#order, 2, "only the first (already on the strip) and the last seek were shown")
+    assertEqual(shown[order[1].seq], 1, "the superseded seek is not repeated")
+    assertEqual(order[2].payload[4], 0x30, "the last seek is the one that follows")
+    ns.Link.Session.Stop()
+end)
+
+test("commands without a kind are all kept", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x03 }, { "title" })
+    ns.Link.Session.Command({ 0x03 }, { "title" })
+    ns.Link.Session.Command({ 0x03 }, { "title" })
+    Step(4, 0.05)
+    local seqs, n = {}, 0
+    for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
+        if not seqs[e.seq] then seqs[e.seq] = true n = n + 1 end
+    end
+    assertEqual(n, 3, "three next-track clicks are three commands")
+    ns.Link.Session.Stop()
+end)

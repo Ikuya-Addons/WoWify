@@ -1,0 +1,33 @@
+## Interface: 16001
+## Title: WoWify
+## Notes: Music player for World of Warcraft: Forever
+## Version: 0.1.0-dev
+## SavedVariables: WoWifyDB, WoWifyThemes
+## X-Flavor: forever
+## IconTexture: Interface\AddOns\WoWify\media\icon
+## AllowLoadGameType: camelot
+## AddonCompartmentFunc: WoWify_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: WoWify_OnAddonCompartmentOnEnter
+## AddonCompartmentFuncOnLeave: WoWify_OnAddonCompartmentOnLeave
+
+Compat.lua
+Core.lua
+State.lua
+Fixture.lua
+Link\Protocol.lua
+Link\Probe.lua
+Link\Reader.lua
+Link\Ingest.lua
+Link\Strip.lua
+Link\Session.lua
+Link\Controls.lua
+Locales\enUS.lua
+UI\Themes.lua
+UI\Widgets.lua
+UI\Player.lua
+UI\Tabs.lua
+UI\Panes\List.lua
+UI\Panes\Lyrics.lua
+UI\QuickMenu.lua
+Settings.lua
+Minimap.lua

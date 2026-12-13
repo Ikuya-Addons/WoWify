@@ -1,0 +1,298 @@
+-- tests/controls_spec.lua -- spec for addon/WoWify/Link/Controls.lua: each player
+-- control sends its golden command payload through Session.Command, applies
+-- its optimistic State change first, and leaves State untouched when refused.
+-- The payloads are the "commands" section of the SAME golden.json the Go suite
+-- reads (same loader as tests/protocol_spec.lua).
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+-- Minimal JSON reader, as in tests/protocol_spec.lua.
+local function ParseJSON(text)
+    local pos = 1
+    local function skip() pos = text:find("%S", pos) or #text + 1 end
+    local value
+    local function str()
+        local out = {}
+        pos = pos + 1
+        while true do
+            local c = text:sub(pos, pos)
+            if c == '"' then pos = pos + 1 return table.concat(out) end
+            if c == "\\" then pos = pos + 1 c = text:sub(pos, pos) end
+            if c == "" then error("unterminated string") end
+            out[#out + 1] = c
+            pos = pos + 1
+        end
+    end
+    function value()
+        skip()
+        local c = text:sub(pos, pos)
+        if c == "{" then
+            local t = {}
+            pos = pos + 1
+            skip()
+            if text:sub(pos, pos) == "}" then pos = pos + 1 return t end
+            while true do
+                skip()
+                local k = str()
+                skip()
+                pos = pos + 1
+                t[k] = value()
+                skip()
+                local d = text:sub(pos, pos)
+                pos = pos + 1
+                if d == "}" then return t end
+            end
+        elseif c == "[" then
+            local t = {}
+            pos = pos + 1
+            skip()
+            if text:sub(pos, pos) == "]" then pos = pos + 1 return t end
+            while true do
+                t[#t + 1] = value()
+                skip()
+                local d = text:sub(pos, pos)
+                pos = pos + 1
+                if d == "]" then return t end
+            end
+        elseif c == '"' then
+            return str()
+        end
+        local lit = text:match("^[%w%.%-+]+", pos)
+        pos = pos + #lit
+        if lit == "true" then return true elseif lit == "false" then return false
+        elseif lit == "null" then return nil end
+        return assert(tonumber(lit), "bad literal " .. lit)
+    end
+    return value()
+end
+
+local function ReadFile(path)
+    local f = assert(io.open(path, "rb"))
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+local golden = ParseJSON(ReadFile(
+    WOWIFY_REPO_ROOT .. "/companion/internal/protocol/testdata/golden.json"))
+
+local function HexOf(bytes)
+    local t = {}
+    for i = 1, #bytes do t[i] = ("%02x"):format(bytes[i]) end
+    return table.concat(t)
+end
+
+-- Golden hex by command name.
+local HEX = {}
+for _, c in ipairs(golden.commands) do HEX[c.name] = c.hex end
+
+-- Fresh State + Protocol + Controls with a recording fake Session.
+local sent, running, commandResult
+local function Fresh(stateFields)
+    WowStub.Reset()
+    WowStub.SetTime(100)
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    sent, running, commandResult = {}, true, true
+    ns.Link.Session = {
+        IsRunning = function() return running end,
+        Command = function(payload, watchKeys)
+            sent[#sent + 1] = { hex = HexOf(payload), watch = watchKeys }
+            return commandResult
+        end,
+    }
+    assert(loadfile(base .. "Link/Controls.lua"))("WoWify", ns)
+    local fields = { connected = true, playing = true, position = 10, positionAt = 90,
+        duration = 200, shuffle = false, repeatMode = "off" }
+    for k, v in pairs(stateFields or {}) do fields[k] = v end
+    ns.State.Set(fields)
+    return ns, ns.Link.Controls
+end
+
+local function Snapshot(ns)
+    local s = ns.State.Get()
+    return table.concat({ tostring(s.playing), tostring(s.position), tostring(s.positionAt),
+        tostring(s.shuffle), tostring(s.repeatMode), tostring(s.connected) }, "|")
+end
+
+local function AssertSentOne(hex)
+    assertEqual(#sent, 1, "one command sent")
+    assertEqual(sent[1].hex, hex, "payload")
+    assertEqual(#sent[1].watch, 1, "one watch key")
+    assertEqual(sent[1].watch[1], "positionAt", "watches positionAt")
+end
+
+test("Play sends the golden payload and sets playing", function()
+    local ns, C = Fresh({ playing = false })
+    assertEqual(C.Play(), true)
+    AssertSentOne(HEX["play"])
+    assertEqual(ns.State.Get().playing, true)
+    assertEqual(ns.State.Get().positionAt, 100, "positionAt stamped")
+end)
+
+test("Pause sends the golden payload and freezes the position", function()
+    local ns, C = Fresh()
+    assertEqual(C.Pause(), true)
+    AssertSentOne(HEX["pause"])
+    local s = ns.State.Get()
+    assertEqual(s.playing, false)
+    assertEqual(s.position, 20, "10 + (100 - 90) extrapolated")
+    assertEqual(s.positionAt, 100)
+end)
+
+test("Next and Prev send their payloads with no optimistic change", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    assertEqual(C.Next(), true)
+    AssertSentOne(HEX["next"])
+    assertEqual(Snapshot(ns), before)
+    sent = {}
+    assertEqual(C.Prev(), true)
+    AssertSentOne(HEX["prev"])
+    assertEqual(Snapshot(ns), before)
+end)
+
+test("Seek(90) sends 0500015f90 and sets position", function()
+    local ns, C = Fresh()
+    assertEqual(C.Seek(90), true)
+    AssertSentOne(HEX["seek 90000"])
+    assertEqual(HEX["seek 90000"], "0500015f90")
+    assertEqual(ns.State.Get().position, 90)
+    assertEqual(ns.State.Get().positionAt, 100)
+end)
+
+test("Seek(0) sends the golden seek 0 payload", function()
+    local _, C = Fresh()
+    assertEqual(C.Seek(0), true)
+    AssertSentOne(HEX["seek 0"])
+end)
+
+test("Seek clamps to 0..duration", function()
+    local ns, C = Fresh({ duration = 200 })
+    assertEqual(C.Seek(-5), true)
+    assertEqual(sent[1].hex, HEX["seek 0"], "negative clamps to 0")
+    assertEqual(ns.State.Get().position, 0)
+    sent = {}
+    assertEqual(C.Seek(999), true)
+    assertEqual(sent[1].hex, "05" .. ("%08x"):format(200000), "above duration clamps to duration")
+    assertEqual(ns.State.Get().position, 200)
+end)
+
+test("Seek with unknown duration clamps only at 0 below", function()
+    local ns, C = Fresh()
+    ns.State.Set({ duration = ns.State.CLEAR })
+    assertEqual(C.Seek(90), true)
+    assertEqual(sent[1].hex, "0500015f90")
+    assertEqual(C.Seek(-1), true)
+    assertEqual(sent[2].hex, "0500000000")
+end)
+
+test("Seek rounds seconds to whole milliseconds", function()
+    local _, C = Fresh()
+    assertEqual(C.Seek(1.2346), true)
+    assertEqual(sent[1].hex, "05" .. ("%08x"):format(1235))
+end)
+
+test("Seek rejects a non-number and sends nothing", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    local ok, reason = C.Seek("soon")
+    assertEqual(ok, false)
+    assert(type(reason) == "string")
+    assertEqual(#sent, 0)
+    assertEqual(Snapshot(ns), before)
+end)
+
+test("SetShuffle sends the golden payloads and flips the field", function()
+    local ns, C = Fresh()
+    assertEqual(C.SetShuffle(true), true)
+    AssertSentOne(HEX["shuffle on"])
+    assertEqual(ns.State.Get().shuffle, true)
+    sent = {}
+    assertEqual(C.SetShuffle(false), true)
+    assertEqual(sent[1].hex, "0600")
+    assertEqual(ns.State.Get().shuffle, false)
+end)
+
+test("SetRepeat sends the golden payloads and sets the mode", function()
+    local ns, C = Fresh()
+    assertEqual(C.SetRepeat("one"), true)
+    AssertSentOne(HEX["repeat one"])
+    assertEqual(ns.State.Get().repeatMode, "one")
+    sent = {}
+    assertEqual(C.SetRepeat("all"), true)
+    assertEqual(sent[1].hex, "0701")
+    sent = {}
+    assertEqual(C.SetRepeat("off"), true)
+    assertEqual(sent[1].hex, "0700")
+    assertEqual(ns.State.Get().repeatMode, "off")
+end)
+
+test("SetRepeat('bogus') returns false, sends nothing, leaves State alone", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    local ok, reason = C.SetRepeat("bogus")
+    assertEqual(ok, false)
+    assert(type(reason) == "string")
+    assertEqual(#sent, 0)
+    assertEqual(Snapshot(ns), before)
+end)
+
+test("a refusal by the pre-check leaves State untouched and sends nothing", function()
+    local ns, C = Fresh()
+    local before
+    local calls = {
+        function() return C.Play() end, function() return C.Pause() end,
+        function() return C.Next() end, function() return C.Prev() end,
+        function() return C.Seek(50) end, function() return C.SetShuffle(true) end,
+        function() return C.SetRepeat("all") end,
+    }
+    before = Snapshot(ns)
+    running = false
+    for i, call in ipairs(calls) do
+        local ok, reason = call()
+        assertEqual(ok, false, "not running refuses #" .. i)
+        assert(type(reason) == "string", "reason #" .. i)
+    end
+    assertEqual(Snapshot(ns), before, "State untouched when the link is not running")
+    running = true
+    ns.State.Set({ connected = false })
+    before = Snapshot(ns)
+    for i, call in ipairs(calls) do
+        local ok = call()
+        assertEqual(ok, false, "not connected refuses #" .. i)
+    end
+    assertEqual(Snapshot(ns), before)
+    assertEqual(#sent, 0)
+end)
+
+test("a Command refusal rolls the optimistic change back", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    commandResult = false
+    local calls = {
+        function() return C.Play() end, function() return C.Pause() end,
+        function() return C.Seek(50) end, function() return C.SetShuffle(true) end,
+        function() return C.SetRepeat("all") end, function() return C.Next() end,
+    }
+    for i, call in ipairs(calls) do
+        local ok = call()
+        assertEqual(ok, false, "refused #" .. i)
+        assertEqual(Snapshot(ns), before, "State restored after #" .. i)
+    end
+end)
+
+test("Seek with unknown duration clamps at 0xFFFFFFFF ms above", function()
+    local ns, C = Fresh()
+    ns.State.Set({ duration = ns.State.CLEAR })
+    assertEqual(C.Seek(1e10), true)
+    assertEqual(sent[1].hex, "05ffffffff")
+    assertEqual(ns.State.Get().position, 0xFFFFFFFF / 1000)
+end)

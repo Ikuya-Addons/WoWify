@@ -1,0 +1,17 @@
+package-as: WoWify
+
+# [DO] Minor fix (whole-branch review): with no ignore list at all, these
+# two dev-only harnesses (never referenced by either .toc -- see each
+# file's own header comment) shipped in the released zip.
+ignore:
+  - UI/WidgetsHarness.lua
+  - UI/PanesHarness.lua
+  # The link directory is RUNTIME state: the companion creates zero-byte
+  # files here while the game runs, and the addon reads their existence as
+  # bits. Nothing in it belongs in a release -- shipping stale files would
+  # hand a fresh client pre-answered probes, and this client pins a path's
+  # first answer for the whole session, so those answers could never be
+  # corrected. The directory is created on demand.
+  - linkdata
+
+enable-nolib-creation: no

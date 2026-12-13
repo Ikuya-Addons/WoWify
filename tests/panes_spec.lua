@@ -1,0 +1,367 @@
+-- tests/panes_spec.lua -- spec for the two pure helpers Task 5's brief
+-- pins down: ns.Panes.List.RowCount (addon/WoWify/UI/Panes/List.lua) and
+-- ns.Panes.Lyrics.LineAt (addon/WoWify/UI/Panes/Lyrics.lua). Run by
+-- tests/run.lua under tools/test.ps1.
+--
+-- Frame assembly (ns.Tabs.Create, ns.Panes.List.Create, ns.Panes.Lyrics.Create
+-- and everything they build -- ScrollBox, DataProvider, FontStrings, the tab
+-- strip's own buttons) needs a real client and is checked in the UIForever
+-- simulator instead, the same split every earlier UI task in this plan
+-- already established (see UI/Panes/List.lua's own header comment for the
+-- precedent list). Neither RowCount nor LineAt touches a single WoW API --
+-- both are plain table/number logic -- so loading either file under the
+-- headless Lua 5.1 stub and calling only these two functions is safe even
+-- though the SAME files' Create() functions use CreateFrame, ScrollBox,
+-- NineSliceUtil-adjacent APIs this harness never stubs.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+-- Loads a brand-new copy of UI/Panes/List.lua into a brand-new namespace
+-- table. List.lua's module body only ever defines functions (every WoW API
+-- call lives inside List.Create's body, never invoked here), so dofile'ing
+-- it under the headless stub is safe -- same FreshWidgets()/FreshThemes()
+-- pattern every earlier UI spec already uses.
+local function FreshList()
+    local ns = {}
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))
+    chunk("WoWify", ns)
+    return ns.Panes.List
+end
+
+local function FreshLyrics()
+    local ns = {}
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/Lyrics.lua"))
+    chunk("WoWify", ns)
+    return ns.Panes.Lyrics
+end
+
+-- ============================================================================
+-- ns.Panes.List.RowCount
+-- ============================================================================
+
+test("the list reports the right row count for a data array", function()
+    local List = FreshList()
+
+    local data = {}
+    for i = 1, 37 do
+        data[i] = { name = "Row " .. i }
+    end
+
+    local count, isEmpty = List.RowCount(data)
+
+    assertEqual(count, 37, "RowCount should report the array's own length")
+    assertEqual(isEmpty, false, "a non-empty array must not be reported as the empty state")
+end)
+
+-- A 200-row array specifically, matching the brief's own simulator-check
+-- scale ("a 200-row playlist for scrolling") -- proves the pure counting
+-- logic itself scales to that size even though the actual scrolling
+-- mechanics can only be checked in the simulator.
+test("the list reports the right row count for a 200-row data array", function()
+    local List = FreshList()
+
+    local data = {}
+    for i = 1, 200 do
+        data[i] = { name = "Row " .. i }
+    end
+
+    local count, isEmpty = List.RowCount(data)
+
+    assertEqual(count, 200, "RowCount should report 200 for a 200-element array")
+    assertEqual(isEmpty, false, "a 200-row array must not be reported as the empty state")
+end)
+
+-- Task brief, pinned verbatim: "an empty data array yields the empty
+-- state, not zero rows silently" -- isEmpty must come back explicitly
+-- true, not just inferable from count == 0.
+test("an empty data array yields the empty state, not zero rows silently", function()
+    local List = FreshList()
+
+    local count, isEmpty = List.RowCount({})
+
+    assertEqual(count, 0, "an empty array has zero rows")
+    assertEqual(isEmpty, true, "an empty array must explicitly report the empty state")
+end)
+
+-- Review Focus 2's own spirit, extended to this pane: "no data source at
+-- all" (nil, not even an empty table) must behave exactly like an empty
+-- array, never error.
+test("a nil data value yields the empty state without erroring", function()
+    local List = FreshList()
+
+    local ok, count, isEmpty = pcall(List.RowCount, nil)
+
+    assertEqual(ok, true, "RowCount must not error on nil")
+    assertEqual(count, 0, "nil has zero rows")
+    assertEqual(isEmpty, true, "nil must report the empty state")
+end)
+
+-- ============================================================================
+-- ns.Panes.List.ShouldRebuild
+--
+-- Review fix: Refresh() used to rebuild the whole DataProvider (up to one
+-- Insert() per row) on EVERY ns.State change, including a once-a-second
+-- position/positionAt tick during playback that touches neither `queue`
+-- nor `playlists` at all. These pin the pure decision ShouldRebuild makes
+-- so List.lua's own Create()/Refresh() (frame assembly, not testable here
+-- -- see this file's own header comment) just has to call it correctly.
+-- ============================================================================
+
+test("ShouldRebuild always rebuilds the very first time (lastData is nil)", function()
+    local List = FreshList()
+    local data = {}
+
+    assertEqual(List.ShouldRebuild(nil, data, false), true,
+        "a never-yet-built list must rebuild on its first Refresh()")
+end)
+
+test("ShouldRebuild rebuilds when the data is a genuinely different table reference", function()
+    local List = FreshList()
+    local dataA, dataB = {}, {}
+
+    assertEqual(List.ShouldRebuild(dataA, dataB, false), true,
+        "a new queue/playlists table (e.g. the fixture loading a new track) must rebuild")
+end)
+
+-- The review's own pinned case, restated exactly: an unrelated state change
+-- (ns.Fixture's once-a-second position tick, which never replaces the
+-- queue/playlists table) must not trigger a rebuild.
+test("ShouldRebuild skips the rebuild when getData() returns the same reference, unless forced", function()
+    local List = FreshList()
+    local sameData = {}
+
+    assertEqual(List.ShouldRebuild(sameData, sameData, false), false,
+        "an unrelated state change reporting the identical data reference must not rebuild")
+    assertEqual(List.ShouldRebuild(sameData, sameData, true), true,
+        "force=true (a theme change) must rebuild even when the data reference is unchanged")
+end)
+
+-- ============================================================================
+-- ns.Panes.List.BindButtonToList
+--
+-- Review fix: the first pass's fix for the live simulator crash (a button
+-- handed between two ScrollBox instances) stopped the crash but not the
+-- cause -- it only gated the Hover texture/OnClick rebuild, leaving each
+-- renderRow responsible for hiding fields it did not create, which it
+-- cannot do (it does not know they exist). These pin BindButtonToList's
+-- OWN, renderer-agnostic fix: hide every region but Hover the instant
+-- ownership changes, so a caller never has to guess what a stranger left
+-- behind. A fake button (GetRegions/Hide/Show duck-typed, same philosophy
+-- as tests/widgets_spec.lua's FakeFontString) keeps this headless -- no
+-- real CreateFrame/ScrollBox needed, since BindButtonToList itself never
+-- touches anything else.
+-- ============================================================================
+
+local function FakeRegion()
+    local region = { shown = true }
+    function region:Hide() self.shown = false end
+    function region:Show() self.shown = true end
+    return region
+end
+
+-- `foreignField` stands in for whatever a renderRow built (NameText,
+-- TitleText, ...) -- BindButtonToList must not need to know its name to
+-- hide it; GetRegions() finds it regardless.
+local function FakeButton()
+    local button = { Hover = FakeRegion(), foreignField = FakeRegion() }
+    function button:GetRegions()
+        return self.Hover, self.foreignField
+    end
+    return button
+end
+
+test("BindButtonToList reports a first bind and hides every region but Hover on a brand-new button", function()
+    local List = FreshList()
+    local button = FakeButton()
+    local pane = {} -- stands in for one ns.Panes.List.Create instance's own `frame`
+
+    local isFirstBind = List.BindButtonToList(button, pane)
+
+    assertEqual(isFirstBind, true, "a button nothing has ever claimed must report a first bind")
+    assertEqual(button.ownerList, pane, "ownership must be recorded as the calling pane")
+    assertEqual(button.Hover.shown, true, "Hover must never be hidden by the wipe")
+    assertEqual(button.foreignField.shown, false, "every other region must be hidden on a first bind")
+end)
+
+test("BindButtonToList is not a first bind the second time the SAME pane claims the button", function()
+    local List = FreshList()
+    local button = FakeButton()
+    local pane = {}
+
+    List.BindButtonToList(button, pane)
+    button.foreignField:Show() -- simulate that pane's own renderRow re-showing its field
+
+    local isFirstBind = List.BindButtonToList(button, pane)
+
+    assertEqual(isFirstBind, false, "the same pane re-claiming the same button is not a first bind")
+    assertEqual(button.foreignField.shown, true,
+        "a field the SAME pane's own renderRow re-showed must survive a repeat, non-first bind")
+end)
+
+-- The exact bug this task's review found: a button handed between two
+-- DIFFERENT ns.Panes.List.Create instances (Playlists and Queue, in
+-- Player.lua) must never show one pane's stale field underneath the
+-- other's -- with no Lua error, since nothing here crashes.
+test("BindButtonToList hides a different pane's leftover field when a button is handed between two panes", function()
+    local List = FreshList()
+    local button = FakeButton()
+    local paneA, paneB = {}, {}
+
+    -- Pane A (e.g. Queue) claims the button and "renders" onto it --
+    -- simulating RenderQueueRow building TitleText/ArtistText and showing them.
+    List.BindButtonToList(button, paneA)
+    button.foreignField:Show()
+
+    -- Pane B (e.g. Playlists) claims the SAME physical button next.
+    local isFirstBind = List.BindButtonToList(button, paneB)
+
+    assertEqual(isFirstBind, true, "a hand-off to a different pane is always a first bind for that pane")
+    assertEqual(button.ownerList, paneB, "ownership must move to the new pane")
+    assertEqual(button.foreignField.shown, false,
+        "pane A's leftover field must be hidden before pane B's renderRow ever runs -- without " ..
+        "this, a stale field from a different renderer stays visible underneath the new one, " ..
+        "garbled, with no Lua error to catch it")
+    assertEqual(button.Hover.shown, true, "Hover is shared/reused across every pane and must never be hidden")
+end)
+
+-- ============================================================================
+-- ns.Panes.Lyrics.LineAt
+-- ============================================================================
+
+local function SampleLines()
+    return {
+        { time = 0, text = "Beneath the frozen sky" },
+        { time = 10, text = "Where the light has turned to ash" },
+        { time = 22.5, text = "And the fallen king still dreams" },
+        { time = 30, text = "Of a throne that time forgot" },
+    }
+end
+
+test("lyric line selection picks the last line whose time <= position", function()
+    local Lyrics = FreshLyrics()
+    local lines = SampleLines()
+
+    assertEqual(Lyrics.LineAt(lines, 0), 1, "position exactly at line 1's time selects line 1")
+    assertEqual(Lyrics.LineAt(lines, 9.9), 1, "position just before line 2's time still selects line 1")
+    assertEqual(Lyrics.LineAt(lines, 10), 2, "position exactly at line 2's time selects line 2")
+    assertEqual(Lyrics.LineAt(lines, 25), 3, "position between line 3 and line 4 selects line 3")
+    assertEqual(Lyrics.LineAt(lines, 999), 4, "position past the last line still selects the last line")
+end)
+
+-- Task brief, pinned verbatim: "before the first line selects nothing, not line 1."
+test("lyric selection before the first line selects nothing, not line 1", function()
+    local Lyrics = FreshLyrics()
+    -- A sync track whose first line doesn't start at time 0 (an intro).
+    local lines = {
+        { time = 5, text = "First line, five seconds in" },
+        { time = 15, text = "Second line" },
+    }
+
+    assertEqual(Lyrics.LineAt(lines, 0), nil, "position 0, before the first line's time, selects nothing")
+    assertEqual(Lyrics.LineAt(lines, 4.9), nil, "position just before the first line's time still selects nothing")
+    assertEqual(Lyrics.LineAt(lines, 5), 1, "position exactly at the first line's time selects it")
+end)
+
+-- Task brief, pinned verbatim: "with no lyrics returns nil without erroring."
+test("lyric selection with no lyrics returns nil without erroring", function()
+    local Lyrics = FreshLyrics()
+
+    local okEmpty, resultEmpty = pcall(Lyrics.LineAt, {}, 10)
+    assertEqual(okEmpty, true, "an empty lines array must not error")
+    assertEqual(resultEmpty, nil, "an empty lines array selects nothing")
+
+    local okNil, resultNil = pcall(Lyrics.LineAt, nil, 10)
+    assertEqual(okNil, true, "a nil lines value must not error")
+    assertEqual(resultNil, nil, "a nil lines value selects nothing")
+end)
+
+-- A nil position (e.g. a disconnected store, which reports no position at
+-- all via ns.State.EffectivePosition()) must also select nothing, not
+-- error and not default to some line.
+test("lyric selection with a nil position returns nil without erroring", function()
+    local Lyrics = FreshLyrics()
+
+    local ok, result = pcall(Lyrics.LineAt, SampleLines(), nil)
+
+    assertEqual(ok, true, "a nil position must not error")
+    assertEqual(result, nil, "a nil position selects nothing")
+end)
+
+-- ============================================================================
+-- ns.Panes.Lyrics.EmptyMessageKey
+--
+-- Task 7 (carried-over item 1): the "Enable lyrics" checkbox's real
+-- consumer. Disabled must win over "no lyrics for this track" -- a
+-- disabled pane says so even when the current track genuinely has lines.
+-- ============================================================================
+
+test("EmptyMessageKey reports the disabled message when lyrics are off, regardless of hasLines", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.EmptyMessageKey(false, true), "WOWIFY_PANE_LYRICS_DISABLED",
+        "disabled must win even when the track has real lines")
+    assertEqual(Lyrics.EmptyMessageKey(false, false), "WOWIFY_PANE_LYRICS_DISABLED",
+        "disabled must win when the track also has no lines")
+end)
+
+test("EmptyMessageKey reports the no-lyrics message when enabled but the track has no lines", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.EmptyMessageKey(true, false), "WOWIFY_PANE_LYRICS_EMPTY",
+        "enabled with no lines should report the plain empty-track message")
+end)
+
+test("EmptyMessageKey reports no message (render the real lines) when enabled with lines present", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.EmptyMessageKey(true, true), nil,
+        "enabled with lines present should render the real lines, not an empty-state message")
+end)
+
+-- ============================================================================
+-- ns.Panes.Lyrics.ShouldTick
+--
+-- Task 7: the ticker lifecycle's four gating conditions (lyricsEnabled is
+-- this task's own new one), each pinned independently so a future change
+-- to one can't silently loosen the others.
+-- ============================================================================
+
+test("ShouldTick is true only when every one of the four conditions is true", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.ShouldTick(true, true, true, true), true,
+        "all four true should allow the ticker to run")
+end)
+
+test("ShouldTick is false when lyrics are disabled, even if everything else is true", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.ShouldTick(false, true, true, true), false,
+        "lyricsEnabled=false must block the ticker on its own")
+end)
+
+test("ShouldTick is false when the pane is not visible, even if everything else is true", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.ShouldTick(true, false, true, true), false,
+        "isVisible=false must block the ticker on its own")
+end)
+
+test("ShouldTick is false when disconnected, even if everything else is true", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.ShouldTick(true, true, false, true), false,
+        "connected=false must block the ticker on its own")
+end)
+
+test("ShouldTick is false when paused, even if everything else is true", function()
+    local Lyrics = FreshLyrics()
+
+    assertEqual(Lyrics.ShouldTick(true, true, true, false), false,
+        "playing=false must block the ticker on its own")
+end)
