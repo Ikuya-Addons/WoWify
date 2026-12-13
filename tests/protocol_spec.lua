@@ -269,6 +269,8 @@ test("golden state: the shared MsgState body applies field for field", function(
     assertEqual(s.canNext, f.canNext, "canNext")
     assertEqual(s.canPrev, f.canPrev, "canPrev")
     assertEqual(s.canLike, f.canLike, "canLike")
+    assertEqual(s.artSlot, f.artSlot, "artSlot")
+    assertEqual(s.artSlot, 7, "artSlot is 7 in the vector")
     assertEqual(s.source, f.source, "source")
     assertEqual(s.canShuffle, f.canShuffle, "canShuffle")
     assertEqual(s.canRepeat, f.canRepeat, "canRepeat")
@@ -323,7 +325,8 @@ test("golden state: the vector exercises every tag exactly once, in tag order", 
     assertEqual(i, #bytes + 1, "the body ends exactly on a value boundary")
     local n = 0
     for _ in pairs(seen) do n = n + 1 end
-    assertEqual(n, 17, "every tag the companion writes (0x0F artSlot is not sent)")
+    assertEqual(n, 18, "every tag the companion writes")
+    assertEqual(seen[0x0F], true, "artSlot present")
     assertEqual(seen[0x11], true, "canShuffle present")
     assertEqual(seen[0x12], true, "canRepeat present")
     assert(ns.Link.Ingest.Apply(bytes), "and the whole thing is accepted")
