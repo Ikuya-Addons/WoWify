@@ -655,6 +655,15 @@ test("RectToCenterOffset scales the frame's own coordinates into screen units", 
     assertClose(x2, 960, "x at scale 2: the midpoint doubles to 1920, 960 past centre")
 end)
 
+test("QueueRowDetail shows the artist and the length when it is known", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.QueueRowDetail({ artist = "Band", duration = 211 }), "Band  3:31", "artist and length")
+    assertEqual(Player.QueueRowDetail({ artist = "Band", duration = 0 }), "Band", "no length")
+    assertEqual(Player.QueueRowDetail({ artist = "Band" }), "Band", "length missing")
+    assertEqual(Player.QueueRowDetail({ artist = "", duration = 59 }), "0:59", "length alone")
+    assertEqual(Player.QueueRowDetail(nil), "", "no row")
+end)
+
 test("ArtTexture builds the zero-padded cover path for a connected slot", function()
     local Player = FreshPlayer()
     assertEqual(Player.ArtTexture({ connected = true, artSlot = 7 }),

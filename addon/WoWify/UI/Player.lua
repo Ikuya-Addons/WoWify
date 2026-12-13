@@ -1017,6 +1017,20 @@ local function RenderPlaylistRow(button, data, index, isFirstBind)
     button.CountText:SetText(FormatTrackCount(data and data.trackCount))
 end
 
+-- The right-hand text of a queue row: the artist, then the track's length
+-- when it is known. `data.duration` is in seconds.
+function Player.QueueRowDetail(data)
+    local artist = (data and data.artist) or ""
+    local duration = data and data.duration
+    if type(duration) ~= "number" or duration <= 0 then
+        return artist
+    end
+    if artist == "" then
+        return FormatTime(duration)
+    end
+    return artist .. "  " .. FormatTime(duration)
+end
+
 -- opts.renderRow for the Queue tab's ns.Panes.List pane. `data` is one
 -- entry of ns.State.Get().queue ({ title, artist, duration }; the fixture's own
 -- tracks carry more, and the link's decoded rows are exactly these three). See RenderPlaylistRow's own comment
@@ -1042,7 +1056,7 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     button.ArtistText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
 
     button.TitleText:SetText((data and data.title) or "")
-    button.ArtistText:SetText((data and data.artist) or "")
+    button.ArtistText:SetText(Player.QueueRowDetail(data))
 end
 
 -- A tab whose feature does not exist yet (Search, Zones -- both need a
