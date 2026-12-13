@@ -1724,7 +1724,12 @@ function Widgets.CreateArtFrame(parent, size)
     frame.Placeholder = frame:CreateTexture(nil, "BACKGROUND")
     frame.Placeholder:SetAllPoints(frame)
 
-    frame.Art = frame:CreateTexture(nil, "ARTWORK")
+    -- The previous image, held under Art while a new one fades in over it.
+    frame.ArtBack = frame:CreateTexture(nil, "ARTWORK", nil, -1)
+    frame.ArtBack:SetAllPoints(frame)
+    frame.ArtBack:Hide()
+
+    frame.Art = frame:CreateTexture(nil, "ARTWORK", nil, 0)
     frame.Art:SetAllPoints(frame)
     frame.Art:Hide()
 
@@ -1780,10 +1785,26 @@ function Widgets.CreateArtFrame(parent, size)
         alpha:SetToAlpha(1)
         alpha:SetDuration(ART_FRAME_FADE_SECONDS)
         fade:SetToFinalAlpha(true)
+        -- A Stop() also fires OnFinished (requested = true); only a fade that
+        -- ran to its end releases the back image.
+        fade:SetScript("OnFinished", function(_, requested)
+            if not requested then
+                frame.ArtBack:Hide()
+            end
+        end)
     end
 
-    -- The image currently shown ("atlas:<name>" / "texture:<path>"), or nil.
-    local shownKey
+    local function PaintImage(texture, image)
+        if image.atlas then
+            texture:SetAtlas(image.atlas)
+        else
+            texture:SetTexture(image.texture)
+        end
+    end
+
+    -- The image last set on Art ({ atlas = ... } or { texture = ... }), and its
+    -- identity key ("atlas:<name>" / "texture:<path>"); both nil with no image.
+    local shownImage, shownKey
 
     function frame:SetArt(art)
         local key
@@ -1795,30 +1816,34 @@ function Widgets.CreateArtFrame(parent, size)
             end
         end
 
+        -- Called on every render: the usual case is the image already shown.
         if key == shownKey then
             return
         end
-        shownKey = key
+        local image = key and { atlas = art.atlas, texture = art.texture } or nil
+        local previous = shownImage
+        shownImage, shownKey = image, key
 
         if fade then
             fade:Stop()
         end
+        self.ArtBack:Hide()
 
-        if not key then
+        if not image then
             self.hasArt = false
             self.Art:Hide()
             self.Placeholder:Show()
             return
         end
 
-        -- The placeholder stays shown underneath, so the fade starts from it
-        -- rather than from a hole.
         self.hasArt = true
-        if art.atlas then
-            self.Art:SetAtlas(art.atlas)
-        else
-            self.Art:SetTexture(art.texture)
+        -- Image to image crossfades from the old one; from the placeholder the
+        -- new image fades in over it, which stays shown underneath.
+        if fade and previous then
+            PaintImage(self.ArtBack, previous)
+            self.ArtBack:Show()
         end
+        PaintImage(self.Art, image)
         self.Art:Show()
         if fade then
             fade:Play()
