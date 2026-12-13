@@ -6,8 +6,9 @@ CLAUDE.local.md
 .claude/
 .superpowers/
 docs/
-
+.agents/
 spike/
 companion/cmd/padprobe/
 
 addon/WoWify/linkdata/
+addon/WoWify/art/

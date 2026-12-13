@@ -13,5 +13,8 @@ ignore:
   # first answer for the whole session, so those answers could never be
   # corrected. The directory is created on demand.
   - linkdata
+  # The cover directory is runtime state too: the companion creates the
+  # image files and rewrites them with the covers of what is playing.
+  - art
 
 enable-nolib-creation: no

@@ -85,8 +85,9 @@ jobs:
           Copy-Item addon/WoWify (Join-Path $stage 'WoWify') -Recurse
           $dir = Join-Path $stage 'WoWify'
           Remove-Item (Join-Path $dir 'linkdata') -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir 'art') -Recurse -Force -ErrorAction SilentlyContinue
           # Same exclusions as the addon packager metadata: no runtime link
-          # folder, no dev-only harnesses, no packager file.
+          # or cover folder, no dev-only harnesses, no packager file.
           foreach ($rel in 'UI/WidgetsHarness.lua', 'UI/PanesHarness.lua', '.pkgmeta') {
             Remove-Item (Join-Path $dir $rel) -Force -ErrorAction SilentlyContinue
           }
@@ -115,6 +116,7 @@ jobs:
           try {
             $bad = @($za.Entries | Where-Object {
               $_.FullName.Contains('\') -or -not $_.FullName.StartsWith('WoWify/') -or
+              $_.FullName -match '(?i)^WoWify/(linkdata|art)(/|$)' -or
               $_.FullName -match '(?i)(^|/)linkdata(/|$)'
             })
             if ($bad.Count -gt 0) {

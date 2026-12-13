@@ -33,6 +33,10 @@ There are exactly two channels, and no input channel of any kind:
 - **Slot files, companion to addon.** The companion writes small font files into pre-existing
   placeholders under `Interface\AddOns\WoWify\linkdata`; the addon reads them by measuring text.
 
+Cover art rides on the second channel: the companion writes the cover into one of the
+pre-existing image files under `Interface\AddOns\WoWify\art` and names that file in the state
+message. The game caches a texture until `/reload`, so a file is used for one picture per UI load.
+
 Protocol constants (message ids, CRC-8, frame layout) live in `companion/internal/protocol` and
 `addon/WoWify/Link/Protocol.lua` and must stay byte-identical; both sides run the same golden
 test vectors in CI.
@@ -41,7 +45,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,autostart,capture,config,engine,link,media,protocol,tray,ui,update,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,media,protocol,tray,ui,update,version,wow}
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
 .github/workflows/   CI and release builds
@@ -84,7 +88,7 @@ Go:
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
-  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata`) and `checksums.txt`
+  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`) and `checksums.txt`
   (`<sha256>  <name>` lines). The release build sets `version.Version` and `update.Repo` with `-X`.
 
 ## Commands
@@ -126,5 +130,4 @@ regardless of what it enables:
 ## What not to do
 
 - Do not pull Ace3 or other libraries without a written reason.
-- Do not use the Spotify logo or Spotify green as a default anywhere in the default theme.
 - Do not create files in the game's AddOns folder directly; everything goes through `addon/WoWify`.
