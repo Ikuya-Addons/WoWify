@@ -48,11 +48,12 @@ other companion apps. The companion:
 ## Using it
 
 Start the companion, then the game. The first time, the companion opens a setup window: it finds
-your game folder, installs the addon and links to the game by itself. After that it lives in the
-tray; open the window again from the tray icon. Open the player in game with `/wowify`.
+your game folder and offers an `Install addon` button. Once the game is open, the link to it
+happens by itself. After that it lives in the tray; open the window again from the tray icon.
+Open the player in game with `/wowify`.
 
-The window needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already
-have. The link to the game works without it.
+The window is drawn by the Microsoft Edge WebView2 Runtime, which ships with Windows 10 and 11.
+The link to the game works without it.
 
 | Command | What it does |
 |---|---|
@@ -66,8 +67,11 @@ More options, including themes, are in the game's Options under AddOns, WoWify.
 
 ## Updates
 
-The companion checks for updates from its window. Automatic updating is off by default. The check
-is one anonymous request to GitHub. The addon is updated together with the companion.
+The companion checks for an update when it starts and then once a day. Each check is one
+anonymous request to GitHub. You can also check on demand from the Updates page. It never installs
+anything by itself unless automatic updating is turned on, which is off by default. With it on,
+the companion only updates while the game is not running. The addon is updated together with the
+app, and afterwards a notification tells you whether to `/reload` or restart the game.
 
 ## If the player says "not connected"
 
@@ -80,7 +84,9 @@ is one anonymous request to GitHub. The addon is updated together with the compa
 
 ## Privacy
 
-WoWify has no accounts and collects nothing. The companion keeps a small settings file and a log
+WoWify has no accounts and collects nothing. The companion itself only contacts GitHub, to look
+for and download updates. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
+with Windows. The companion keeps a small settings file and a log
 on your own PC, under `%APPDATA%\WoWify`.
 
 ## Third-party notices

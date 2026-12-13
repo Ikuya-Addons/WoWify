@@ -11,8 +11,28 @@ on:
 permissions:
   contents: write
 
+# One run per tag: a re-pushed or re-run tag waits instead of racing.
+concurrency:
+  group: companion-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  # Same Lua specs CI runs, same interpreter and command, before anything is built.
+  lua:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Lua specs
+        run: lua5.1 tests/run.lua "$PWD" tests/*_spec.lua
+
   release:
+    needs: lua
     # Windows runner: the Go tests need Windows, and 7z is preinstalled.
     runs-on: windows-latest
     defaults:
@@ -20,11 +40,13 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check the tag
         run: |
           $tag = $env:GITHUB_REF_NAME
-          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+          if ($tag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') {
             throw "Release tags must look like v1.2.3 (three numbers). Got '$tag'."
           }
           "VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -37,7 +59,9 @@ jobs:
         working-directory: companion
         run: |
           go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
           go test ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
 
       - name: Build the companion
         working-directory: companion
@@ -45,11 +69,12 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
+          REPO: ${{ github.repository }}
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
           $ld = "-s -w -H=windowsgui " +
             "-X github.com/wowify/wowify/companion/internal/version.Version=$env:VERSION " +
-            "-X github.com/wowify/wowify/companion/internal/update.Repo=${{ github.repository }}"
+            "-X github.com/wowify/wowify/companion/internal/update.Repo=$env:REPO"
           go build -ldflags $ld -o "$env:RUNNER_TEMP/out/wowify-companion.exe" ./cmd/wowify-companion
           if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
 
@@ -77,9 +102,10 @@ jobs:
           }
           $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
           Push-Location $stage
-          7z a -tzip $zip WoWify | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw '7z failed' }
-          Pop-Location
+          try {
+            7z a -tzip $zip WoWify | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          } finally { Pop-Location }
 
       - name: Check the archive layout
         run: |
@@ -114,11 +140,17 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'out'
-          gh release create $env:GITHUB_REF_NAME `
-            (Join-Path $out 'wowify-companion.exe') `
-            (Join-Path $out "WoWify-$env:VERSION.zip") `
-            (Join-Path $out 'checksums.txt') `
-            --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
+          $tag = $env:GITHUB_REF_NAME
+          # Draft first, so a failed upload never leaves a public release with
+          # missing assets; publish only after every upload succeeded.
+          gh release create $tag --draft --title $tag --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          foreach ($name in 'wowify-companion.exe', "WoWify-$env:VERSION.zip", 'checksums.txt') {
+            gh release upload $tag (Join-Path $out $name) --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $name" }
+          }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }

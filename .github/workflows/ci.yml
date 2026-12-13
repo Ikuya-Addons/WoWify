@@ -19,9 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # I4: nothing ran tools/test.ps1, so the Lua half of the golden-vector
-      # suite -- the whole point of companion/internal/protocol/testdata/
-      # golden.json -- had never run in CI. tests/run.lua is plain Lua 5.1
+      # Runs the Lua half of the golden-vector suite (see
+      # companion/internal/protocol/testdata/golden.json). tests/run.lua is plain Lua 5.1
       # (io.open, io.stderr, os.exit) and every path it builds is joined with
       # a forward slash, so it runs here unchanged; tools/test.ps1 resolves
       # the same interpreter name as a last resort, so the two cannot end up
