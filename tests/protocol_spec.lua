@@ -276,6 +276,8 @@ test("golden state: the shared MsgState body applies field for field", function(
     assertEqual(s.canRepeat, f.canRepeat, "canRepeat")
     assertEqual(s.canShuffle, true, "canShuffle is true in the vector")
     assertEqual(s.canRepeat, true, "canRepeat is true in the vector")
+    assertEqual(s.queueRev, f.queueRev, "queueRev")
+    assertEqual(s.queueRev, 5, "queueRev is 5 in the vector")
     assertEqual(s.connected, true, "a received message implies connected")
     -- Timing model: the stamp is ours, taken on
     -- receipt, never a timestamp from the payload -- WoW's clock runs ~15 s
@@ -325,10 +327,11 @@ test("golden state: the vector exercises every tag exactly once, in tag order", 
     assertEqual(i, #bytes + 1, "the body ends exactly on a value boundary")
     local n = 0
     for _ in pairs(seen) do n = n + 1 end
-    assertEqual(n, 18, "every tag the companion writes")
+    assertEqual(n, 19, "every tag the companion writes")
     assertEqual(seen[0x0F], true, "artSlot present")
     assertEqual(seen[0x11], true, "canShuffle present")
     assertEqual(seen[0x12], true, "canRepeat present")
+    assertEqual(seen[0x13], true, "queueRev present")
     assert(ns.Link.Ingest.Apply(bytes), "and the whole thing is accepted")
 end)
 
@@ -341,6 +344,9 @@ test("golden commands: constants and EncodeCommand agree with the file", functio
     assertEqual(P.CMD_SEEK, 5, "seek")
     assertEqual(P.CMD_SHUFFLE, 6, "shuffle")
     assertEqual(P.CMD_REPEAT, 7, "repeat")
+    assertEqual(P.CMD_LIKE, 8, "like")
+    assertEqual(P.MSG_QUEUE_REQUEST, 5, "queue request")
+    assertEqual(P.MSG_QUEUE, 6, "queue")
     assert(#golden.commands >= 8, "too few command cases")
     for _, c in ipairs(golden.commands) do
         assertEqual(BytesToHex(P.EncodeCommand(c.id, c.arg)), c.hex, c.name)
@@ -430,4 +436,50 @@ test("golden slots: the meter reads with the numbers the companion builds with",
     assertEqual(Probe.CAL_LOW, c.calibrationLow, "low calibration glyph")
     assertEqual(Probe.CAL_HIGH, c.calibrationHigh, "high calibration glyph")
     assertEqual(Probe.TRAILER, c.trailer, "trailing glyph")
+end)
+
+test("golden queue: DecodeQueue reads the shared body", function()
+    local P = FreshProtocol()
+    local q = golden.queue
+    local rev, tracks = P.DecodeQueue(q.bytes)
+    assertEqual(rev, q.rev, "rev")
+    assertEqual(#tracks, #q.tracks, "track count")
+    assertEqual(tracks[1].title, q.clipped[1].title, "the clipped title, ellipsis included")
+    assertEqual(#tracks[1].title, 47, "clipped on a rune boundary")
+    assertEqual(tracks[1].artist, q.tracks[1].artist, "artist")
+    assertEqual(tracks[1].durationMs, q.tracks[1].durationMs, "duration")
+    assertEqual(tracks[2].title, q.tracks[2].title, "second title")
+    assertEqual(tracks[2].artist, q.tracks[2].artist, "multi-byte artist")
+    assertEqual(tracks[2].durationMs, 61000, "second duration")
+end)
+
+test("DecodeQueue accepts an empty queue", function()
+    local P = FreshProtocol()
+    local rev, tracks = P.DecodeQueue({ 7, 0 })
+    assertEqual(rev, 7, "rev")
+    assertEqual(#tracks, 0, "no tracks")
+end)
+
+test("DecodeQueue rejects every truncation of the golden body", function()
+    local P = FreshProtocol()
+    local bytes = golden.queue.bytes
+    for n = 0, #bytes - 1 do
+        local cut = {}
+        for i = 1, n do cut[i] = bytes[i] end
+        local rev, err = P.DecodeQueue(cut)
+        assertEqual(rev, nil, "length " .. n .. " rejected")
+        assertEqual(type(err), "string", "length " .. n .. " has a reason")
+    end
+end)
+
+test("DecodeQueue rejects trailing bytes, too many tracks and bad UTF-8", function()
+    local P = FreshProtocol()
+    local trailing = {}
+    for i, v in ipairs(golden.queue.bytes) do trailing[i] = v end
+    trailing[#trailing + 1] = 0
+    assertEqual(P.DecodeQueue(trailing), nil, "trailing byte")
+    assertEqual(P.DecodeQueue({ 1, 11 }), nil, "eleven tracks")
+    assertEqual(P.DecodeQueue({ 1, 1, 0, 1, 0xC3, 0, 0, 0, 0, 0, 0, 0 }), nil, "invalid UTF-8 title")
+    assertEqual(P.DecodeQueue("no"), nil, "not a table")
+    assertEqual(P.DecodeQueue({ 1, 1, 0, 1, 256, 0, 0, 0, 0, 0, 0, 0 }), nil, "byte out of range")
 end)

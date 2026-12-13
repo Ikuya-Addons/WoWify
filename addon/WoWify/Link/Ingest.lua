@@ -34,6 +34,7 @@ local _, ns = ...
 --   0x09 liked    bool
 --   0x0A volume   u8, 0..100 (percent)
 --   0x11 canShuffle bool      0x12 canRepeat bool
+--   0x13 queueRev u8: changes whenever the upcoming-track list may have changed
 -- A tag appearing twice, an unknown tag, a truncated value, an out-of-range
 -- value, invalid UTF-8 or trailing bytes rejects the WHOLE message; State is
 -- then untouched. A received message implies connected = true.
@@ -96,38 +97,9 @@ local FIELDS = {
     [0x10] = { "source", STR },
     [0x11] = { "canShuffle", BOOL },
     [0x12] = { "canRepeat", BOOL },
+    [0x13] = { "queueRev", U8 },
 }
 local REPEAT_MODES = { [0] = "off", "all", "one" }
-
--- Strict UTF-8 (no overlongs, no surrogates, max U+10FFFF).
-local function ValidUtf8(s)
-    local i, n = 1, #s
-    while i <= n do
-        local c = s:byte(i)
-        local len, min
-        if c < 0x80 then
-            len, min = 1, 0
-        elseif c >= 0xC2 and c <= 0xDF then
-            len, min = 2, 0x80
-        elseif c >= 0xE0 and c <= 0xEF then
-            len, min = 3, 0x800
-        elseif c >= 0xF0 and c <= 0xF4 then
-            len, min = 4, 0x10000
-        else
-            return false
-        end
-        if i + len - 1 > n then return false end
-        local cp = len == 1 and c or (c % (2 ^ (7 - len)))
-        for k = 1, len - 1 do
-            local cc = s:byte(i + k)
-            if cc < 0x80 or cc > 0xBF then return false end
-            cp = cp * 64 + (cc - 0x80)
-        end
-        if cp < min or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) then return false end
-        i = i + len
-    end
-    return true
-end
 
 -- TRUST BOUNDARY: "|" opens a WoW escape sequence, so a companion-supplied
 -- title like "|cffff0000Red" or "|Hitem:1|hfake|h" would render as markup or a
@@ -172,7 +144,7 @@ local function Parse(bytes)
             for k = 0, len - 1 do chars[#chars + 1] = string.char(bytes[i + k]) end
             local s = table.concat(chars)
             i = i + len
-            if not ValidUtf8(s) then return nil, "invalid utf-8" end
+            if not ns.Link.Protocol.ValidUtf8(s) then return nil, "invalid utf-8" end
             patch[name] = s == "" and ns.State.CLEAR or s
         elseif kind == MS then
             if i + 3 > n then return nil, "truncated value" end
