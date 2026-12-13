@@ -130,4 +130,5 @@ regardless of what it enables:
 ## What not to do
 
 - Do not pull Ace3 or other libraries without a written reason.
+- Do not use the Spotify logo or Spotify green as a default anywhere in the default theme.
 - Do not create files in the game's AddOns folder directly; everything goes through `addon/WoWify`.
