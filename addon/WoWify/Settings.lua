@@ -747,6 +747,37 @@ local function RegisterGeneralSection(category)
         category, "WOWIFY_SHOW_DISCONNECTED", Settings.VarType.Boolean,
         ns.L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED, true, getShowDisconnected, setShowDisconnected)
     Settings.CreateCheckbox(category, showDisconnectedSetting, ns.L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED_TOOLTIP)
+
+    -- Companion alert -- read by Link/Presence.lua when its login timer fires.
+    local function getAlertNoCompanion()
+        return (ns.db == nil) or (ns.db.alertNoCompanion ~= false)
+    end
+    local function setAlertNoCompanion(value)
+        if ns.db then
+            ns.db.alertNoCompanion = value and true or false
+        end
+    end
+    local alertSetting = Settings.RegisterProxySetting(
+        category, "WOWIFY_ALERT_NO_COMPANION", Settings.VarType.Boolean,
+        ns.L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION, true, getAlertNoCompanion, setAlertNoCompanion)
+    Settings.CreateCheckbox(category, alertSetting, ns.L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION_TOOLTIP)
+
+    -- Read-only status line: a section-header row whose `name` is looked up each
+    -- time the row is initialised, so it is current whenever the panel is opened.
+    -- UNVERIFIED: that "SettingsListSectionHeaderTemplate" exists on Forever and
+    -- reads data.name when initialised (not copied at creation); that the panel
+    -- re-initialises rows on open. There is no verified live refresh while open.
+    if Settings.CreateElementInitializer and Settings.RegisterInitializer
+        and ns.Link and ns.Link.Presence then
+        local Presence = ns.Link.Presence
+        local data = setmetatable({}, { __index = function(_, key)
+            if key == "name" then return ns.L[Presence.StatusKey(Presence.CurrentStatus())] end
+        end })
+        local ok, initializer = pcall(Settings.CreateElementInitializer, "SettingsListSectionHeaderTemplate", data)
+        if ok and initializer then
+            Settings.RegisterInitializer(category, initializer)
+        end
+    end
 end
 
 -- Lyrics section: persists ns.db.lyricsEnabled. UI/Panes/Lyrics.lua
@@ -825,6 +856,7 @@ local function RegisterAdvancedSection(subcategory)
                 ns.Player.SetScale(nil)
                 if ns.db then
                     ns.db.showWhenDisconnected = nil
+                    ns.db.alertNoCompanion = nil
                     ns.db.lyricsEnabled = nil
                 end
             end,

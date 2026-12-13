@@ -99,6 +99,14 @@ function handlers.PLAYER_LOGIN()
     end
 end
 
+-- Only a login or a reload starts the "companion not detected" clock; the
+-- payload is (isInitialLogin, isReloadingUi).
+function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
+    if ns.Link and ns.Link.Presence then
+        ns.Link.Presence.OnEnteringWorld(isInitialLogin, isReloadingUi)
+    end
+end
+
 -- Written on PLAYER_LOGOUT as well as on drag-stop (UI/Player.lua's own
 -- OnDragStop handler), so a crash loses at most the current drag.
 function handlers.PLAYER_LOGOUT()

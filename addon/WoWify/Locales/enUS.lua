@@ -110,6 +110,18 @@ L.WOWIFY_SETTINGS_GENERAL_SCALE_TOOLTIP = "Resizes the player window."
 L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED = "Hide automatically when disconnected"
 L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED_TOOLTIP = "When off, WoWify hides itself if it is "
     .. "open and the connection drops."
+L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION = "Tell me at login when the companion is not running"
+L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION_TOOLTIP = "Prints one chat line after logging in or "
+    .. "reloading if the companion app has not connected."
+
+-- Link/Presence.lua: the one-time chat line and the status shown in settings.
+L.WOWIFY_PRESENCE_ALERT_WAITING = "WoWify: the companion app is not running. Start it to control your "
+    .. "music from here. You can turn this message off in the WoWify options."
+L.WOWIFY_PRESENCE_ALERT_RELOAD = "WoWify: type /reload once to finish connecting to the companion app. "
+    .. "You can turn this message off in the WoWify options."
+L.WOWIFY_PRESENCE_STATUS_CONNECTED = "Companion: connected"
+L.WOWIFY_PRESENCE_STATUS_WAITING = "Companion: waiting for the companion app"
+L.WOWIFY_PRESENCE_STATUS_RELOAD = "Companion: type /reload to finish connecting"
 
 -- Settings.lua: Theme section (preset dropdown + the per-token editor).
 L.WOWIFY_SETTINGS_THEME_PRESET = "Preset"

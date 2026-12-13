@@ -21,6 +21,7 @@ Link\Ingest.lua
 Link\Strip.lua
 Link\Session.lua
 Link\Controls.lua
+Link\Presence.lua
 Locales\enUS.lua
 UI\Themes.lua
 UI\Widgets.lua
