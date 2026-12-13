@@ -641,3 +641,23 @@ test("RectToCenterOffset scales the frame's own coordinates into screen units", 
     local x2 = Player.RectToCenterOffset(0, 0, 1920, 1080, 2, 1920, 1080)
     assertClose(x2, 960, "x at scale 2: the midpoint doubles to 1920, 960 past centre")
 end)
+
+test("ArtTexture builds the zero-padded cover path for a connected slot", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = 7 }),
+        "Interface\\AddOns\\WoWify\\art\\a007", "slot 7")
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = 255 }),
+        "Interface\\AddOns\\WoWify\\art\\a255", "slot 255")
+end)
+
+test("ArtTexture is nil for anything but a connected slot from 1 to 255", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = 0 }), nil, "slot 0")
+    assertEqual(Player.ArtTexture({ connected = true }), nil, "no slot")
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = 256 }), nil, "slot 256")
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = -1 }), nil, "slot -1")
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = 1.5 }), nil, "slot 1.5")
+    assertEqual(Player.ArtTexture({ connected = true, artSlot = "3" }), nil, "string slot")
+    assertEqual(Player.ArtTexture({ connected = false, artSlot = 3 }), nil, "disconnected")
+    assertEqual(Player.ArtTexture(nil), nil, "no snapshot")
+end)

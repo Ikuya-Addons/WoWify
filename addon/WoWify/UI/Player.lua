@@ -225,6 +225,21 @@ local function ControlEntry(connected, capable, active, reasonKey)
     return { enabled = true, active = active, disabledReason = nil }
 end
 
+-- ns.Player.ArtTexture(snapshot) -> string | nil
+--
+-- Pure: the cover texture path (no file extension) for a connected snapshot
+-- whose artSlot is a number from 1 to 255, else nil.
+function Player.ArtTexture(snapshot)
+    if type(snapshot) ~= "table" or snapshot.connected ~= true then
+        return nil
+    end
+    local slot = snapshot.artSlot
+    if type(slot) ~= "number" or slot < 1 or slot > 255 or slot % 1 ~= 0 then
+        return nil
+    end
+    return "Interface\\AddOns\\WoWify\\art\\a" .. string.format("%03d", slot)
+end
+
 -- ns.Player.ComputeControlState(snapshot) -> table
 --
 -- Pure: decides every control's enabled/active state (and, for a disabled
@@ -835,9 +850,10 @@ local function RenderSnapshot(snapshot)
         albumLabel:Hide()
     end
 
-    -- No art source exists anywhere yet (the slot
-    -- pool is a companion feature); always the themed placeholder.
-    art:SetArt(nil)
+    -- The cover is a pre-existing file the companion rewrites; no texture
+    -- path means the themed placeholder.
+    local artTexture = Player.ArtTexture(snapshot)
+    art:SetArt(artTexture and { texture = artTexture } or nil)
 
     -- The bar is draggable when the source can seek; otherwise it carries the
     -- disabledReason ComputeControlState computed for "seek", so hovering it

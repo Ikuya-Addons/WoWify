@@ -1704,6 +1704,7 @@ end
 
 local ART_FRAME_DEFAULT_SIZE = 64
 local ART_FRAME_BORDER_THICKNESS = 1
+local ART_FRAME_FADE_SECONDS = 0.2
 
 -- CreateArtFrame(parent, size). Square art region with an artBorder-coloured
 -- 1px edge; shows a themed flat placeholder fill (panelBg's top stop, no
@@ -1769,22 +1770,59 @@ function Widgets.CreateArtFrame(parent, size)
 
     AttachThemeAutoRestyle(frame, ApplyStyle)
 
+    -- One reusable fade-in on the Art texture; absent when the client (or the
+    -- headless stub) has no animation API, in which case images cut in.
+    local fade
+    if frame.Art.CreateAnimationGroup then
+        fade = frame.Art:CreateAnimationGroup()
+        local alpha = fade:CreateAnimation("Alpha")
+        alpha:SetFromAlpha(0)
+        alpha:SetToAlpha(1)
+        alpha:SetDuration(ART_FRAME_FADE_SECONDS)
+        fade:SetToFinalAlpha(true)
+    end
+
+    -- The image currently shown ("atlas:<name>" / "texture:<path>"), or nil.
+    local shownKey
+
     function frame:SetArt(art)
-        if not art then
+        local key
+        if art then
+            if art.atlas then
+                key = "atlas:" .. art.atlas
+            elseif art.texture then
+                key = "texture:" .. tostring(art.texture)
+            end
+        end
+
+        if key == shownKey then
+            return
+        end
+        shownKey = key
+
+        if fade then
+            fade:Stop()
+        end
+
+        if not key then
             self.hasArt = false
             self.Art:Hide()
             self.Placeholder:Show()
             return
         end
 
+        -- The placeholder stays shown underneath, so the fade starts from it
+        -- rather than from a hole.
         self.hasArt = true
-        self.Placeholder:Hide()
         if art.atlas then
             self.Art:SetAtlas(art.atlas)
-        elseif art.texture then
+        else
             self.Art:SetTexture(art.texture)
         end
         self.Art:Show()
+        if fade then
+            fade:Play()
+        end
     end
 
     return frame
