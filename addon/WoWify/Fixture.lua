@@ -133,6 +133,10 @@ local function LoadTrack(index)
         canLike = true,
         playlists = PLAYLISTS,
         queue = BuildQueue(trackIndex),
+        -- Any non-zero pair: the Queue tab shows rows only for a queue source
+        -- (revision non-zero), and nothing should ask the companion for it.
+        queueRev = 1,
+        queueHeldRev = 1,
         lyrics = track.lyrics,
     })
 end

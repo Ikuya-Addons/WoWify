@@ -50,6 +50,22 @@ function List.RowCount(data)
     return count, count == 0
 end
 
+-- ns.Panes.List.QueuePaneState(state, fixtureRunning) -> "rows" | "empty" | "noSource"
+--
+-- Pure: what the Queue tab shows. Rows when there are any; the greyed
+-- "connect Spotify" reason when nothing supplies a queue (revision 0) and the
+-- demo is not running; otherwise a deliberately empty queue.
+function List.QueuePaneState(state, fixtureRunning)
+    state = state or {}
+    if type(state.queue) == "table" and #state.queue > 0 then
+        return "rows"
+    end
+    if (state.queueRev or 0) == 0 and not fixtureRunning then
+        return "noSource"
+    end
+    return "empty"
+end
+
 -- ns.Panes.List.ShouldRebuild(lastData, newData, force) -> bool
 --
 -- Review fix (post-first-pass): Refresh() used to rebuild the whole
@@ -149,6 +165,8 @@ local ROW_HOVER_INSET = 0
 --                value from when the row was bound -- the ScrollBox's
 --                own warning ("read CURRENT data... it is reused across
 --                rows").
+--   getEmptyText() -> string, optional. Overrides emptyText and is asked on
+--                every Refresh, for a pane whose empty message depends on state.
 --   emptyText    shown, centred, instead of the list when getData()
 --                yields zero rows. Defaults to a generic placeholder;
 --                every caller supplies its own (Player.lua).
@@ -159,6 +177,7 @@ function List.Create(parent, opts)
     local renderRow = opts.renderRow
     local onClick = opts.onClick
     local emptyText = opts.emptyText or ns.L.WOWIFY_PANE_LIST_EMPTY_DEFAULT
+    local getEmptyText = opts.getEmptyText
 
     local frame = CreateFrame("Frame", nil, parent)
 
@@ -252,8 +271,18 @@ function List.Create(parent, opts)
     -- a plain upvalue, not a field on `frame` -- nothing outside this
     -- closure needs it.
     local lastData
+    local shownEmptyText = emptyText
 
     function frame:Refresh(force)
+        -- Before the rebuild check: the message can change while the (empty)
+        -- data table stays the very same one.
+        if getEmptyText then
+            local text = getEmptyText()
+            if text ~= shownEmptyText then
+                shownEmptyText = text
+                frame.Empty:SetText(text)
+            end
+        end
         local data = getData() or {}
         if not List.ShouldRebuild(lastData, data, force) then
             return

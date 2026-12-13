@@ -392,6 +392,19 @@ test("ComputeControlState keeps like disabled with its reason when canLike is fa
     assertEqual(state.like.disabledReason, ns.L.WOWIFY_UI_REASON_NO_LIKE)
 end)
 
+test("the like and queue reasons tell the user to connect Spotify in the companion app", function()
+    local ns = {}
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Locales/enUS.lua"))("WoWify", ns)
+    assertEqual(ns.L.WOWIFY_UI_REASON_NO_LIKE, "Connect Spotify in the companion app to like tracks")
+    assertEqual(ns.L.WOWIFY_PANE_QUEUE_EMPTY, "Nothing queued")
+    assertEqual(ns.L.WOWIFY_PANE_QUEUE_NO_SOURCE, "Connect Spotify in the companion app to see the queue")
+end)
+
+test("IsQueueTabVisible is false before the player has been built", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.IsQueueTabVisible(), false)
+end)
+
 test("NextRepeatMode cycles off -> all -> one -> off", function()
     local Player = FreshPlayer()
     assertEqual(Player.NextRepeatMode("off"), "all")

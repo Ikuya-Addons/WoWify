@@ -365,3 +365,30 @@ test("ShouldTick is false when paused, even if everything else is true", functio
     assertEqual(Lyrics.ShouldTick(true, true, true, false), false,
         "playing=false must block the ticker on its own")
 end)
+
+-- ============================================================================
+-- ns.Panes.List.QueuePaneState
+-- ============================================================================
+
+test("the queue pane shows rows whenever there are any", function()
+    local List = FreshList()
+    assertEqual(List.QueuePaneState({ queueRev = 3, queue = { {} } }, false), "rows")
+    assertEqual(List.QueuePaneState({ queueRev = 0, queue = { {} } }, true), "rows", "fixture rows")
+end)
+
+test("a known empty queue says nothing is queued", function()
+    local List = FreshList()
+    assertEqual(List.QueuePaneState({ queueRev = 3, queue = {} }, false), "empty")
+end)
+
+test("no queue source gives the connect reason, unless the demo is running", function()
+    local List = FreshList()
+    assertEqual(List.QueuePaneState({ queueRev = 0, queue = {} }, false), "noSource")
+    assertEqual(List.QueuePaneState({ queue = {} }, false), "noSource", "revision absent")
+    assertEqual(List.QueuePaneState({ queueRev = 0, queue = {} }, true), "empty", "demo with an empty queue")
+end)
+
+test("the queue pane state tolerates a missing snapshot", function()
+    local List = FreshList()
+    assertEqual(List.QueuePaneState(nil, false), "noSource")
+end)

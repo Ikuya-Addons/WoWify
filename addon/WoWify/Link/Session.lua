@@ -56,6 +56,15 @@ local _, ns = ...
 -- rescheduled: Tick retries every TICK_SECONDS, so the request goes out as
 -- soon as the reader is free again.
 --
+-- QUEUE REQUESTS. While the player shows the Queue tab and the state's queueRev
+-- differs from the revision the game holds, a request of a different kind
+-- (MSG_QUEUE_REQUEST) names the next slot exactly as a heartbeat does and goes
+-- through the same single-request path, so the two can never be in flight
+-- together, and a multi-chunk queue answer reserves its span like a state's.
+-- At most one per QUEUE_ASK_SECONDS, decided by ShouldRequestQueue on Tick, and
+-- only when no heartbeat is due: the heartbeat keeps its schedule. Nothing is
+-- asked while the tab is hidden, so an idle player spends no slot on it.
+--
 -- Reader.Expect is called when a request frame is actually SHOWN on the strip,
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
@@ -120,6 +129,7 @@ local COMMAND_DWELL_SECONDS = 0.3
 local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
+local QUEUE_ASK_SECONDS = 5
 local END_COOLDOWN_SECONDS = 2
 local END_LEAD_SECONDS = 1  -- ask this long before the predicted end: the answer takes about as long
 
@@ -139,6 +149,7 @@ local discStep = 0        -- index into ROLL_STEPS of the wait now running; 0 = 
 local lastPayloadAt
 local nextHeartbeatAt = 0
 local lastEndRequestAt = -math.huge
+local lastQueueAskAt = -math.huge
 local lastHelloAt = -math.huge -- the last hello queued while connected
 local queue = {}          -- items waiting for the strip: { bytes, gen?, command? }
 local showing             -- the item on the strip: { bytes, gen?, command?, shownAt }
@@ -183,8 +194,8 @@ local function GenBytes(gen)
              math.floor(gen / 256) % 256, gen % 256 }
 end
 
-local function RequestFrame(gen)
-    return ns.Link.Strip.EncodeFrame(ns.Link.Protocol.MSG_REQUEST, gen % 256, GenBytes(gen))
+local function RequestFrame(gen, msgType)
+    return ns.Link.Strip.EncodeFrame(msgType or ns.Link.Protocol.MSG_REQUEST, gen % 256, GenBytes(gen))
 end
 
 -- The current cadence index (1, 2, ...) by elapsed time since cadence started.
@@ -203,14 +214,14 @@ end
 -- (requests come only from the cadence), before the sentinel has been read,
 -- with no pool, or with the pool spent. Returns bytes, slot. The reader is NOT
 -- told here: see Pump, which calls Expect when the frame is shown.
-local function NewRequest()
+local function NewRequest(msgType)
     if cadence or booting or poolMissing or exhausted then return nil end
     if lastGen >= ns.Link.Protocol.POOL_SIZE then
         exhausted = true
         print(ns.L.WOWIFY_LINK_EXHAUSTED)
         return nil
     end
-    local frame = RequestFrame(lastGen + 1)
+    local frame = RequestFrame(lastGen + 1, msgType)
     if not frame then return nil end
     Spend(lastGen + 1)
     stats.requests = stats.requests + 1
@@ -358,14 +369,47 @@ end
 -- flight), and in cadence mode. Deliberately does NOT touch nextHeartbeatAt
 -- on a refusal -- Tick retries every TICK_SECONDS, so a suppressed heartbeat
 -- goes out as soon as the reader is free instead of a whole heartbeat later.
-function Session.Request()
+local function RequestOfKind(msgType)
     if not running or not ns.State.Get().connected or HasQueuedRequest() then return false end
     if Silenced() then return false end -- naming a slot nobody will be shown for wastes it
     if ns.Link.Reader.HasPending() then return false end
-    local frame, gen = NewRequest()
+    local frame, gen = NewRequest(msgType)
     if not frame then return false end
     queue[#queue + 1] = { bytes = frame, gen = gen }
+    return true
+end
+
+function Session.Request()
+    if not RequestOfKind() then return false end
     nextHeartbeatAt = Now() + HEARTBEAT_SECONDS
+    Pump()
+    return true
+end
+
+-- Pure. Should the queue be asked for now? `requestInFlight` is true while a
+-- request of either kind is queued or waiting for its answer. A missing
+-- `requestInFlight` means none.
+function Session.ShouldRequestQueue(now, state, tabVisible, lastAskedAt, requestInFlight)
+    return state.connected == true
+        and tabVisible == true
+        and state.queueRev ~= 0
+        and state.queueRev ~= state.queueHeldRev
+        and not requestInFlight
+        and now - lastAskedAt >= QUEUE_ASK_SECONDS
+end
+
+-- Is the Queue tab on screen? Asked of the player, which keeps a plain flag
+-- of what is selected; the session never builds a frame.
+local function QueueTabVisible()
+    local player = ns.Player
+    return player ~= nil and player.IsQueueTabVisible ~= nil and player.IsQueueTabVisible() == true
+end
+
+local function RequestQueue(now)
+    if not RequestOfKind(ns.Link.Protocol.MSG_QUEUE_REQUEST) then return false end
+    -- nextHeartbeatAt is left alone: a heartbeat that falls due while this
+    -- one is in flight goes out the tick the reader is free.
+    lastQueueAskAt = now
     Pump()
     return true
 end
@@ -484,7 +528,9 @@ local function OnAnswer(gen, frame, askedAt)
     if not ns.State.Get().connected then ns.State.Set({ connected = true }) end
     if frame then
         if frame.index == 0 then messageAskedAt = askedAt end
-        if ns.Link.Ingest.OnFrame(frame, askedAt) == true then
+        -- Only a full STATE confirms a command; a queue answer says nothing
+        -- about what the command did.
+        if ns.Link.Ingest.OnFrame(frame, askedAt) == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()
         end
@@ -570,6 +616,9 @@ function Session.Tick()
             if Session.Request() then lastEndRequestAt = now end
         elseif now >= nextHeartbeatAt then
             Session.Request()
+        elseif Session.ShouldRequestQueue(now, state, QueueTabVisible(), lastQueueAskAt,
+            HasQueuedRequest() or ns.Link.Reader.HasPending()) then
+            RequestQueue(now)
         end
     end
     Pump()
@@ -732,6 +781,7 @@ function Session.Start(fixedNonce)
     running = true
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
+    lastQueueAskAt = -math.huge
     lastHelloAt = -math.huge
     lastGen = math.max(lastGen, tonumber(Store().slot) or 0)
     booting, poolMissing, exhausted, discStep = true, false, false, 0
@@ -753,6 +803,9 @@ function Session.Start(fixedNonce)
             -- before the companion died is one a returning companion was never
             -- asked for.
             ns.Link.Reader.FlushQueue()
+            -- The list belongs to the companion that went away; a returning
+            -- one announces its own revision.
+            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0 })
         end
     end)
 

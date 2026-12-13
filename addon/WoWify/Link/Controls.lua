@@ -106,6 +106,13 @@ function Controls.SetShuffle(on)
     return Send(Encode(ns.Link.Protocol.CMD_SHUFFLE, on and 1 or 0), { shuffle = on }, { "shuffle" })
 end
 
+function Controls.SetLike(on)
+    if type(on) ~= "boolean" then return false, "like needs true or false" end
+    local reason = Unavailable()
+    if reason then return false, reason end
+    return Send(Encode(ns.Link.Protocol.CMD_LIKE, on and 1 or 0), { liked = on }, { "liked" })
+end
+
 function Controls.SetRepeat(mode)
     local arg = REPEAT_ARG[mode]
     if arg == nil then return false, "repeat mode must be off, all or one" end

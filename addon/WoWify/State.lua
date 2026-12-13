@@ -52,6 +52,10 @@ local function DefaultSnapshot()
         canRepeat = false,
         playlists = {},
         queue = {},
+        -- The companion's revision of the upcoming-track list (0 = no queue
+        -- source) and the revision `queue` was fetched for.
+        queueRev = 0,
+        queueHeldRev = 0,
         lyrics = nil,
     }
 end

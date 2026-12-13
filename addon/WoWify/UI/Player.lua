@@ -38,8 +38,8 @@
 --
 -- Controls: play, pause, next, previous, shuffle, repeat and the seek bar
 -- send commands through ns.Link.Controls (Link/Controls.lua), which also
--- applies the optimistic State change. Like and volume do not dispatch
--- anywhere yet: the protocol has no command for them. A seek is one command
+-- applies the optimistic State change. Like dispatches the same way; volume
+-- does not dispatch anywhere yet: the protocol has no command for it. A seek is one command
 -- per drag, sent on release (see Player.NewSeekDrag).
 
 local _, ns = ...
@@ -1018,8 +1018,8 @@ local function RenderPlaylistRow(button, data, index, isFirstBind)
 end
 
 -- opts.renderRow for the Queue tab's ns.Panes.List pane. `data` is one
--- entry of ns.State.Get().queue (ns.Fixture's own track shape: { title,
--- artist, album, duration, lyrics }). See RenderPlaylistRow's own comment
+-- entry of ns.State.Get().queue ({ title, artist, duration }; the fixture's own
+-- tracks carry more, and the link's decoded rows are exactly these three). See RenderPlaylistRow's own comment
 -- above for the full reasoning -- this is the same pattern, mirrored.
 local function RenderQueueRow(button, data, index, isFirstBind)
     if not button.TitleText then
@@ -1099,6 +1099,11 @@ local function BuildTabSpecs()
                 return ns.Panes.List.Create(parent, {
                     getData = function() return ns.State.Get().queue end,
                     renderRow = RenderQueueRow,
+                    getEmptyText = function()
+                        local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
+                        local kind = ns.Panes.List.QueuePaneState(ns.State.Get(), fixtureRunning)
+                        return kind == "noSource" and ns.L.WOWIFY_PANE_QUEUE_NO_SOURCE or ns.L.WOWIFY_PANE_QUEUE_EMPTY
+                    end,
                     emptyText = ns.L.WOWIFY_PANE_QUEUE_EMPTY,
                 })
             end,
@@ -1225,6 +1230,7 @@ local function EnsureBuilt()
     })
     likeButton = ns.Widgets.CreateIconButton(transportRow, {
         size = STANDARD_SIDE_BUTTON_SIZE, icon = { texture = ICON_PATH .. "heart" }, active = false,
+        onClick = function() Control("SetLike", ns.State.Get().liked ~= true) end,
         enabled = false, disabledReason = disabledReason,
     })
 
@@ -1411,6 +1417,14 @@ end
 -- the player is hidden (nothing is transferred for a hidden player).
 function Player.IsShown()
     return panel ~= nil and panel:IsShown()
+end
+
+-- True while the Queue tab is on screen: the player shown, in the expanded
+-- layout, with that tab selected. The link asks this on its own tick to decide
+-- whether the queue is worth a slot; it reads three flags and builds nothing.
+function Player.IsQueueTabVisible()
+    return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
+        and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue"
 end
 
 function Player.Toggle()

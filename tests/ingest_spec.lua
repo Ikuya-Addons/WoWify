@@ -310,3 +310,148 @@ test("successive full states never share a positionAt", function()
     assert(ns.Link.Ingest.Apply(PLAYING_BODY(), 104))
     assertEqual(ns.State.Get().positionAt ~= first, true, "a different request, a different stamp")
 end)
+
+-- ---------------------------------------------------------------------------
+-- Queue answers (MSG_QUEUE)
+-- ---------------------------------------------------------------------------
+
+-- A MSG_QUEUE body: rev, count, then per track title, artist, durationMs.
+local function QueueBody(rev, tracks)
+    local b = { rev, #tracks }
+    for _, t in ipairs(tracks) do
+        for _, part in ipairs({ str(0, t.title), str(0, t.artist) }) do
+            for i = 2, #part do b[#b + 1] = part[i] end -- drop the tag byte: queue strings carry none
+        end
+        for _, v in ipairs(u32(t.durationMs)) do b[#b + 1] = v end
+    end
+    return b
+end
+
+local function QueueFrames(ns, body, size, seq)
+    local P = ns.Link.Protocol
+    local frames, count = {}, math.max(1, math.ceil(#body / size))
+    for c = 0, count - 1 do
+        local chunk = {}
+        for i = c * size + 1, math.min(#body, (c + 1) * size) do chunk[#chunk + 1] = body[i] end
+        local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_QUEUE, seq or 1, c, count, #chunk }
+        for _, v in ipairs(chunk) do bytes[#bytes + 1] = v end
+        bytes[#bytes + 1] = P.CRC8(bytes)
+        frames[#frames + 1] = bytes
+    end
+    return frames
+end
+
+local TRACKS = {
+    { title = "Moonwell Static", artist = "Deep Anvil", durationMs = 215000 },
+    { title = "Second", artist = "Someone", durationMs = 61500 },
+}
+
+test("a queue answer for the current revision replaces the queue in the pane's row shape", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 3 })
+    local ok, why = ns.Link.Ingest.ApplyFrames(QueueFrames(ns, QueueBody(3, TRACKS), 255))
+    assertEqual(ok, true, why)
+    local s = ns.State.Get()
+    assertEqual(s.queueHeldRev, 3, "held revision")
+    assertEqual(#s.queue, 2, "two rows")
+    assertEqual(s.queue[1].title, "Moonwell Static", "title")
+    assertEqual(s.queue[1].artist, "Deep Anvil", "artist")
+    assertEqual(s.queue[1].duration, 215, "duration in seconds, like every other row source")
+    assertEqual(s.queue[2].duration, 61.5, "milliseconds kept")
+    assertEqual(s.queue[1].durationMs, nil, "one row format only")
+end)
+
+test("a queue answer for a revision that has moved on is dropped", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 4, queueHeldRev = 2 })
+    local before = ns.State.Get().queue
+    local ok, why = ns.Link.Ingest.ApplyFrames(QueueFrames(ns, QueueBody(3, TRACKS), 255))
+    assertEqual(ok, false, "stale answer is not applied")
+    assertEqual(why, "stale queue", "reason")
+    assertEqual(ns.State.Get().queue, before, "queue untouched")
+    assertEqual(ns.State.Get().queueHeldRev, 2, "held revision untouched")
+end)
+
+test("queue strings are display-escaped like state text", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 1 })
+    local tracks = { { title = "|cffff0000Red|r", artist = "|Hitem:1|hfake|h", durationMs = 1000 } }
+    assert(ns.Link.Ingest.ApplyFrames(QueueFrames(ns, QueueBody(1, tracks), 255)))
+    local row = ns.State.Get().queue[1]
+    assertEqual(row.title, "||cffff0000Red||r", "title escaped")
+    assertEqual(row.artist, "||Hitem:1||hfake||h", "artist escaped")
+end)
+
+test("an empty queue answer sets an empty queue and the held revision", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 5, queue = { { title = "old" } } })
+    assert(ns.Link.Ingest.ApplyFrames(QueueFrames(ns, QueueBody(5, {}), 255)))
+    assertEqual(#ns.State.Get().queue, 0, "emptied")
+    assertEqual(ns.State.Get().queueHeldRev, 5, "held")
+end)
+
+test("a multi-chunk queue answer is reassembled", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 3 })
+    local frames = QueueFrames(ns, QueueBody(3, TRACKS), 12)
+    assert(#frames >= 3, "needs several chunks")
+    local ok, why = ns.Link.Ingest.ApplyFrames(frames)
+    assertEqual(ok, true, why)
+    assertEqual(#ns.State.Get().queue, 2, "both rows")
+end)
+
+test("a malformed queue body is rejected and leaves State alone", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 3 })
+    local body = QueueBody(3, TRACKS)
+    body[#body + 1] = 0 -- trailing byte
+    local ok = ns.Link.Ingest.ApplyFrames(QueueFrames(ns, body, 255))
+    assertEqual(ok, false, "rejected")
+    assertEqual(ns.State.Get().queueHeldRev, 0, "held revision untouched")
+    assertEqual(#ns.State.Get().queue, 0, "queue untouched")
+end)
+
+test("chunks of different message types never join", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.State.Set({ queueRev = 3 })
+    local state = Frames(ns, Body({ 1, 1 }, ms(6, 1), str(2, "A long enough title here")), 6)
+    local queue = QueueFrames(ns, QueueBody(3, TRACKS), 12)
+    assert(#state >= 2 and #queue >= 2, "needs several chunks")
+    assertEqual(ns.Link.Ingest.OnFrame(assert(P.DecodeFrame(state[1]))), nil, "state chunk 0 pends")
+    local ok = ns.Link.Ingest.OnFrame(assert(P.DecodeFrame(queue[2])))
+    assertEqual(ok, false, "a queue chunk cannot continue a state message")
+end)
+
+test("a frame of any other type is still rejected", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_REQUEST, 1, 0, 1, 4, 0, 0, 0, 1 }
+    bytes[#bytes + 1] = P.CRC8(bytes)
+    local ok, why = ns.Link.Ingest.OnFrame(assert(P.DecodeFrame(bytes)))
+    assertEqual(ok, false, "rejected")
+    assertEqual(why, "not a state or queue frame", "reason")
+end)
+
+test("a state without a queue clears the rows the game still holds", function()
+    local ns = Fresh()
+    ns.State.Set({ queueRev = 2, queueHeldRev = 2, queue = { { title = "old" } } })
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 1), { 0x13, 0 })))
+    local s = ns.State.Get()
+    assertEqual(s.queueRev, 0, "no queue source any more")
+    assertEqual(#s.queue, 0, "rows dropped")
+    assertEqual(s.queueHeldRev, 0, "held revision reset")
+end)
+
+test("a state that leaves the queue revision alone does not rebuild the queue", function()
+    local ns = Fresh()
+    local rows = { { title = "keep" } }
+    ns.State.Set({ queueRev = 2, queueHeldRev = 2, queue = rows })
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 1), { 0x13, 2 })))
+    assertEqual(ns.State.Get().queue, rows, "same table: the pane does not repaint")
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 2), { 0x13, 0 })))
+    local cleared = ns.State.Get().queue
+    assertEqual(cleared ~= rows, true, "replaced once, on the way down")
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 3), { 0x13, 0 })))
+    assertEqual(ns.State.Get().queue, cleared, "and not again while it stays down")
+end)

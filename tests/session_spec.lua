@@ -1301,3 +1301,255 @@ test("commands without a kind are all kept", function()
     assertEqual(n, 3, "three next-track clicks are three commands")
     ns.Link.Session.Stop()
 end)
+
+-- ---------------------------------------------------------------------------
+-- Queue requests
+-- ---------------------------------------------------------------------------
+
+local QUEUE_TRACKS = {
+    { title = "Moonwell Static", artist = "Deep Anvil", ms = 215000 },
+    { title = "Second", artist = "Someone", ms = 61000 },
+}
+
+local function QueueBodyOf(rev, tracks)
+    local b = { rev, #tracks }
+    local function put(s)
+        b[#b + 1] = math.floor(#s / 256)
+        b[#b + 1] = #s % 256
+        for i = 1, #s do b[#b + 1] = s:byte(i) end
+    end
+    for _, t in ipairs(tracks) do
+        put(t.title)
+        put(t.artist)
+        for _, v in ipairs({ math.floor(t.ms / 16777216) % 256, math.floor(t.ms / 65536) % 256,
+            math.floor(t.ms / 256) % 256, t.ms % 256 }) do b[#b + 1] = v end
+    end
+    return b
+end
+
+-- The companion's queue answer: the body split into `chunks` frames in
+-- consecutive slots, chunk k in slot gen+k-1.
+local function AnswerQueue(ns, nonce, gen, body, chunks)
+    local P = ns.Link.Protocol
+    chunks = chunks or 1
+    local size = math.ceil(#body / chunks)
+    for k = 1, chunks do
+        local part = {}
+        for i = (k - 1) * size + 1, math.min(#body, k * size) do part[#part + 1] = body[i] end
+        local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_QUEUE, 7, k - 1, chunks, #part }
+        for _, v in ipairs(part) do bytes[#bytes + 1] = v end
+        bytes[#bytes + 1] = P.CRC8(bytes)
+        WowStub.SetFontData(ns.Link.Reader.SlotPath(gen + k - 1),
+            SlotBody(ns, P.SLOT_KIND_FRAME, gen + k - 1, nonce, bytes))
+    end
+end
+
+local function StateWithRev(rev)
+    local b = Body("A", true, 0, 1000)
+    b[#b + 1] = 0x13
+    b[#b + 1] = rev
+    return b
+end
+
+-- Starts a session, answers the first request with a state carrying queueRev
+-- `rev`, and gives the stub player a Queue tab switch.
+local function QueueSession(rev)
+    local ns, disk = Fresh()
+    local tab = { visible = false }
+    ns.Player = { IsShown = function() return true end,
+        IsQueueTabVisible = function() return tab.visible end }
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    Answer(ns, disk, "0badcafe", GenOf(OnStrip(ns)), StateWithRev(rev))
+    Step(3)
+    assertEqual(ns.State.Get().connected, true, "precondition: connected")
+    assertEqual(ns.State.Get().queueRev, rev, "precondition: queueRev")
+    return ns, tab
+end
+
+-- Runs a companion for `seconds`. `onState(slot)` answers a heartbeat request,
+-- `onQueue(slot)` a queue request. Records the time of every request of each
+-- kind and fails if a request is shown while the reader still waits for one.
+local function Companion(ns, seconds, onState, onQueue)
+    local P = ns.Link.Protocol
+    local seen, log = {}, { state = {}, queue = {}, overlap = 0 }
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g)
+        if ns.Link.Reader.HasPending() then log.overlap = log.overlap + 1 end
+        return orig(g)
+    end
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and (f.msgType == P.MSG_REQUEST or f.msgType == P.MSG_QUEUE_REQUEST) and not seen[GenOf(f)] then
+            seen[GenOf(f)] = true
+            if f.msgType == P.MSG_QUEUE_REQUEST then
+                log.queue[#log.queue + 1] = { at = GetTime(), slot = GenOf(f) }
+                onQueue(GenOf(f))
+            else
+                log.state[#log.state + 1] = { at = GetTime(), slot = GenOf(f) }
+                onState(GenOf(f))
+            end
+        end
+    end
+    ns.Link.Reader.Expect = orig
+    return log
+end
+
+local function StateAnswerer(ns, rev)
+    return function(slot) Answer(ns, nil, "0badcafe", slot, StateWithRev(rev)) end
+end
+
+test("ShouldRequestQueue: true only when every condition holds", function()
+    local ns = Fresh()
+    local S = ns.Link.Session
+    local base = { connected = true, queueRev = 3, queueHeldRev = 2 }
+    local function copy(over)
+        local t = {}
+        for k, v in pairs(base) do t[k] = v end
+        for k, v in pairs(over or {}) do t[k] = v end
+        return t
+    end
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, 90, false), true, "all conditions")
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, -math.huge, false), true, "never asked")
+    assertEqual(S.ShouldRequestQueue(100, copy({ connected = false }), true, 90, false), false, "disconnected")
+    assertEqual(S.ShouldRequestQueue(100, copy(), false, 90, false), false, "tab not visible")
+    assertEqual(S.ShouldRequestQueue(100, copy({ queueRev = 0 }), true, 90, false), false, "no queue source")
+    assertEqual(S.ShouldRequestQueue(100, copy({ queueHeldRev = 3 }), true, 90, false), false, "already held")
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, 90, true), false, "a request is in flight")
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, 96, false), false, "asked 4 s ago")
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, 95, false), true, "exactly 5 s ago")
+    assertEqual(S.ShouldRequestQueue(100, copy(), true, 90), true, "in flight defaults to none")
+end)
+
+test("a hidden Queue tab spends no slot on the queue", function()
+    local ns = QueueSession(3)
+    local log = Companion(ns, 20, StateAnswerer(ns, 3), function() end)
+    assertEqual(#log.queue, 0, "no queue request")
+    assert(#log.state >= 4, "heartbeats carried on")
+    ns.Link.Session.Stop()
+end)
+
+test("showing the Queue tab asks on the next tick, and the answer fills the pane's data", function()
+    local ns, tab = QueueSession(3)
+    local P = ns.Link.Protocol
+    local before = ns.Link.Session.Stats().requests
+    tab.visible = true
+    assertEqual(ns.Link.Session.Stats().requests, before, "nothing happens inside the click")
+    local log = Companion(ns, 10, StateAnswerer(ns, 3), function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(3, QUEUE_TRACKS))
+    end)
+    assertEqual(#log.queue, 1, "exactly one queue request, none once it is held")
+    local s = ns.State.Get()
+    assertEqual(#s.queue, 2, "rows")
+    assertEqual(s.queue[1].title, "Moonwell Static", "first row")
+    assertEqual(s.queue[2].duration, 61, "seconds")
+    assertEqual(s.queueHeldRev, 3, "held")
+    assertEqual(log.overlap, 0, "never two requests in flight")
+    assertEqual(P.MSG_QUEUE_REQUEST, 5, "wire id")
+    ns.Link.Session.Stop()
+end)
+
+test("a changed revision is fetched again, at most once every 5 s", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    local rev = 3
+    Companion(ns, 12, function(slot)
+        Answer(ns, nil, "0badcafe", slot, StateWithRev(rev))
+    end, function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(rev, QUEUE_TRACKS))
+    end)
+    assertEqual(ns.State.Get().queueHeldRev, 3, "first fetch")
+    rev = 4
+    local log = Companion(ns, 12, function(slot)
+        Answer(ns, nil, "0badcafe", slot, StateWithRev(rev))
+    end, function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(rev, QUEUE_TRACKS))
+    end)
+    assertEqual(ns.State.Get().queueHeldRev, 4, "second fetch")
+    assertEqual(#log.queue, 1, "one request for the one change")
+    ns.Link.Session.Stop()
+end)
+
+test("a stale queue answer is dropped, asked again no sooner than 5 s, and the heartbeat is not starved", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    -- The companion keeps answering with a revision that is already old.
+    local log = Companion(ns, 32, StateAnswerer(ns, 3), function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(2, QUEUE_TRACKS))
+    end)
+    assertEqual(#ns.State.Get().queue, 0, "never applied")
+    assertEqual(ns.State.Get().queueHeldRev, 0, "never held")
+    assert(#log.queue >= 4 and #log.queue <= 7, "asked repeatedly but sparsely, got " .. #log.queue)
+    for i = 2, #log.queue do
+        local gap = log.queue[i].at - log.queue[i - 1].at
+        assertEqual(gap >= 4.95, true, "5 s apart, got " .. gap) -- 0.05 s look resolution
+    end
+    -- One heartbeat every 3 s is about 10 in 32 s; the queue must not eat them.
+    assert(#log.state >= 8, "heartbeats kept their schedule, got " .. #log.state)
+    local worst = 0
+    for i = 2, #log.state do worst = math.max(worst, log.state[i].at - log.state[i - 1].at) end
+    assertEqual(worst <= 5, true, "no heartbeat gap beyond 5 s, worst " .. worst)
+    assertEqual(log.overlap, 0, "never two requests in flight")
+    ns.Link.Session.Stop()
+end)
+
+test("a queue request is never sent while a heartbeat request is waiting", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    local orig = ns.Link.Reader.HasPending
+    -- Pretend the reader is busy: no request of either kind may go out.
+    ns.Link.Reader.HasPending = function() return true end
+    local log = Companion(ns, 10, StateAnswerer(ns, 3), function() end)
+    ns.Link.Reader.HasPending = orig
+    assertEqual(#log.queue + #log.state, 0, "nothing sent while a request is in flight")
+    ns.Link.Session.Stop()
+end)
+
+test("a multi-chunk queue answer reserves every slot it spans", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    local named, gen = {}, nil
+    local orig = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g) named[#named + 1] = g return orig(g) end
+    local log = Companion(ns, 10, StateAnswerer(ns, 3), function(slot)
+        gen = slot
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(3, QUEUE_TRACKS), 3)
+    end)
+    ns.Link.Reader.Expect = orig
+    assertEqual(#log.queue, 1, "one queue request")
+    assertEqual(#ns.State.Get().queue, 2, "all chunks applied")
+    for _, g in ipairs(named) do
+        assertEqual(g > gen and g < gen + 3, false, "slot " .. g .. " lies inside the span " ..
+            gen .. ".." .. (gen + 2))
+    end
+    ns.Link.Session.Stop()
+end)
+
+test("a queue answer, even a stale one, keeps the link from going stale", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    -- Heartbeats go unanswered; only queue requests are, with an old revision.
+    Companion(ns, 20, function() end, function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(2, QUEUE_TRACKS))
+    end)
+    assertEqual(ns.State.Get().connected, true, "still linked after 20 s")
+    assertEqual(ns.State.Get().queueHeldRev, 0, "and the stale list was not applied")
+    ns.Link.Session.Stop()
+end)
+
+test("losing the companion clears the queue and its revisions", function()
+    local ns, tab = QueueSession(3)
+    tab.visible = true
+    Companion(ns, 8, StateAnswerer(ns, 3), function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(3, QUEUE_TRACKS))
+    end)
+    assertEqual(#ns.State.Get().queue, 2, "precondition: rows held")
+    Step(20) -- nobody answers: stale after 15 s
+    local s = ns.State.Get()
+    assertEqual(s.connected, false, "stale")
+    assertEqual(#s.queue, 0, "rows gone")
+    assertEqual(s.queueRev, 0, "queueRev reset")
+    assertEqual(s.queueHeldRev, 0, "queueHeldRev reset")
+    ns.Link.Session.Stop()
+end)

@@ -48,7 +48,7 @@ L.WOWIFY_UI_REASON_NO_PREV = "This source doesn't support skipping back."
 L.WOWIFY_UI_REASON_NO_SEEK = "This source doesn't support seeking."
 L.WOWIFY_UI_REASON_NO_SHUFFLE = "This source doesn't support shuffle."
 L.WOWIFY_UI_REASON_NO_REPEAT = "This source doesn't support repeat."
-L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify to like tracks."
+L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify in the companion app to like tracks"
 
 -- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
 -- accepted design's tab strip exactly (Lyrics, Playlists, Search, Queue, Zones).
@@ -64,7 +64,8 @@ L.WOWIFY_PANE_LIST_EMPTY_DEFAULT = "Nothing here yet."
 
 -- UI/Player.lua's concrete tab panes.
 L.WOWIFY_PANE_PLAYLISTS_EMPTY = "No playlists yet. Connect a source to see yours here."
-L.WOWIFY_PANE_QUEUE_EMPTY = "Nothing queued."
+L.WOWIFY_PANE_QUEUE_EMPTY = "Nothing queued"
+L.WOWIFY_PANE_QUEUE_NO_SOURCE = "Connect Spotify in the companion app to see the queue"
 L.WOWIFY_PANE_SEARCH_EMPTY = "Search is coming with the companion -- not available yet."
 L.WOWIFY_PANE_ZONES_EMPTY = "Zone rules are coming with the companion -- not available yet."
 L.WOWIFY_PANE_LIST_TRACK_COUNT = "%d songs" -- playlist row's right-hand column, %d = trackCount

@@ -66,6 +66,13 @@ local _, ns = ...
 --     from a stale positionAt and leap by the length of the pause). Since
 --     position is required always, a message without it is rejected either way.
 --
+-- A QUEUE message (frame msgType MSG_QUEUE) is chunked and reassembled the same
+-- way; its body is decoded by Protocol.DecodeQueue. Its answer is applied only
+-- when its revision is the one the last state announced (state.queueRev): the
+-- queue may have changed since it was asked for, and a stale list must not
+-- replace a newer one. Rows are stored as { title, artist, duration } with the
+-- duration in seconds, the one shape the Queue pane (and the demo) uses.
+--
 -- Rejection reasons are developer diagnostics, not user-visible text, so they
 -- do not go through ns.L.
 
@@ -195,6 +202,16 @@ function Ingest.Apply(bytes, askedAt)
         return false, "missing position"
     end
     patch.connected = true
+    -- A state that says there is no queue source (revision 0) also drops rows
+    -- held from an earlier one, so a closed Spotify does not leave a stale
+    -- list. Only when something is held: the queue table is always replaced
+    -- on Set, and a pane repaint per state would be wasted.
+    if patch.queueRev == 0 then
+        local held = ns.State.Get()
+        if #held.queue > 0 or held.queueHeldRev ~= 0 then
+            patch.queue, patch.queueHeldRev = {}, 0
+        end
+    end
     -- ours, never the payload's: when the request was shown, bounded to the
     -- last 5 s and never in the future.
     local now = GetTime()
@@ -204,6 +221,19 @@ function Ingest.Apply(bytes, askedAt)
     end
     patch.positionAt = stamp
     Ingest.Commit(patch)
+    return true
+end
+
+-- Applies a reassembled MSG_QUEUE body. Returns true, or false and a reason.
+function Ingest.ApplyQueue(bytes)
+    local rev, tracks = ns.Link.Protocol.DecodeQueue(bytes)
+    if not rev then return false, tracks end -- on failure the second return is the reason
+    if rev ~= ns.State.Get().queueRev then return false, "stale queue" end
+    local rows = {}
+    for i, t in ipairs(tracks) do
+        rows[i] = { title = t.title, artist = t.artist, duration = t.durationMs / 1000 }
+    end
+    Ingest.Commit({ queue = rows, queueHeldRev = rev })
     return true
 end
 
@@ -221,13 +251,14 @@ end
 -- chunk's is used (see TIMING INVARIANTS).
 function Ingest.OnFrame(frame, askedAt)
     local P = ns.Link.Protocol
-    if type(frame) ~= "table" or frame.msgType ~= P.MSG_STATE then
-        return false, "not a state frame"
+    if type(frame) ~= "table" or (frame.msgType ~= P.MSG_STATE and frame.msgType ~= P.MSG_QUEUE) then
+        return false, "not a state or queue frame"
     end
     local a = assembling
     if frame.index == 0 then
-        a = { seq = frame.seq, count = frame.count, nextIndex = 0, bytes = {}, askedAt = askedAt }
-    elseif not a or a.seq ~= frame.seq or a.count ~= frame.count then
+        a = { seq = frame.seq, count = frame.count, nextIndex = 0, bytes = {}, askedAt = askedAt,
+            msgType = frame.msgType }
+    elseif not a or a.seq ~= frame.seq or a.count ~= frame.count or a.msgType ~= frame.msgType then
         assembling = nil
         return false, "chunk without start"
     end
@@ -250,6 +281,7 @@ function Ingest.OnFrame(frame, askedAt)
         return nil, "pending"
     end
     assembling = nil
+    if a.msgType == P.MSG_QUEUE then return Ingest.ApplyQueue(out) end
     return Ingest.Apply(out, a.askedAt)
 end
 
