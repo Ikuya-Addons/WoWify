@@ -75,7 +75,6 @@ Go:
 - Go 1.26, `GOOS=windows`, `CGO_ENABLED=0`. No native DLL ships with the companion: the only
   non-stdlib native calls are Win32 screen capture (`user32`/`gdi32`) and WinRT for the Windows
   media session, both loaded via `syscall`/`golang.org/x/sys/windows`.
-- Secrets are DPAPI-encrypted in `%APPDATA%\WoWify\config.json`.
 - The companion only ever reads pixels from the WoW window region and writes files under its own
   AddOns folder and `%APPDATA%\WoWify`.
 - The default log holds rare events only (start, stop, link, errors). Per-request diagnostic
@@ -97,6 +96,7 @@ Go:
 luacheck addon tests --config .luacheckrc
 powershell -NoProfile -File tools/test.ps1
 cd companion && go vet ./... && go test ./...
+cd companion && golangci-lint run ./...
 cd companion && go build -ldflags "-s -w -H=windowsgui" -o dist/wowify-companion.exe ./cmd/wowify-companion
 ```
 

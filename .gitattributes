@@ -1,0 +1,2 @@
+# Go sources are LF everywhere, so gofmt agrees on every machine.
+*.go text eol=lf

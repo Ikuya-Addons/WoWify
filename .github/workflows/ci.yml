@@ -14,6 +14,10 @@ jobs:
           go-version-file: companion/go.mod
       - run: cd companion && go vet ./...
       - run: cd companion && go test ./...
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+          working-directory: companion
 
   lua:
     runs-on: ubuntu-latest

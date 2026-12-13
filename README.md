@@ -11,8 +11,8 @@ such as a browser tab or another music player.
 
 ## What you get
 
-- A player window in game with the track title, artist, album, and a progress bar that follows
-  the music.
+- A player window in game with the track title, artist, album, cover art, and a progress bar
+  that follows the music.
 - Play, pause, next, previous, seek, shuffle and repeat, from inside the game.
 - Three layouts (compact, standard, expanded), a size slider, and a choice of themes. The default
   look is built to sit beside the game's own windows.
@@ -78,6 +78,7 @@ app, and afterwards a notification tells you whether to `/reload` or restart the
 - Check that the companion is running: look for the WoWify icon in the Windows tray, including
   the hidden-icons area. Hover it to see what it is waiting for.
 - If the tray says it is waiting for the addon, type `/reload` in game.
+- If cover art does not show after a first install or an update, type `/reload` once.
 - If the tray says the addon was not found, the companion could not locate your game folder.
 - The companion reads the bottom-left corner of the game window. If another window covers that
   corner, the link pauses until it is uncovered.
