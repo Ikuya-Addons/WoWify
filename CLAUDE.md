@@ -80,7 +80,7 @@ Go:
   loads nothing remote. No DLL ships.
 - Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
-  during an update the companion's own exe and temporary files beside it.
+  during an update the companion's own exe and a `.old` copy beside it.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,

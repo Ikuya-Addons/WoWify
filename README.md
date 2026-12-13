@@ -52,7 +52,7 @@ your game folder and offers an `Install addon` button. Once the game is open, th
 happens by itself. After that it lives in the tray; open the window again from the tray icon.
 Open the player in game with `/wowify`.
 
-The window is drawn by the Microsoft Edge WebView2 Runtime, which ships with Windows 10 and 11.
+The window is drawn by the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already have.
 The link to the game works without it.
 
 | Command | What it does |
