@@ -45,7 +45,8 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,media,protocol,tray,ui,update,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,media,protocol,spicetify,tray,ui,update,version,wow}
+spicetify/           optional Spicetify extension (one plain JavaScript file) and its tests
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
 .github/workflows/   CI and release builds
@@ -81,9 +82,15 @@ Go:
   lines are opt-in (`-trace`).
 - The settings window is a WebView2 page served from embedded assets. It opens no local port and
   loads nothing remote. No DLL ships.
+- The only listener the companion ever opens is the optional Spicetify link: `127.0.0.1` only,
+  origin-checked, paired, and off until the user turns it on.
+- `spicetify/wowify.js` is the extension's source; the companion embeds a copy that
+  `tools/sync-extension.ps1` refreshes and a Go test compares.
 - Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
-  during an update the companion's own exe and a `.old` copy beside it.
+  during an update the companion's own exe and a `.old` copy beside it. When the user installs
+  the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
+  folder.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
@@ -97,6 +104,7 @@ luacheck addon tests --config .luacheckrc
 powershell -NoProfile -File tools/test.ps1
 cd companion && go vet ./... && go test ./...
 cd companion && golangci-lint run ./...
+node --test "spicetify/*.test.js"
 cd companion && go build -ldflags "-s -w -H=windowsgui" -o dist/wowify-companion.exe ./cmd/wowify-companion
 ```
 

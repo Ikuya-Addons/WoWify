@@ -65,6 +65,29 @@ The link to the game works without it.
 
 More options, including themes, are in the game's Options under AddOns, WoWify.
 
+## Spotify extras through Spicetify (optional)
+
+WoWify works without this. If you already use [Spicetify](https://spicetify.app), a small
+extension lets the companion do two things Windows does not offer for Spotify: the like button,
+and the list of upcoming tracks in the Queue tab. It also makes shuffle and repeat reliable.
+
+Spicetify modifies the Spotify app, which Spotify's terms do not allow. Whether to use it is
+your decision; WoWify never requires it.
+
+1. In the companion window, under Spotify, turn on "Connect to Spotify through Spicetify" and
+   press Install. The companion copies one file, `wowify.js`, into Spicetify's `Extensions`
+   folder.
+2. Run the two commands the window shows (`spicetify config extensions wowify.js`, then
+   `spicetify apply`). Spotify restarts.
+3. In Spotify, open your profile menu, choose WoWify, and type the code the companion window
+   shows. This is needed once.
+
+The extension talks only to the companion on your own PC and sends nothing anywhere else. Other
+Spicetify extensions run inside the same Spotify app and could do whatever this one can.
+
+To remove it, press Remove extension in the companion window and run the commands it shows, or
+turn the switch off to stop using it.
+
 ## Updates
 
 The companion checks for an update when it starts and then once a day. Each check is one
@@ -86,7 +109,8 @@ app, and afterwards a notification tells you whether to `/reload` or restart the
 ## Privacy
 
 WoWify has no accounts and collects nothing. The companion itself only contacts GitHub, to look
-for and download updates. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
+for and download updates. The optional Spicetify link is a connection between two programs on
+your own PC and is off unless you turn it on. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
 with Windows. The companion keeps a small settings file and a log
 on your own PC, under `%APPDATA%\WoWify`.
 

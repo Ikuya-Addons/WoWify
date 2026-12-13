@@ -19,6 +19,15 @@ jobs:
           version: v2.16.0
           working-directory: companion
 
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "spicetify/*.test.js"
+
   lua:
     runs-on: ubuntu-latest
     steps:
