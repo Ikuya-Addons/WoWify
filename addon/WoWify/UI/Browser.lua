@@ -58,6 +58,18 @@ function Browser.Side(playerLeft, playerRight, screenWidth, windowWidth, gap)
     return "RIGHT"
 end
 
+-- Browser.Edge(playerTop, windowHeight) -> "TOP" | "BOTTOM"
+--
+-- Which edge of the player the window lines up with: its top, hanging down
+-- from there, unless that would run off the bottom of the screen; then its
+-- bottom, growing upward. `playerTop` is measured from the screen's bottom.
+function Browser.Edge(playerTop, windowHeight)
+    if type(playerTop) ~= "number" or type(windowHeight) ~= "number" then
+        return "TOP"
+    end
+    return playerTop - windowHeight >= 0 and "TOP" or "BOTTOM"
+end
+
 -- "%d songs"/"%d song" picked by count: a bare "%d songs" read as "1 songs"
 -- for a single-song playlist.
 function Browser.FormatTrackCount(count)
@@ -348,18 +360,19 @@ local function Host()
 end
 
 -- Puts the window on `side` of the player, a theme-spacing gap away.
-local function Anchor(which)
+local function Anchor(which, edge)
     local host = Host()
     if not (window and host) then
         return
     end
     side = which
+    edge = edge or "TOP"
     local gap = ns.Themes.Current().spacing
     window:ClearAllPoints()
     if which == "LEFT" then
-        window:SetPoint("TOPRIGHT", host, "TOPLEFT", -gap, 0)
+        window:SetPoint(edge .. "RIGHT", host, edge .. "LEFT", -gap, 0)
     else
-        window:SetPoint("TOPLEFT", host, "TOPRIGHT", gap, 0)
+        window:SetPoint(edge .. "LEFT", host, edge .. "RIGHT", gap, 0)
     end
 end
 
@@ -378,7 +391,8 @@ function Browser.Reposition()
     if type(screen) == "number" and type(uiScale) == "number" and type(hostScale) == "number" and hostScale > 0 then
         screen = screen * uiScale / hostScale
     end
-    Anchor(Browser.Side(left, right, screen, WINDOW_WIDTH, ns.Themes.Current().spacing))
+    Anchor(Browser.Side(left, right, screen, WINDOW_WIDTH, ns.Themes.Current().spacing),
+        Browser.Edge(host:GetTop(), WINDOW_HEIGHT))
 end
 
 local function RefreshPlayerTabs()

@@ -28,6 +28,7 @@ UI\Widgets.lua
 UI\Player.lua
 UI\Tabs.lua
 UI\Panes\List.lua
+UI\Browser.lua
 UI\Panes\Lyrics.lua
 UI\QuickMenu.lua
 Settings.lua
