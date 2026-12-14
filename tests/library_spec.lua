@@ -320,12 +320,12 @@ test("the first row without an answer starts the range, answered rows are skippe
     assertEqual(Next(ns, L, 102).offset, 3, "the next ask starts after the answered rows")
 end)
 
-test("covers are asked at most once every two seconds", function()
+test("covers are asked at most once a second", function()
     local ns, L = Fresh()
     Loaded(ns, 3)
     L.MarkAsked(100, Next(ns, L, 100))
-    assertEqual(Next(ns, L, 101.9), nil, "too soon")
-    assertEqual(Next(ns, L, 102).kind, P.LIST_COVERS, "after two seconds")
+    assertEqual(Next(ns, L, 100.9), nil, "too soon")
+    assertEqual(Next(ns, L, 101).kind, P.LIST_COVERS, "after a second")
 end)
 
 test("a non-zero number is final and a replaced rows table carries it", function()
@@ -416,7 +416,7 @@ test("covers and pages take turns when both are due", function()
     assertEqual(Next(ns, L, 106).kind, P.LIST_INDEX, "and the page again")
 end)
 
-test("a none or failed covers answer keeps the index and is tried again after two seconds", function()
+test("a none or failed covers answer keeps the index and is tried again after a second", function()
     for _, status in ipairs({ P.LIST_NONE, P.LIST_FAILED, P.LIST_LOADING }) do
         local ns, L = Fresh()
         Loaded(ns, 3)
@@ -425,8 +425,8 @@ test("a none or failed covers answer keeps the index and is tried again after tw
         assertEqual(L.Apply(CoversList(3, 0, 0, nil, status)), true, "applied")
         assertEqual(ns.State.Get().library, library, "index kept")
         assertEqual(L.View(ns.State.Get()).mode, "index", "still the index")
-        assertEqual(Next(ns, L, 101), nil, "not before two seconds")
-        assertEqual(Next(ns, L, 102).kind, P.LIST_COVERS, "then again")
+        assertEqual(Next(ns, L, 100.9), nil, "not before a second")
+        assertEqual(Next(ns, L, 101).kind, P.LIST_COVERS, "then again")
     end
 end)
 

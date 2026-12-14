@@ -33,7 +33,7 @@ local LOOK_AHEAD = 40
 -- are asked about, at most one covers request per COVER_ASK_SECONDS, taking
 -- turns with the index pages. A 0 answered while the companion is still
 -- fetching (the answer's total is not 0) is not final and is asked again.
-local COVER_ASK_SECONDS = 2
+local COVER_ASK_SECONDS = 1
 local COVER_LOOK_AHEAD = 6 -- rows past the last visible one that are worth a cover
 
 local asked          -- the request last shown: { kind, rev, item, offset, at }
