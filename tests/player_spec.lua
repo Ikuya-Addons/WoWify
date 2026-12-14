@@ -428,6 +428,11 @@ test("IsQueueTabVisible is false before the player has been built", function()
     assertEqual(Player.IsQueueTabVisible(), false)
 end)
 
+test("IsPlaylistsTabVisible is false before the player has been built", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.IsPlaylistsTabVisible(), false)
+end)
+
 test("NextRepeatMode cycles off -> all -> one -> off", function()
     local Player = FreshPlayer()
     assertEqual(Player.NextRepeatMode("off"), "all")

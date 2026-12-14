@@ -66,6 +66,83 @@ function List.QueuePaneState(state, fixtureRunning)
     return "empty"
 end
 
+-- ns.Panes.List.PlaylistsPaneState(state, fixtureRunning) -> "library" | "demo" | "noSource"
+--
+-- Pure: what the Playlists tab shows. The browsable library once the companion
+-- announces one (libraryRev > 0); the demo's own playlist rows while the demo
+-- runs without a library; otherwise the greyed "connect Spotify" reason.
+function List.PlaylistsPaneState(state, fixtureRunning)
+    state = state or {}
+    if (state.libraryRev or 0) > 0 then
+        return "library"
+    end
+    if fixtureRunning then
+        return "demo"
+    end
+    return "noSource"
+end
+
+-- ns.Panes.List.BuildLibraryRows(view, protocol) -> display rows
+--
+-- Pure: turns a Library.View result into the rows the pane draws.
+--   { type = "header", kind }                         non-clickable section title
+--   { type = "index", item, kind, name, sub, count }  one library row; `item` is
+--                                                      its 0-based library number
+--   { type = "track", track, title, artist, duration } `track` is 0-based
+--   { type = "loading" } / { type = "failed" }        non-clickable status rows
+-- Headers sit before the first row of the recent, playlist and album kinds
+-- (Liked Songs has none) and never shift a row's `item`. `protocol` is
+-- ns.Link.Protocol (a parameter so the spec needs no namespace).
+function List.BuildLibraryRows(view, protocol)
+    local out = {}
+    if type(view) ~= "table" or view.mode == "none" then
+        return out
+    end
+    local rows = view.rows or {}
+    if view.mode == "detail" then
+        for i = 1, #rows do
+            local r = rows[i]
+            out[#out + 1] = { type = "track", track = i - 1, title = r.title,
+                artist = r.artist, duration = r.duration }
+        end
+    else
+        local headed = {}
+        for i = 1, #rows do
+            local r = rows[i]
+            local kind = r.kind
+            if (kind == protocol.ROW_RECENT or kind == protocol.ROW_PLAYLIST
+                or kind == protocol.ROW_ALBUM) and not headed[kind] then
+                headed[kind] = true
+                out[#out + 1] = { type = "header", kind = kind }
+            end
+            out[#out + 1] = { type = "index", item = i - 1, kind = kind, name = r.name,
+                sub = r.sub, count = r.count }
+        end
+    end
+    if view.failed then
+        out[#out + 1] = { type = "failed" }
+    elseif view.loading or (view.total or 0) > #rows then
+        out[#out + 1] = { type = "loading" }
+    end
+    return out
+end
+
+-- ns.Panes.List.LoadedRowsUpTo(display, index) -> n
+--
+-- Pure: how many library rows (index or track rows, not headers or status
+-- rows) lie at or before display position `index`. The library counts its
+-- rows without the headers, so the pane converts before reporting.
+function List.LoadedRowsUpTo(display, index)
+    local n = 0
+    for i = 1, math.min(index or 0, #display) do
+        local t = display[i].type
+        if t == "index" or t == "track" then
+            n = n + 1
+        end
+    end
+    return n
+end
+
 -- ns.Panes.List.ShouldRebuild(lastData, newData, force) -> bool
 --
 -- Review fix (post-first-pass): Refresh() used to rebuild the whole
@@ -170,6 +247,17 @@ local ROW_HOVER_INSET = 0
 --   emptyText    shown, centred, instead of the list when getData()
 --                yields zero rows. Defaults to a generic placeholder;
 --                every caller supplies its own (Player.lua).
+--   isClickable(data) -> bool, optional. A row it rejects gets no hover
+--                highlight. Without it every row highlights.
+--   getViewKey() -> value, optional. When it changes between refreshes the
+--                list starts at the top; otherwise a refresh keeps the scroll
+--                position.
+--   onLastVisible(index, data), optional. The 1-based position of the last row
+--                on screen (and the data array), after a scroll and after each
+--                refresh. Without a way to read the visible range it is the
+--                last row of the list, so a caller that pages still proceeds.
+--   header = { height, build(strip), update(strip), isShown() }, optional. A
+--                strip above the list, built once and shown while isShown().
 function List.Create(parent, opts)
     opts = opts or {}
     local rowHeight = opts.rowHeight or ROW_HEIGHT_DEFAULT
@@ -178,6 +266,10 @@ function List.Create(parent, opts)
     local onClick = opts.onClick
     local emptyText = opts.emptyText or ns.L.WOWIFY_PANE_LIST_EMPTY_DEFAULT
     local getEmptyText = opts.getEmptyText
+    local isClickable = opts.isClickable
+    local getViewKey = opts.getViewKey
+    local onLastVisible = opts.onLastVisible
+    local header = opts.header
 
     local frame = CreateFrame("Frame", nil, parent)
 
@@ -188,10 +280,31 @@ function List.Create(parent, opts)
     frame.ScrollBox = CreateFrame("Frame", nil, frame, "WowScrollBoxList")
     frame.ScrollBar = CreateFrame("EventFrame", nil, frame, "MinimalScrollBar")
 
-    frame.ScrollBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    frame.ScrollBox:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -SCROLLBAR_GUTTER, 0)
-    frame.ScrollBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    frame.ScrollBar:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    -- Places the list under the header strip while the strip is shown.
+    local function Layout(top)
+        frame.ScrollBox:ClearAllPoints()
+        frame.ScrollBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -top)
+        frame.ScrollBox:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -SCROLLBAR_GUTTER, 0)
+        frame.ScrollBar:ClearAllPoints()
+        frame.ScrollBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -top)
+        frame.ScrollBar:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+        if frame.Empty then
+            frame.Empty:ClearAllPoints()
+            frame.Empty:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -top)
+            frame.Empty:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+        end
+    end
+    Layout(0)
+
+    if header then
+        frame.Header = CreateFrame("Frame", nil, frame)
+        frame.Header:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+        frame.Header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+        frame.Header:SetHeight(header.height)
+        frame.Header:Hide()
+        header.build(frame.Header)
+    end
+    local headerShown = false
 
     local view = CreateScrollBoxListLinearView()
     view:SetElementExtent(rowHeight)
@@ -211,7 +324,9 @@ function List.Create(parent, opts)
                 button.Hover:SetPoint("BOTTOMRIGHT", -ROW_HOVER_INSET, ROW_HOVER_INSET)
                 button.Hover:Hide()
                 button:SetScript("OnEnter", function(self)
-                    self.Hover:Show()
+                    if self.hoverEnabled ~= false then
+                        self.Hover:Show()
+                    end
                 end)
                 button:SetScript("OnLeave", function(self)
                     self.Hover:Hide()
@@ -234,6 +349,11 @@ function List.Create(parent, opts)
             end)
         end
 
+        button.hoverEnabled = (not isClickable) or isClickable(elementData.data) or false
+        if not button.hoverEnabled then
+            button.Hover:Hide()
+        end
+
         local theme = ns.Themes.Current()
         button.Hover:SetColorTexture(
             theme.buttonBg.from.r, theme.buttonBg.from.g, theme.buttonBg.from.b, theme.buttonBg.from.a)
@@ -250,6 +370,38 @@ function List.Create(parent, opts)
     end)
 
     ScrollUtil.InitScrollBoxListWithScrollBar(frame.ScrollBox, frame.ScrollBar, view)
+
+    local lastData
+    local lastViewKey
+
+    -- Tells the caller which row is last on screen.
+    local function ReportVisible()
+        if not onLastVisible or type(lastData) ~= "table" then
+            return
+        end
+        local last
+        -- UNVERIFIED: ScrollBoxListMixin:GetDataIndexEnd() (index of the last
+        -- data element in the visible range); guarded, so the fallback below
+        -- is used if it is absent or errors.
+        local getEnd = frame.ScrollBox.GetDataIndexEnd
+        if type(getEnd) == "function" then
+            local ok, value = pcall(getEnd, frame.ScrollBox)
+            if ok and type(value) == "number" and value > 0 then
+                last = value
+            end
+        end
+        onLastVisible(last or #lastData, lastData)
+    end
+
+    -- UNVERIFIED: ScrollBoxListMixin.Event.OnDataRangeChanged (fires when the
+    -- visible range changes) and ScrollBox:RegisterCallback; guarded so the
+    -- tab still lists rows without them.
+    local mixin = _G.ScrollBoxListMixin
+    local rangeEvent = type(mixin) == "table" and type(mixin.Event) == "table"
+        and mixin.Event.OnDataRangeChanged or nil
+    if rangeEvent and type(frame.ScrollBox.RegisterCallback) == "function" then
+        pcall(frame.ScrollBox.RegisterCallback, frame.ScrollBox, rangeEvent, ReportVisible, frame)
+    end
 
     frame.Empty = ns.Widgets.CreateLabel(frame, "muted")
     frame.Empty:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
@@ -270,7 +422,6 @@ function List.Create(parent, opts)
     -- tab was left open while a track played. `lastData` is deliberately
     -- a plain upvalue, not a field on `frame` -- nothing outside this
     -- closure needs it.
-    local lastData
     local shownEmptyText = emptyText
 
     function frame:Refresh(force)
@@ -283,11 +434,25 @@ function List.Create(parent, opts)
                 frame.Empty:SetText(text)
             end
         end
+        if header then
+            local want = header.isShown() and true or false
+            if want ~= headerShown then
+                headerShown = want
+                frame.Header:SetShown(want)
+                Layout(want and header.height or 0)
+            end
+            if want then
+                header.update(frame.Header)
+            end
+        end
         local data = getData() or {}
         if not List.ShouldRebuild(lastData, data, force) then
             return
         end
         lastData = data
+        local viewKey = getViewKey and getViewKey() or nil
+        local keepScroll = viewKey == lastViewKey
+        lastViewKey = viewKey
 
         local count, isEmpty = List.RowCount(data)
 
@@ -304,7 +469,13 @@ function List.Create(parent, opts)
             -- unrelated State change (e.g. the fixture's queue rotating)
             -- should not fling the user back to the top of a list they
             -- were scrolled through.
-            frame.ScrollBox:SetDataProvider(provider, true)
+            frame.ScrollBox:SetDataProvider(provider, keepScroll)
+        end
+        if isEmpty then
+            -- Nothing on screen: the last row is the (absent) end of the list.
+            if onLastVisible then onLastVisible(0, data) end
+        else
+            ReportVisible()
         end
     end
 

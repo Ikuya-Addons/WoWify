@@ -1074,6 +1074,190 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     button.ArtistText:SetText(Player.QueueRowDetail(data))
 end
 
+-- The right-hand text of an index row: an album's artist, otherwise the song
+-- count when the library knows it.
+local function IndexRowDetail(data)
+    local P = ns.Link and ns.Link.Protocol
+    local isAlbum = P ~= nil and data.kind == P.ROW_ALBUM
+    if not isAlbum and (data.count or 0) > 0 then
+        return FormatTrackCount(data.count)
+    end
+    if (isAlbum or (data.count or 0) == 0) and data.sub and data.sub ~= "" then
+        return data.sub
+    end
+    return ""
+end
+
+local function HeaderText(kind)
+    local P = ns.Link.Protocol
+    if kind == P.ROW_RECENT then return ns.L.WOWIFY_PANE_PLAYLISTS_RECENT end
+    if kind == P.ROW_ALBUM then return ns.L.WOWIFY_PANE_PLAYLISTS_ALBUMS end
+    return ns.L.WOWIFY_PANE_PLAYLISTS_PLAYLISTS
+end
+
+-- Shows or hides the two font strings a renderer owns, if it has made them.
+local function SetPairShown(first, second, shown)
+    if first then first:SetShown(shown) end
+    if second then second:SetShown(shown) end
+end
+
+-- One row of the Playlists tab. `data` is a display row from
+-- ns.Panes.List.BuildLibraryRows, or (demo, no library) one of the fixture's
+-- { name, trackCount } playlists. Row buttons are shared between row kinds and
+-- between panes, so every bind shows the font strings it uses and hides the
+-- other renderers' ones.
+local function RenderPlaylistsRow(button, data, index, isFirstBind)
+    if not data or not data.type then
+        SetPairShown(button.TitleText, button.ArtistText, false)
+        RenderPlaylistRow(button, data, index, true)
+        return
+    end
+    if not button.NameText then
+        RenderPlaylistRow(button, nil, index, true)
+    end
+    local theme = ns.Themes.Current()
+    if data.type == "track" then
+        if not button.TitleText then
+            RenderQueueRow(button, nil, index, true)
+        end
+        SetPairShown(button.NameText, button.CountText, false)
+        RenderQueueRow(button, data, index, true)
+        return
+    end
+    SetPairShown(button.TitleText, button.ArtistText, false)
+    SetPairShown(button.NameText, button.CountText, true)
+    local name, detail, color
+    if data.type == "index" then
+        name, detail, color = data.name or "", IndexRowDetail(data), theme.textBody
+    elseif data.type == "header" then
+        name, detail, color = HeaderText(data.kind), "", theme.textMuted
+    elseif data.type == "loading" then
+        name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_LOADING, "", theme.textMuted
+    else
+        name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_FAILED, "", theme.textMuted
+    end
+    button.NameText:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    button.NameText:SetTextColor(color.r, color.g, color.b, color.a)
+    button.CountText:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+    button.CountText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
+    button.NameText:SetText(name)
+    button.CountText:SetText(detail)
+end
+
+local function IsLibraryRowClickable(data)
+    return data ~= nil and (data.type == "index" or data.type == "track")
+end
+
+-- Display rows for the current library view. The pane repaints on a new table,
+-- so the same one is handed back until the view really changes.
+local libraryCache = {}
+local EMPTY_ROWS = {}
+
+local function PlaylistsData()
+    local state = ns.State.Get()
+    local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
+    local kind = ns.Panes.List.PlaylistsPaneState(state, fixtureRunning)
+    if kind == "noSource" then
+        return EMPTY_ROWS
+    end
+    if kind == "demo" then
+        return state.playlists
+    end
+    local view = ns.Link.Library.View(state)
+    local c = libraryCache
+    if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows
+        or c.loading ~= view.loading or c.failed ~= view.failed or c.total ~= view.total then
+        c.mode, c.source, c.loading, c.failed, c.total = view.mode, view.rows, view.loading, view.failed, view.total
+        c.rows = ns.Panes.List.BuildLibraryRows(view, ns.Link.Protocol)
+    end
+    return c.rows
+end
+
+-- True while the library's list is open on screen.
+local function PlaylistsDetailShown()
+    local state = ns.State.Get()
+    return (state.libraryRev or 0) > 0 and state.openList ~= nil
+end
+
+local function PlaylistsEmptyText()
+    local state = ns.State.Get()
+    local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
+    local kind = ns.Panes.List.PlaylistsPaneState(state, fixtureRunning)
+    if kind == "noSource" then
+        return ns.L.WOWIFY_PANE_PLAYLISTS_NO_SOURCE
+    end
+    if kind == "library" and state.openList ~= nil then
+        return ns.L.WOWIFY_PANE_PLAYLISTS_LIST_EMPTY
+    end
+    return ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY
+end
+
+local function OnPlaylistsRowClick(data)
+    if not IsLibraryRowClickable(data) then
+        return
+    end
+    if data.type == "index" then
+        ns.Link.Library.Open(data.item)
+    else
+        local open = ns.State.Get().openList
+        if open then
+            ns.Link.Controls.PlayList(open.item, data.track)
+        end
+    end
+end
+
+-- The list's header strip: back button, the list's name, Play button.
+local PLAYLISTS_HEADER_HEIGHT = 28
+local PLAYLISTS_PLAY_WIDTH = 52
+local PLAYLISTS_SCROLLBAR_GUTTER = 18 -- matches the list pane, so Play clears the scroll bar
+local PLAYLISTS_HEADER_GAP = 6
+
+local function BuildPlaylistsHeader(strip)
+    strip.Back = ns.Widgets.CreateIconButton(strip, {
+        icon = { glyph = "<" },
+        onClick = function() ns.Link.Library.Back() end,
+    })
+    strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
+    strip.Play = ns.Widgets.CreateIconButton(strip, {
+        icon = { glyph = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY },
+        onClick = function()
+            local open = ns.State.Get().openList
+            if open then
+                ns.Link.Controls.PlayList(open.item, nil)
+            end
+        end,
+    })
+    strip.Play:SetWidth(PLAYLISTS_PLAY_WIDTH)
+    strip.Play:SetPoint("RIGHT", strip, "RIGHT", -PLAYLISTS_SCROLLBAR_GUTTER, 0)
+    strip.Name = ns.Widgets.CreateLabel(strip, "body")
+    strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", PLAYLISTS_HEADER_GAP, 0)
+    strip.Name:SetPoint("RIGHT", strip.Play, "LEFT", -PLAYLISTS_HEADER_GAP, 0)
+    strip.Name:SetHeight(PLAYLISTS_HEADER_HEIGHT)
+end
+
+local function UpdatePlaylistsHeader(strip)
+    local open = ns.State.Get().openList
+    local name = open and open.name or ""
+    if strip.shownName ~= name then
+        strip.shownName = name
+        strip.Name:SetText(name)
+    end
+end
+
+-- Passes the last library row on screen to the library, which decides whether
+-- another page is wanted.
+local function OnPlaylistsLastVisible(index, data)
+    if (ns.State.Get().libraryRev or 0) == 0 then
+        return
+    end
+    ns.Link.Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
+end
+
+local function PlaylistsViewKey()
+    local open = ns.State.Get().openList
+    return open and open.item or "index"
+end
+
 -- A tab whose feature does not exist yet (Search, Zones -- both need a
 -- companion feature that does not exist yet): one centred,
 -- wrapped, explanatory label, built through ns.Widgets' own documented
@@ -1110,9 +1294,20 @@ local function BuildTabSpecs()
             label = ns.L.WOWIFY_TAB_PLAYLISTS,
             build = function(parent)
                 return ns.Panes.List.Create(parent, {
-                    getData = function() return ns.State.Get().playlists end,
-                    renderRow = RenderPlaylistRow,
+                    getData = PlaylistsData,
+                    renderRow = RenderPlaylistsRow,
+                    onClick = OnPlaylistsRowClick,
+                    isClickable = IsLibraryRowClickable,
+                    getViewKey = PlaylistsViewKey,
+                    onLastVisible = OnPlaylistsLastVisible,
+                    getEmptyText = PlaylistsEmptyText,
                     emptyText = ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY,
+                    header = {
+                        height = PLAYLISTS_HEADER_HEIGHT,
+                        build = BuildPlaylistsHeader,
+                        update = UpdatePlaylistsHeader,
+                        isShown = PlaylistsDetailShown,
+                    },
                 })
             end,
         },
@@ -1454,6 +1649,12 @@ end
 function Player.IsQueueTabVisible()
     return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
         and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue"
+end
+
+-- True while the Playlists tab is on screen (same rule as the Queue tab).
+function Player.IsPlaylistsTabVisible()
+    return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
+        and tabStrip ~= nil and tabStrip:GetActiveTab() == "playlists"
 end
 
 function Player.Toggle()

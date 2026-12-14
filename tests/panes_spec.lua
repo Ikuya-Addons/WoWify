@@ -392,3 +392,82 @@ test("the queue pane state tolerates a missing snapshot", function()
     local List = FreshList()
     assertEqual(List.QueuePaneState(nil, false), "noSource")
 end)
+
+-- ============================================================================
+-- Playlists tab: pane state and display rows
+-- ============================================================================
+
+local P = { ROW_RECENT = 1, ROW_LIKED = 2, ROW_PLAYLIST = 3, ROW_ALBUM = 4 }
+
+test("the playlists pane shows the library, the demo or the greyed reason", function()
+    local List = FreshList()
+    assertEqual(List.PlaylistsPaneState({ libraryRev = 2 }, false), "library")
+    assertEqual(List.PlaylistsPaneState({ libraryRev = 2 }, true), "library", "library wins over the demo")
+    assertEqual(List.PlaylistsPaneState({ libraryRev = 0 }, true), "demo")
+    assertEqual(List.PlaylistsPaneState({ libraryRev = 0 }, false), "noSource")
+    assertEqual(List.PlaylistsPaneState(nil, false), "noSource")
+end)
+
+test("index rows get a header before the first recent, playlist and album row", function()
+    local List = FreshList()
+    local view = { mode = "index", total = 6, loading = false, failed = false, rows = {
+        { kind = P.ROW_RECENT, name = "A", sub = "", count = 3 },
+        { kind = P.ROW_RECENT, name = "B", sub = "", count = 4 },
+        { kind = P.ROW_LIKED, name = "Liked Songs", sub = "", count = 90 },
+        { kind = P.ROW_PLAYLIST, name = "C", sub = "", count = 5 },
+        { kind = P.ROW_PLAYLIST, name = "D", sub = "", count = 6 },
+        { kind = P.ROW_ALBUM, name = "E", sub = "Artist", count = 0 },
+    } }
+    local out = List.BuildLibraryRows(view, P)
+    local types = {}
+    for i, r in ipairs(out) do types[i] = r.type == "header" and ("h" .. r.kind) or tostring(r.item) end
+    assertEqual(table.concat(types, ","), "h1,0,1,2,h3,3,4,h4,5", "headers never shift the item numbers")
+    assertEqual(out[9].sub, "Artist")
+end)
+
+test("a loading or failed index ends with a status row", function()
+    local List = FreshList()
+    local rows = { { kind = P.ROW_LIKED, name = "Liked Songs", sub = "", count = 1 } }
+    local out = List.BuildLibraryRows({ mode = "index", rows = rows, total = 4, loading = true, failed = false }, P)
+    assertEqual(out[#out].type, "loading")
+    out = List.BuildLibraryRows({ mode = "index", rows = rows, total = 1, loading = false, failed = false }, P)
+    assertEqual(out[#out].type, "index", "complete index has no status row")
+    out = List.BuildLibraryRows({ mode = "index", rows = rows, total = 4, loading = false, failed = true }, P)
+    assertEqual(out[#out].type, "failed")
+    out = List.BuildLibraryRows({ mode = "index", rows = {}, total = 0, loading = true, failed = false }, P)
+    assertEqual(#out, 1)
+    assertEqual(out[1].type, "loading", "nothing loaded yet")
+end)
+
+test("detail rows carry their 0-based track number and a trailing loading row", function()
+    local List = FreshList()
+    local view = { mode = "detail", total = 3, loading = true, failed = false, name = "X", rows = {
+        { title = "T1", artist = "A1", duration = 100 },
+        { title = "T2", artist = "A2", duration = 200 },
+    } }
+    local out = List.BuildLibraryRows(view, P)
+    assertEqual(#out, 3)
+    assertEqual(out[1].type, "track")
+    assertEqual(out[1].track, 0)
+    assertEqual(out[2].track, 1)
+    assertEqual(out[2].title, "T2")
+    assertEqual(out[3].type, "loading")
+end)
+
+test("no library view gives no rows", function()
+    local List = FreshList()
+    assertEqual(#List.BuildLibraryRows({ mode = "none", rows = {} }, P), 0)
+    assertEqual(#List.BuildLibraryRows(nil, P), 0)
+end)
+
+test("LoadedRowsUpTo counts library rows, not headers or status rows", function()
+    local List = FreshList()
+    local display = { { type = "header" }, { type = "index" }, { type = "index" },
+        { type = "header" }, { type = "index" }, { type = "loading" } }
+    assertEqual(List.LoadedRowsUpTo(display, 1), 0)
+    assertEqual(List.LoadedRowsUpTo(display, 3), 2)
+    assertEqual(List.LoadedRowsUpTo(display, 5), 3)
+    assertEqual(List.LoadedRowsUpTo(display, 99), 3)
+    assertEqual(List.LoadedRowsUpTo(display, 0), 0)
+end)
+
