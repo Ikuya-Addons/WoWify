@@ -271,6 +271,14 @@ test("a row's cover is its cell of the sheet", function()
     assertEqual(table.concat({ Browser.CoverCell(nil, 4) }, " "), "0 1 0 1", "no item: the whole picture")
 end)
 
+test("the art files to load ahead are the new ones the rows name, each once", function()
+    local Browser = FreshBrowser()
+    local rows = { { art = 3 }, { art = 3 }, { art = 0 }, {}, { art = 7 }, { art = 300 }, { art = 4 } }
+    local fresh = Browser.NewArtFiles(rows, { [4] = true })
+    assertEqual(table.concat(fresh, ","), "3,7", "known, repeated, zero, none and out of range files are left out")
+    assertEqual(#Browser.NewArtFiles(nil, {}), 0, "no rows")
+end)
+
 test("the cover square is the row height less the inset on both sides", function()
     local Browser = FreshBrowser()
     assertEqual(Browser.CoverSize(40, 4), 32)

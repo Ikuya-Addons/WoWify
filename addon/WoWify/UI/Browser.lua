@@ -246,6 +246,77 @@ function Browser.CoverCell(item, side)
     return column / side, (column + 1) / side, row / side, (row + 1) / side
 end
 
+-- Browser.NewArtFiles(rows, known) -> array of art pool file numbers
+--
+-- Pure: the files named by index `rows` (their `art`) that `known` (a set keyed
+-- by file number) does not hold yet, each once, in row order. Rows without a
+-- usable number (nil, 0, out of range) name nothing.
+function Browser.NewArtFiles(rows, known)
+    local out, seen = {}, {}
+    for i = 1, type(rows) == "table" and #rows or 0 do
+        local art = type(rows[i]) == "table" and rows[i].art or nil
+        if ns.Player.ArtFilePath(art) and not known[art] and not seen[art] then
+            seen[art] = true
+            out[#out + 1] = art
+        end
+    end
+    return out
+end
+
+-- The art files the client was told to load ahead of any row needing them: one
+-- hidden 1x1 texture per file on a hidden frame of ours, so the picture is on
+-- its way from disk (and decoded) by the time a row first draws it. Built on the
+-- first file announced; the files are forgotten with the library, so this never
+-- holds more than the files of one library (the pool is 120 sheets at most).
+local artKnown = {}  -- file number -> its holder texture
+local artSpare = {}  -- holder textures not in use
+local artFrame
+
+local function ForgetArtFiles()
+    for art, texture in pairs(artKnown) do
+        texture:SetTexture(nil)
+        artSpare[#artSpare + 1] = texture
+        artKnown[art] = nil
+    end
+end
+
+local function PreloadArtFiles(rows)
+    local fresh = Browser.NewArtFiles(rows, artKnown)
+    if #fresh == 0 then return end
+    if not artFrame then
+        artFrame = CreateFrame("Frame", nil, UIParent)
+        artFrame:SetSize(1, 1)
+        artFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+        -- UNVERIFIED: that SetTexture on a texture of a hidden frame starts the
+        -- file load. If it does not, this costs nothing and the row's own
+        -- SetTexture loads the file as it did before.
+        artFrame:Hide()
+    end
+    for _, art in ipairs(fresh) do
+        local texture = table.remove(artSpare) or artFrame:CreateTexture(nil, "BACKGROUND")
+        texture:SetSize(1, 1)
+        texture:SetPoint("BOTTOMLEFT", artFrame, "BOTTOMLEFT", 0, 0)
+        texture:SetTexture(ns.Player.ArtFilePath(art))
+        artKnown[art] = texture
+    end
+end
+
+-- Follows the library in State: every file a row newly names is preloaded, and
+-- a library that goes away takes the preloaded files with it. Works with the
+-- window never built.
+local function OnLibraryChanged(_, state)
+    local library = state.library
+    if library then
+        PreloadArtFiles(library.rows)
+    else
+        ForgetArtFiles()
+    end
+end
+
+if ns.State and ns.State.Subscribe then
+    ns.State.Subscribe("library", OnLibraryChanged)
+end
+
 -- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's
 -- text. Every index row reserves the cover square (so names line up whether or
 -- not a cover is there); other rows start at the padding.
@@ -518,11 +589,19 @@ end
 
 -- Passes the last library row on screen to the library, which decides whether
 -- another page is wanted.
+local list -- the window's list pane, once built
 local function OnLastVisible(index, data)
     if (ns.State.Get().libraryRev or 0) == 0 then
         return
     end
-    ns.Link.Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
+    local Library = ns.Link.Library
+    -- How many rows the window shows at once, once the list has a height (the
+    -- covers asked for ahead of time are those of that many rows).
+    local height = list and list.ScrollBox and list.ScrollBox:GetHeight() or 0
+    if type(height) == "number" and height >= ROW_HEIGHT then
+        Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
+    end
+    Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
 end
 
 local function GetViewKey()
@@ -672,8 +751,8 @@ end
 local function RowBoxWidth(button, reserve, left)
     local width = button:GetWidth()
     if type(width) ~= "number" or width <= 0 then
-        local list = button.ownerList
-        width = list and list.ScrollBox and list.ScrollBox:GetWidth()
+        local owner = button.ownerList
+        width = owner and owner.ScrollBox and owner.ScrollBox:GetWidth()
     end
     if type(width) ~= "number" or width <= 0 then
         width = WINDOW_WIDTH - 2 * ns.Themes.Current().panelInset - SCROLLBAR_GUTTER
@@ -824,7 +903,7 @@ end
 -- The window
 -- ============================================================================
 
-local window, body, list, windowHeader
+local window, body, windowHeader
 local banner, bannerText, bannerCancel -- the pick-a-song banner above the list
 local side, edge = "RIGHT", "TOP" -- where the window sits now, kept for re-anchoring
 
