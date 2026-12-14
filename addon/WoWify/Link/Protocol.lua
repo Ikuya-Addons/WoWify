@@ -96,6 +96,46 @@ function Protocol.EncodeQueueTrack(trackId)
     return trackIdBytes({ Protocol.CMD_QUEUE_TRACK }, trackId)
 end
 
+-- volume = [id, level u8 0..100]; queue-edit = [id, op u8, queueRev u8, index
+-- u8, to u8]. Index and to are 0-based positions below MAX_QUEUE_TRACKS.
+-- Remove and jump act on index (to is 0); move takes the song at index to
+-- position to (index ~= to); clear takes neither (both 0).
+Protocol.CMD_VOLUME = 0x0C
+Protocol.CMD_QUEUE_EDIT = 0x0D
+Protocol.QUEUE_OP_REMOVE = 1
+Protocol.QUEUE_OP_JUMP = 2
+Protocol.QUEUE_OP_MOVE = 3
+Protocol.QUEUE_OP_CLEAR = 4
+Protocol.MAX_VOLUME = 100
+
+-- EncodeVolume returns the payload bytes of a CMD_VOLUME command, level
+-- rounded to a whole number and clamped to 0..100, or nil for a non-number.
+function Protocol.EncodeVolume(level)
+    if type(level) ~= "number" or level ~= level then return nil end
+    level = math.max(0, math.min(math.floor(level + 0.5), Protocol.MAX_VOLUME))
+    return { Protocol.CMD_VOLUME, level }
+end
+
+-- EncodeQueueEdit returns the payload bytes of a CMD_QUEUE_EDIT command, or
+-- nil when the arguments break the rules above or are not whole numbers.
+function Protocol.EncodeQueueEdit(op, queueRev, index, to)
+    for _, v in ipairs({ op or -1, queueRev or -1, index or -1, to or -1 }) do
+        if type(v) ~= "number" or v ~= math.floor(v) or v < 0 or v > 255 then return nil end
+    end
+    local max = Protocol.MAX_QUEUE_TRACKS
+    if index >= max or to >= max then return nil end
+    if op == Protocol.QUEUE_OP_REMOVE or op == Protocol.QUEUE_OP_JUMP then
+        if to ~= 0 then return nil end
+    elseif op == Protocol.QUEUE_OP_MOVE then
+        if index == to then return nil end
+    elseif op == Protocol.QUEUE_OP_CLEAR then
+        if index ~= 0 or to ~= 0 then return nil end
+    else
+        return nil
+    end
+    return { Protocol.CMD_QUEUE_EDIT, op, queueRev, index, to }
+end
+
 -- EncodeCommand builds a command payload as a byte array. arg is ignored for
 -- commands that carry none.
 function Protocol.EncodeCommand(id, arg)

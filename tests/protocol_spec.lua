@@ -756,3 +756,76 @@ test("golden listen: the state vector with both tags applies", function()
     for _, v in ipairs({ 0x16, 1 }) do twice[#twice + 1] = v end
     assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
 end)
+
+-- Volume and queue edit.
+test("golden queueVolume: constants and the encoders agree with the file", function()
+    local P = FreshProtocol()
+    local g = golden.queueVolume
+    assertEqual(P.CMD_VOLUME, 12, "volume")
+    assertEqual(P.CMD_QUEUE_EDIT, 13, "queue edit")
+    assertEqual(P.QUEUE_OP_REMOVE, 1, "remove")
+    assertEqual(P.QUEUE_OP_JUMP, 2, "jump")
+    assertEqual(P.QUEUE_OP_MOVE, 3, "move")
+    assertEqual(P.QUEUE_OP_CLEAR, 4, "clear")
+    assert(#g.commands >= 9, "too few command cases")
+    for _, c in ipairs(g.commands) do
+        local bytes
+        if c.id == P.CMD_VOLUME then
+            bytes = P.EncodeVolume(c.level)
+        else
+            bytes = P.EncodeQueueEdit(c.op, c.queueRev, c.index, c.to)
+        end
+        assertEqual(BytesToHex(bytes), c.hex, c.name)
+    end
+end)
+
+test("EncodeVolume rounds, clamps and refuses non-numbers", function()
+    local P = FreshProtocol()
+    assertEqual(BytesToHex(P.EncodeVolume(49.5)), "0c32", "rounds half up")
+    assertEqual(BytesToHex(P.EncodeVolume(49.4)), "0c31", "rounds down")
+    assertEqual(BytesToHex(P.EncodeVolume(-5)), "0c00", "clamps low")
+    assertEqual(BytesToHex(P.EncodeVolume(250)), "0c64", "clamps high")
+    assertEqual(P.EncodeVolume(nil), nil, "nil")
+    assertEqual(P.EncodeVolume("50"), nil, "string")
+    assertEqual(P.EncodeVolume(0 / 0), nil, "nan")
+end)
+
+test("EncodeQueueEdit refuses what the companion rejects", function()
+    local P = FreshProtocol()
+    local R, J, M, C = P.QUEUE_OP_REMOVE, P.QUEUE_OP_JUMP, P.QUEUE_OP_MOVE, P.QUEUE_OP_CLEAR
+    assertEqual(P.EncodeQueueEdit(0, 5, 3, 0), nil, "op 0")
+    assertEqual(P.EncodeQueueEdit(5, 5, 3, 0), nil, "op 5")
+    assertEqual(P.EncodeQueueEdit(R, 5, 10, 0), nil, "index 10")
+    assertEqual(P.EncodeQueueEdit(M, 5, 0, 10), nil, "to 10")
+    assertEqual(P.EncodeQueueEdit(R, 5, 3, 1), nil, "remove with a destination")
+    assertEqual(P.EncodeQueueEdit(J, 5, 3, 1), nil, "jump with a destination")
+    assertEqual(P.EncodeQueueEdit(M, 5, 3, 3), nil, "move to the same place")
+    assertEqual(P.EncodeQueueEdit(C, 5, 1, 0), nil, "clear with an index")
+    assertEqual(P.EncodeQueueEdit(C, 5, 0, 1), nil, "clear with a destination")
+    assertEqual(P.EncodeQueueEdit(R, 256, 3, 0), nil, "rev above a byte")
+    assertEqual(P.EncodeQueueEdit(R, 5, 1.5, 0), nil, "fractional index")
+    assertEqual(P.EncodeQueueEdit(R, nil, 3, 0), nil, "nil rev")
+    assertEqual(P.EncodeQueueEdit(), nil, "no arguments")
+    -- Every rejected body in the file is a Go-side rejection; the encoder can
+    -- only be checked for the same rules on the fields it takes.
+    assert(#golden.queueVolume.commandRejects >= 15, "too few reject cases")
+end)
+
+test("golden queueVolume: both flags apply, absent flags clear", function()
+    local ns = FreshIngest()
+    local g = golden.queueVolume
+    assertEqual(ns.State.Get().canVolume, nil, "starts unset")
+    local ok, reason = ns.Link.Ingest.Apply(g.stateBoth)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canVolume, true, "canVolume")
+    assertEqual(ns.State.Get().canQueueEdit, true, "canQueueEdit")
+    assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
+    ok, reason = ns.Link.Ingest.Apply(g.stateNeither)
+    assertEqual(ok, true, "plain applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canVolume, false, "canVolume cleared")
+    assertEqual(ns.State.Get().canQueueEdit, false, "canQueueEdit cleared")
+    local twice = {}
+    for i, v in ipairs(g.stateBoth) do twice[i] = v end
+    for _, v in ipairs({ 0x18, 1 }) do twice[#twice + 1] = v end
+    assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
+end)
