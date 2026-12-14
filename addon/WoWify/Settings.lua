@@ -874,6 +874,10 @@ local function RegisterAdvancedSection(subcategory)
                 -- and leaving a currently-open player at its old size
                 -- until the next build.
                 ns.Player.SetScale(nil)
+                -- The Playlists window forgets where it was dragged to.
+                if ns.Browser then
+                    ns.Browser.ResetPosition()
+                end
                 if ns.db then
                     ns.db.showWhenDisconnected = nil
                     ns.db.alertNoCompanion = nil

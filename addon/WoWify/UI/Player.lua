@@ -588,11 +588,6 @@ local function ApplyLayout(layoutName)
     local theme = ns.Themes.Current()
     local isCompact = layoutName == "compact"
 
-    -- The Playlists window is opened from the expanded layout's tab strip.
-    if layoutName ~= "expanded" and ns.Browser then
-        ns.Browser.Hide()
-    end
-
     -- Forces the thinner nineslice-tooltip look under the
     -- ornate nineslice-dialog style while compact, regardless of which
     -- theme preset is active -- see Widgets.CreatePanel's own comment.
@@ -1461,6 +1456,15 @@ end
 function Player.IsPlaylistsTabVisible()
     return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
         and ns.Browser ~= nil and ns.Browser.IsVisible()
+end
+
+-- The per-character profile table in WoWifyDB, for UI/Browser.lua to keep its
+-- window's position beside the player's own; nil before the database exists.
+function Player.GetProfile()
+    if not ns.db then
+        return nil
+    end
+    return EnsureProfile()
 end
 
 -- The player's frame, for UI/Browser.lua to attach its window to; nil until built.

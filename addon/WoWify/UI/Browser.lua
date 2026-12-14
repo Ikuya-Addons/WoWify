@@ -2,11 +2,16 @@
 -- an opened list and its songs) in a window of its own beside the expanded
 -- player, large enough to read, instead of the small list inside the tab strip.
 --
--- The window is a child of the player's panel, so it hides with it and follows
--- its scale, strata and movement without any code here. It is not draggable on
--- its own. It sits on the right of the player, and on the left when the right
--- side would run off the screen (Browser.Side, pure and tested). It is built
--- lazily on the first Show and is only ever opened from the expanded layout.
+-- The window is a child of the player's panel, so it hides with it and takes
+-- its scale and strata without any code here, but it is placed on its own: the
+-- user drags it by its header, and where it ends up is saved in the player's
+-- profile (profile.browserPosition = { x, y }, the centre's offset from the
+-- screen's centre) and applied by anchoring to UIParent, so it no longer follows
+-- the player. With nothing saved it opens beside the player: on the right, or on
+-- the left when the right side would run off the screen (Browser.Side), lined
+-- up with the player's top, or its bottom when the top would not fit
+-- (Browser.Edge). Both are pure and tested, as are the position helpers. It is
+-- built lazily on the first Show and stays open when the player's layout changes.
 --
 -- The list itself is ns.Panes.List; this file supplies what its rows show and
 -- do. Rows are two lines: the name on top, a muted line underneath, and for a
@@ -70,6 +75,63 @@ function Browser.Edge(playerTop, windowHeight)
         return "TOP"
     end
     return playerTop - windowHeight >= 0 and "TOP" or "BOTTOM"
+end
+
+-- Browser.SavedPosition(saved) -> x, y | nil
+--
+-- The window's saved position (`{ x, y }`, its centre's offset from the screen
+-- centre in screen units, the same shape the player stores) when it is usable:
+-- two finite numbers. Anything else -- never saved, a hand-edited or damaged
+-- record -- is no position.
+function Browser.SavedPosition(saved)
+    if type(saved) ~= "table" then
+        return nil
+    end
+    local x, y = saved.x, saved.y
+    if type(x) ~= "number" or type(y) ~= "number"
+        or x ~= x or y ~= y or x == math.huge or x == -math.huge
+        or y == math.huge or y == -math.huge then
+        return nil
+    end
+    return x, y
+end
+
+-- Browser.PlacementMode(saved) -> "saved" | "default"
+--
+-- "saved": the user placed the window, so it goes there and ignores the player.
+-- "default": it opens beside the player (Browser.Side and Browser.Edge).
+function Browser.PlacementMode(saved)
+    return Browser.SavedPosition(saved) ~= nil and "saved" or "default"
+end
+
+-- Browser.RectToSaved(left, bottom, right, top, scale, screenW, screenH)
+--   -> { x, y } | nil
+--
+-- What to store for a window that sits at this rect: the offset of its centre
+-- from the screen's centre, in screen units. `scale` is the window's scale
+-- relative to the screen's own (the rect is in the window's scaled units).
+-- nil while the frame has no rect yet, so a position is never saved from
+-- nothing.
+function Browser.RectToSaved(left, bottom, right, top, scale, screenW, screenH)
+    if not (left and bottom and right and top) then
+        return nil
+    end
+    local x, y = ns.Player.RectToCenterOffset(left, bottom, right, top, scale, screenW, screenH)
+    return { x = x, y = y }
+end
+
+-- Browser.SavedToOffset(saved, width, height, scale, screenW, screenH)
+--   -> x, y | nil
+--
+-- The CENTER/CENTER offset (to UIParent) to give SetPoint for a saved position,
+-- clamped so the whole window is on the screen and expressed in the window's own
+-- scaled units. nil when there is no usable saved position.
+function Browser.SavedToOffset(saved, width, height, scale, screenW, screenH)
+    local x, y = Browser.SavedPosition(saved)
+    if x == nil then
+        return nil
+    end
+    return ns.Player.ClampToScreenAtScale("CENTER", "CENTER", x, y, width, height, scale, screenW, screenH)
 end
 
 -- "%d songs"/"%d song" picked by count: a bare "%d songs" read as "1 songs"
@@ -457,6 +519,23 @@ local function Host()
     return ns.Player and ns.Player.GetFrame and ns.Player.GetFrame() or nil
 end
 
+-- The saved position lives in the player's per-character profile, next to the
+-- player's own: WoWifyDB.profiles[<name - realm>].browserPosition = { x, y }.
+local function SavedRecord()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    return profile and profile.browserPosition or nil
+end
+
+-- The window's scale relative to the screen's. It is a child of the player's
+-- panel, so this is the player's scale, whatever the player itself is scaled by.
+local function RelativeScale()
+    local own, screen = window:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if type(own) == "number" and type(screen) == "number" and screen > 0 and own > 0 then
+        return own / screen
+    end
+    return 1
+end
+
 -- Puts the window on `which` side of the player, a theme-spacing gap away,
 -- lined up with the player's `whichEdge` (TOP or BOTTOM). Both are remembered,
 -- so a re-anchor that only knows the theme changed keeps them.
@@ -476,11 +555,65 @@ local function Anchor(which, whichEdge)
     end
 end
 
--- Chooses the side again from where the player is now. Called when the window
--- is shown and after the player moved or was rescaled.
+-- Puts the window where the user left it: centred at the saved offset from the
+-- screen's centre, to UIParent, clamped onto the screen. False when nothing is
+-- saved. The client's own keep-on-screen logic is off while this places the
+-- window (it would re-anchor the frame), and on again for dragging.
+local function ApplySaved()
+    local x, y = Browser.SavedToOffset(SavedRecord(), WINDOW_WIDTH, WINDOW_HEIGHT,
+        RelativeScale(), UIParent:GetWidth(), UIParent:GetHeight())
+    if x == nil then
+        return false
+    end
+    window:SetClampedToScreen(false)
+    window:ClearAllPoints()
+    window:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    window:SetClampedToScreen(true)
+    return true
+end
+
+-- Remembers where the window is now. A frame that has no rect yet records nothing.
+local function SavePosition()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    if not (window and profile) then
+        return
+    end
+    local saved = Browser.RectToSaved(window:GetLeft(), window:GetBottom(), window:GetRight(),
+        window:GetTop(), RelativeScale(), UIParent:GetWidth(), UIParent:GetHeight())
+    if saved then
+        profile.browserPosition = saved
+    end
+end
+
+-- Forgets the saved position: the window opens beside the player again.
+function Browser.ResetPosition()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    if profile then
+        profile.browserPosition = nil
+    end
+    if window and window:IsShown() then
+        Browser.Reposition()
+    end
+end
+
+-- Places the window as it is meant to be right now without choosing a side
+-- afresh: where the user left it, else where it last sat beside the player.
+local function Place()
+    if not ApplySaved() then
+        Anchor(side, edge)
+    end
+end
+
+-- Re-applies the window's placement. A saved position is used as it is, so the
+-- window no longer follows the player; with none, the side and edge beside the
+-- player are chosen again from where the player is now. Called when the window
+-- is shown, after the player moved or was rescaled, and after a reset.
 function Browser.Reposition()
     local host = Host()
     if not (window and host and window:IsShown()) then
+        return
+    end
+    if ApplySaved() then
         return
     end
     local left, right = host:GetLeft(), host:GetRight()
@@ -514,8 +647,15 @@ local function EnsureBuilt()
     window:Hide() -- build every child while it is not on screen, as the player does
     window:EnableMouse(true) -- clicks on the window must not fall through to the world
 
+    -- The header drags the window (left button). When the drag ends the new place
+    -- is saved and applied again, which also re-anchors the window to the screen
+    -- instead of to the player it started out beside.
+    window:SetClampedToScreen(true)
     local header = ns.Widgets.CreateHeader(window, ns.L.WOWIFY_TAB_PLAYLISTS)
-    header:SetDragEnabled(false) -- it moves with the player, never by itself
+    header.OnDragStopped = function()
+        SavePosition()
+        ApplySaved()
+    end
 
     -- Under the header, inside the panel's content area; re-placed on a theme
     -- change since the header height, spacing and insets are theme tokens.
@@ -524,7 +664,7 @@ local function EnsureBuilt()
         body:ClearAllPoints()
         body:SetPoint("TOPLEFT", window.Content, "TOPLEFT", 0, -(ns.Widgets.HeaderHeight(theme) + theme.spacing))
         body:SetPoint("BOTTOMRIGHT", window.Content, "BOTTOMRIGHT", 0, 0)
-        Anchor(side, edge)
+        Place()
     end)
 
     list = ns.Panes.List.Create(body, {
@@ -557,10 +697,10 @@ local function EnsureBuilt()
     return true
 end
 
--- Opens the window; false when it cannot be opened (the player is not built,
--- or is not in the expanded layout).
+-- Opens the window; false when it cannot be opened (the player is not built).
+-- It stays open when the player changes layout.
 function Browser.Show()
-    if not ns.Player or ns.Player.GetLayout() ~= "expanded" or not EnsureBuilt() then
+    if not EnsureBuilt() then
         return false
     end
     window:Show()

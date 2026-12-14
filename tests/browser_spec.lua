@@ -57,6 +57,78 @@ test("an unknown position keeps the right-hand default", function()
 end)
 
 -- ============================================================================
+-- Saved position: default vs saved placement, rect <-> saved, clamping
+-- ============================================================================
+
+test("a saved position needs two finite numbers, anything else means no saved position", function()
+    local Browser = FreshBrowser()
+    local x, y = Browser.SavedPosition({ x = 12, y = -30 })
+    assertEqual(x, 12, "x")
+    assertEqual(y, -30, "y")
+    assertEqual(Browser.SavedPosition(nil), nil, "nil")
+    assertEqual(Browser.SavedPosition("x"), nil, "not a table")
+    assertEqual(Browser.SavedPosition({ x = 1 }), nil, "missing y")
+    assertEqual(Browser.SavedPosition({ x = "1", y = 2 }), nil, "string x")
+    assertEqual(Browser.SavedPosition({ x = 0 / 0, y = 2 }), nil, "NaN")
+    assertEqual(Browser.SavedPosition({ x = 1, y = math.huge }), nil, "infinite")
+end)
+
+test("with no saved position the window takes the default placement beside the player", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.PlacementMode(nil), "default")
+    assertEqual(Browser.PlacementMode({}), "default", "a malformed record is no position")
+    assertEqual(Browser.PlacementMode({ x = 5, y = 5 }), "saved")
+    assertEqual(Browser.PlacementMode({ x = 0, y = 0 }), "saved", "the exact centre is a real position")
+end)
+
+test("a window rect becomes an offset from the screen centre, and keeps it at any scale", function()
+    local Browser = FreshBrowser()
+    -- 380 x 460 window whose rect is 100..480 x 200..660 on a 1920 x 1080 screen.
+    local saved = Browser.RectToSaved(100, 200, 480, 660, 1, 1920, 1080)
+    assertEqual(saved.x, 290 - 960, "x")
+    assertEqual(saved.y, 430 - 540, "y")
+    -- At scale 0.5 the same rect numbers are half as far from the origin on screen.
+    local scaled = Browser.RectToSaved(100, 200, 480, 660, 0.5, 1920, 1080)
+    assertEqual(scaled.x, 145 - 960, "scaled x")
+    assertEqual(scaled.y, 215 - 540, "scaled y")
+end)
+
+test("a frame that has never been laid out gives nothing to save", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.RectToSaved(nil, 200, 480, 660, 1, 1920, 1080), nil)
+    assertEqual(Browser.RectToSaved(100, 200, 480, nil, 1, 1920, 1080), nil)
+end)
+
+test("a saved position comes back as the same place, in the window's own scale", function()
+    local Browser = FreshBrowser()
+    local saved = Browser.RectToSaved(600, 300, 980, 760, 1, 1920, 1080)
+    local x, y = Browser.SavedToOffset(saved, 380, 460, 1, 1920, 1080)
+    assertEqual(x, saved.x, "x at scale 1")
+    assertEqual(y, saved.y, "y at scale 1")
+    local x2, y2 = Browser.SavedToOffset(saved, 380, 460, 2, 1920, 1080)
+    assertEqual(x2, saved.x / 2, "x at scale 2")
+    assertEqual(y2, saved.y / 2, "y at scale 2")
+end)
+
+test("a saved position off the screen is pulled back so the whole window shows", function()
+    local Browser = FreshBrowser()
+    -- Far to the right and top of a 1000 x 800 screen: the window's right and top
+    -- edges end up on the screen's edges.
+    local x, y = Browser.SavedToOffset({ x = 5000, y = 5000 }, 380, 460, 1, 1000, 800)
+    assertEqual(x, 500 - 190, "right edge on the screen edge")
+    assertEqual(y, 400 - 230, "top edge on the screen edge")
+    local lx, ly = Browser.SavedToOffset({ x = -5000, y = -5000 }, 380, 460, 1, 1000, 800)
+    assertEqual(lx, -500 + 190, "left edge on the screen edge")
+    assertEqual(ly, -400 + 230, "bottom edge on the screen edge")
+end)
+
+test("no saved position gives no offset", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.SavedToOffset(nil, 380, 460, 1, 1920, 1080), nil)
+    assertEqual(Browser.SavedToOffset({ x = "a" }, 380, 460, 1, 1920, 1080), nil)
+end)
+
+-- ============================================================================
 -- Browser.RowTexts
 -- ============================================================================
 

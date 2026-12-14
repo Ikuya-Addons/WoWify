@@ -218,7 +218,7 @@ L.WOWIFY_SETTINGS_ADVANCED_DEBUG_TOOLTIP = "Prints the same version/build line a
 L.WOWIFY_SETTINGS_RESET_NAME = "Reset WoWify to defaults"
 L.WOWIFY_SETTINGS_RESET_BUTTON = "Reset"
 L.WOWIFY_SETTINGS_RESET_TOOLTIP = "Resets the theme to Azeroth, the layout to Standard, and clears "
-    .. "lock/scale/show-when-disconnected/lyrics overrides."
+    .. "lock/scale/show-when-disconnected/lyrics overrides and the Playlists window's position."
 
 -- UI/QuickMenu.lua
 L.WOWIFY_QUICKMENU_LAYOUT_COMPACT = "Compact Layout"
