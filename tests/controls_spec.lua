@@ -463,6 +463,48 @@ test("SetVolume refuses without the capability, a link or a number", function()
     assertEqual(ns.State.Get().volume, 0.5, "untouched")
 end)
 
+test("SetVolume refuses before touching State when the session cannot take a command", function()
+    local ns, C = Fresh({ canVolume = true, volume = 0.5 })
+    ns.Link.Session.CanCommand = function() return false, "player hidden" end
+    local ok, why = C.SetVolume(80)
+    assertEqual(ok, false)
+    assertEqual(why, "player hidden")
+    assertEqual(ns.State.Get().volume, 0.5, "the bar did not move")
+    assertEqual(C.HeldVolume(), nil, "nothing held")
+    ns.Link.Session.CanCommand = function() return true end
+    assertEqual(C.SetVolume(80), true)
+    assertEqual(ns.State.Get().volume, 0.8)
+end)
+
+test("a commanded volume is held for 2.5 s and answers to older requests do not undo it", function()
+    local ns, C = Fresh({ canVolume = true, volume = 0.5 })
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "Link/Library.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Ingest.lua"))("WoWify", ns)
+    local function Answer(percent)
+        assert(ns.Link.Ingest.Apply({ 1, 1, 1, 6, 0, 0, 0, 5, 0x0A, percent, 0x17, 1 }))
+    end
+    assertEqual(C.HeldVolume(), nil, "nothing held yet")
+    C.SetVolume(60)
+    WowStub.AdvanceTime(0.1)
+    C.SetVolume(80)
+    assertEqual(C.HeldVolume(), 0.8)
+    Answer(50) -- an answer to a request shown before the burst
+    Answer(60)
+    assertEqual(ns.State.Get().volume, 0.8, "stale answers do not move the bar")
+    WowStub.AdvanceTime(2.0)
+    Answer(60)
+    assertEqual(ns.State.Get().volume, 0.8, "still held 2.1 s after the last command")
+    C.SetVolume(90) -- extends the hold
+    WowStub.AdvanceTime(2.0)
+    Answer(10)
+    assertEqual(ns.State.Get().volume, 0.9, "held 2.0 s after the newest command")
+    WowStub.AdvanceTime(0.6)
+    assertEqual(C.HeldVolume(), nil, "released")
+    Answer(10)
+    assertEqual(ns.State.Get().volume, 0.1, "the next state wins")
+end)
+
 local function QueueState(extra)
     local fields = { canQueueEdit = true, queueRev = 9, queueHeldRev = 7,
         queue = { { title = "a" }, { title = "b" }, { title = "c" } } }

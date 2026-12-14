@@ -561,7 +561,9 @@ end
 -- bindings. Returns whether it did anything.
 function Player.NudgeVolume(delta)
     if not VolumeAvailable() then return false end
-    SetVolumePercent(Player.StepVolume(ns.State.Get().volume, delta))
+    local controls = ns.Link and ns.Link.Controls
+    local held = controls and controls.HeldVolume and controls.HeldVolume() or nil
+    SetVolumePercent(Player.StepVolume(held or ns.State.Get().volume, delta))
     return true
 end
 

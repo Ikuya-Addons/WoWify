@@ -512,6 +512,14 @@ function Session.Withdraw(kind)
     queue = kept
 end
 
+-- Whether Command would take a command now: true, or false and the reason.
+function Session.CanCommand()
+    if not running then return false, "link not running" end
+    if not ns.State.Get().connected then return false, "not connected" end
+    if Silenced() then return false, "player hidden" end
+    return true
+end
+
 -- Sends a command and repeats it until one of `watchKeys` (State fields) is
 -- seen to change, or COMMAND_REPEATS repeats have been spent. A request follows
 -- every showing so the effect can come back. Returns true, or false and a reason.
@@ -521,9 +529,8 @@ end
 -- put it). Commands of that kind still waiting are dropped with their
 -- follow-up requests, and one already on the strip is not repeated.
 function Session.Command(payload, watchKeys, supersedes)
-    if not running then return false, "link not running" end
-    if not ns.State.Get().connected then return false, "not connected" end
-    if Silenced() then return false, "player hidden" end
+    local can, why = Session.CanCommand()
+    if not can then return false, why end
     local frame, err = ns.Link.Strip.BuildCommand(payload)
     if not frame then return false, err end
     local before = {}

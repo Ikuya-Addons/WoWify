@@ -219,6 +219,11 @@ function Ingest.Apply(bytes, askedAt)
         return false, "missing position"
     end
     patch.connected = true
+    -- A volume just commanded stands over states that answer older requests.
+    local controls = ns.Link.Controls
+    if patch.volume ~= nil and controls and controls.HeldVolume and controls.HeldVolume() then
+        patch.volume = nil
+    end
     -- A state that says there is no queue source (revision 0) also drops rows
     -- held from an earlier one, so a closed Spotify does not leave a stale
     -- list. Only when something is held: the queue table is always replaced

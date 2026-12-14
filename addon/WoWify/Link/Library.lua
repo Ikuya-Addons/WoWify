@@ -84,7 +84,7 @@ local NONE_GRACE_SECONDS = 8 -- how long "no library yet" answers are waited out
 local NONE_RETRY_SECONDS = 1 -- and how often they are asked again
 local noneSince -- when the first of the current run of "none" answers came
 
-local rebuild -- { kind, name, sub }: the open list, while it is looked for in a new index
+local rebuild -- { kind, name, sub, item, total }: the open list, while it is looked for in a new index
 local fresh   -- songs of a re-opened list fetched again, shown once there are enough
 
 local TRACK_ID_SECONDS = 20 -- a song id not answered by then is given up
@@ -134,7 +134,7 @@ local function Rebase()
     coverAskedAt, lastWasCover = nil, false
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, fresh = nil, nil
-    rebuild = { kind = open.kind, name = open.name, sub = open.sub }
+    rebuild = { kind = open.kind, name = open.name, sub = open.sub, item = open.item, total = open.total }
     if ns.State.Get().library ~= nil then ns.State.Set({ library = ns.State.CLEAR }) end
 end
 
@@ -327,20 +327,51 @@ end
 
 -- Looks for the open list in the index rows loaded so far. Found: it is
 -- re-opened at its new row, to have its songs fetched again while the old rows
--- stay shown. Not found and the index complete: back to the index.
+-- stay shown. Not found, or not told apart, and the index complete: back to
+-- the index. Playlists can share kind, name and sub, so in order: the row at
+-- the index it had if it still matches; else the only row that matches (known
+-- once the index is complete); else, of several, the one with its song count;
+-- else none is guessed.
+local function Matches(row, want)
+    return row.kind == want.kind and row.name == want.name and row.sub == want.sub
+end
+
+local function Reopen(index)
+    local old = ns.State.Get().openList
+    rebuild, fresh = nil, {}
+    PatchOpen({ item = index - 1, stale = true, viewKey = old.viewKey or old.item,
+        status = old.status == "failed" and "loading" or old.status })
+end
+
 local function FindOpenList(rows, total)
     local want = rebuild
+    local same = want.item and rows[want.item + 1]
+    if same and Matches(same, want) then
+        Reopen(want.item + 1)
+        return
+    end
+    if #rows < total then return end -- a twin may still turn up
+    local found, candidates = nil, 0
     for i = 1, #rows do
-        local row = rows[i]
-        if row.kind == want.kind and row.name == want.name and row.sub == want.sub then
-            local old = ns.State.Get().openList
-            rebuild, fresh = nil, {}
-            PatchOpen({ item = i - 1, stale = true, viewKey = old.viewKey or old.item,
-                status = old.status == "failed" and "loading" or old.status })
-            return
+        if Matches(rows[i], want) then
+            candidates = candidates + 1
+            found = i
         end
     end
-    if #rows >= total then GiveUpRebuild() end
+    if candidates > 1 then
+        found, candidates = nil, 0
+        for i = 1, #rows do
+            if Matches(rows[i], want) and rows[i].count == want.total then
+                candidates = candidates + 1
+                found = i
+            end
+        end
+    end
+    if candidates == 1 then
+        Reopen(found)
+    else
+        GiveUpRebuild()
+    end
 end
 
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the

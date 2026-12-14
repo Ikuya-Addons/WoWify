@@ -160,14 +160,34 @@ end
 
 local volumeCoalescer
 
+-- The commanded level is held for a while: a state answering a request shown
+-- before the command still carries the old level, and Ingest leaves `volume`
+-- alone while this returns a value. The level is a 0..1 fraction; nil once the
+-- hold is over (the next state then wins).
+local VOLUME_HOLD = 2.5 -- seconds, extended by each further command
+local holdLevel, holdUntil
+
+function Controls.HeldVolume()
+    if holdUntil and GetTime() < holdUntil then return holdLevel / 100 end
+    holdLevel, holdUntil = nil, nil
+    return nil
+end
+
 -- Sets Spotify's volume to `level` percent (0..100, clamped). The bar moves at
 -- once; the command goes out within VOLUME_INTERVAL carrying the latest level.
+-- Nothing is touched when the session would refuse the command anyway.
 function Controls.SetVolume(level)
     if type(level) ~= "number" or level ~= level then return false, "volume needs a number" end
     local reason = Unavailable()
     if reason then return false, reason end
     if ns.State.Get().canVolume ~= true then return false, "volume is not available" end
+    local session = ns.Link.Session
+    if session.CanCommand then
+        local can, why = session.CanCommand()
+        if not can then return false, why or "command refused" end
+    end
     level = math.max(0, math.min(math.floor(level + 0.5), ns.Link.Protocol.MAX_VOLUME))
+    holdLevel, holdUntil = level, GetTime() + VOLUME_HOLD
     ns.State.Set({ volume = level / 100 })
     volumeCoalescer = volumeCoalescer or Controls.NewCoalescer(VOLUME_INTERVAL, GetTime, C_Timer.After, SendVolume)
     volumeCoalescer.Push(level)

@@ -294,6 +294,55 @@ test("the new index is read page by page until the open list turns up", function
     assertEqual(ns.State.Get().openList.item, 42, "found in the second page")
 end)
 
+-- Two playlists named alike: an index of rows given as { name, count } pairs.
+local function CountedIndex(rev, pairsList)
+    local rows = {}
+    for i, v in ipairs(pairsList) do rows[i] = { kind = P.ROW_PLAYLIST, name = v[1], sub = "", count = v[2] } end
+    return IndexList(rev, 0, #rows, rows)
+end
+
+local function RebuildWith(rowsAfter)
+    local ns, L = WithOpenList(10, 30) -- "P2" open at row 1, 30 songs
+    ns.State.Set({ libraryRev = 4 })
+    local req = L.NextRequest(GetTime(), ns.State.Get(), true, false)
+    L.MarkAsked(GetTime(), req)
+    L.Apply(CountedIndex(4, rowsAfter))
+    return ns
+end
+
+test("twins: the row at the same index wins when it still matches", function()
+    local ns = RebuildWith({ { "P2", 30 }, { "P2", 7 }, { "P2", 30 } })
+    assertEqual(ns.State.Get().openList.item, 1, "kept its row, though the others match too")
+end)
+
+test("twins: the only matching row is taken when it moved", function()
+    local ns = RebuildWith({ { "X", 1 }, { "Y", 1 }, { "P2", 9 } })
+    assertEqual(ns.State.Get().openList.item, 2, "the single match, whatever its count")
+end)
+
+test("twins: several matches are told apart by song count", function()
+    local ns = RebuildWith({ { "P2", 5 }, { "X", 1 }, { "P2", 30 }, { "P2", 6 } })
+    assertEqual(ns.State.Get().openList.item, 2, "the one with 30 songs")
+end)
+
+test("twins: still ambiguous by song count returns to the index", function()
+    local ns = RebuildWith({ { "P2", 5 }, { "X", 1 }, { "P2", 6 }, { "P2", 6 } })
+    assertEqual(ns.State.Get().openList, nil, "gave up rather than guess")
+    assertEqual(#ns.State.Get().library.rows, 4, "the index is shown")
+    ns = RebuildWith({ { "P2", 30 }, { "X", 1 }, { "P2", 30 }, { "P2", 6 } }) -- same index? no: row 1 is X
+    assertEqual(ns.State.Get().openList, nil, "two with the same count")
+end)
+
+test("twins: a match is not taken before the index is complete unless it is at the old index", function()
+    local ns, L = WithOpenList(10, 30)
+    ns.State.Set({ libraryRev = 4 })
+    local req = L.NextRequest(GetTime(), ns.State.Get(), true, false)
+    L.MarkAsked(GetTime(), req)
+    L.Apply(IndexList(4, 0, 3, { { kind = P.ROW_PLAYLIST, name = "P2", sub = "", count = 30 },
+        { kind = P.ROW_PLAYLIST, name = "X", sub = "", count = 1 } }))
+    assertEqual(ns.State.Get().openList.item, 1, "a twin may still come: not moved yet")
+end)
+
 test("a list is told apart by kind and sub as well as by name", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 2, {
