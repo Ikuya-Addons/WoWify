@@ -542,6 +542,9 @@ local function RepositionBrowser()
     if ns.Browser then
         ns.Browser.Reposition()
     end
+    if ns.Together then
+        ns.Together.Reposition()
+    end
 end
 
 local function SavePosition()
@@ -615,6 +618,9 @@ local function ApplyLock()
     compactDragEnabled = not locked
     if ns.Browser and ns.Browser.SetLocked then
         ns.Browser.SetLocked(locked)
+    end
+    if ns.Together and ns.Together.SetLocked then
+        ns.Together.SetLocked(locked)
     end
 end
 
@@ -1185,6 +1191,20 @@ local function BuildTabSpecs()
                     end,
                     emptyText = ns.L.WOWIFY_PANE_QUEUE_EMPTY,
                 })
+            end,
+        },
+        {
+            -- Not a pane either: opens and closes the Listen Along window
+            -- (UI/Together.lua), and is lit while a session is on.
+            id = "together",
+            label = ns.L.WOWIFY_TAB_TOGETHER,
+            onClick = function()
+                if ns.Together then
+                    ns.Together.Toggle()
+                end
+            end,
+            isLit = function()
+                return ns.Together ~= nil and ns.Together.TabIsLit() == true
             end,
         },
         {

@@ -907,6 +907,10 @@ local function RegisterAdvancedSection(subcategory)
                 if ns.Browser then
                     ns.Browser.ResetPosition()
                 end
+                -- ... and so does the Listen Along window.
+                if ns.Together then
+                    ns.Together.ResetPosition()
+                end
                 if ns.db then
                     ns.db.showWhenDisconnected = nil
                     ns.db.alertNoCompanion = nil
