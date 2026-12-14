@@ -556,7 +556,7 @@ end
 -- The window
 -- ============================================================================
 
-local window, body, list
+local window, body, list, windowHeader
 local side, edge = "RIGHT", "TOP" -- where the window sits now, kept for re-anchoring
 
 local function Host()
@@ -700,6 +700,10 @@ local function EnsureBuilt()
         SavePosition()
         ApplySaved()
     end
+    windowHeader = header
+    -- The player's Lock setting holds this window in place too.
+    local player = ns.Player
+    header:SetDragEnabled(not (player and player.IsLocked and player.IsLocked()))
 
     -- Under the header, inside the panel's content area; re-placed on a theme
     -- change since the header height, spacing and insets are theme tokens.
@@ -739,6 +743,14 @@ local function EnsureBuilt()
     end)
     window:HookScript("OnHide", RefreshPlayerTabs)
     return true
+end
+
+-- Called by the player when its Lock setting changes: a locked player also
+-- holds this window where it is.
+function Browser.SetLocked(locked)
+    if windowHeader then
+        windowHeader:SetDragEnabled(not locked)
+    end
 end
 
 -- Opens the window; false when it cannot be opened (the player is not built).

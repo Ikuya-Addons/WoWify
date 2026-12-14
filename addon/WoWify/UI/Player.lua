@@ -565,6 +565,9 @@ local function ApplyLock()
         header:SetDragEnabled(not locked)
     end
     compactDragEnabled = not locked
+    if ns.Browser and ns.Browser.SetLocked then
+        ns.Browser.SetLocked(locked)
+    end
 end
 
 -- Repositions/resizes/shows/hides every region for `layoutName`. Never
@@ -1459,11 +1462,12 @@ function Player.IsQueueTabVisible()
         and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue"
 end
 
--- True while the Playlists window is on screen: the player shown, in the
--- expanded layout, with the window open and visible.
+-- True while the Playlists window is on screen: the player shown, with the
+-- window open and visible. The layout does not matter, because the window
+-- stays open in every layout and must keep loading while it does.
 function Player.IsPlaylistsTabVisible()
-    return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
-        and ns.Browser ~= nil and ns.Browser.IsVisible()
+    return panel ~= nil and panel:IsShown()
+        and ns.Browser ~= nil and ns.Browser.IsVisible() == true
 end
 
 -- The per-character profile table in WoWifyDB, for UI/Browser.lua to keep its
