@@ -1761,6 +1761,45 @@ test("the visible Playlists tab asks for the index and pages it in as the answer
     ns.Link.Session.Stop()
 end)
 
+test("a song id is asked for at once, ahead of the index pages, and its answer reaches the callback", function()
+    local ns, tab = LibrarySession(2)
+    local P = ns.Link.Protocol
+    local ID = "4uLU6hMCjMI75M1A2tKUQC"
+    tab.visible = true
+    -- A long index, so pages keep coming while the song id is wanted.
+    local pages = PagesOf(ns, 400, 2)
+    local got, calls, askedAt
+    local requests = ListCompanion(ns, 6, 2, function(slot, req)
+        if req.kind == P.LIST_TRACK_ID then
+            local b = { 3, 0, 2, 0, req.item, 0, req.offset, 0, 1, 1, 0, #ID }
+            for i = 1, #ID do b[#b + 1] = ID:byte(i) end
+            AnswerList(ns, "0badcafe", slot, b)
+            return
+        end
+        pages(slot, req)
+        local library = ns.State.Get().library
+        if not askedAt and library and #library.rows >= 18 then
+            askedAt, calls = GetTime(), 0
+            ns.Link.Library.TrackID(3, 5, function(id) got, calls = id, calls + 1 end)
+        end
+    end)
+    assertEqual(askedAt ~= nil, true, "precondition: the index was loading")
+    local songRequest, pagesAfter = nil, 0
+    for _, r in ipairs(requests) do
+        if r.kind == P.LIST_TRACK_ID then songRequest = songRequest or r
+        elseif songRequest then pagesAfter = pagesAfter + 1 end
+    end
+    assertEqual(songRequest ~= nil, true, "a song id request went out")
+    assertEqual(songRequest.item, 3, "library row")
+    assertEqual(songRequest.offset, 5, "song number")
+    assertEqual(songRequest.rev, 2, "revision")
+    assertEqual(songRequest.at - askedAt < 1.5, true, "within the next second or so")
+    assertEqual(got, ID, "the callback got the id")
+    assertEqual(calls, 1, "once")
+    assertEqual(pagesAfter > 0, true, "the pages carried on after it")
+    ns.Link.Session.Stop()
+end)
+
 test("losing the companion forgets the library", function()
     local ns, tab = LibrarySession(2)
     tab.visible = true

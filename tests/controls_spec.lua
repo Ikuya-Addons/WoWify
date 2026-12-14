@@ -90,6 +90,7 @@ end
 -- Golden hex by command name.
 local HEX = {}
 for _, c in ipairs(golden.commands) do HEX[c.name] = c.hex end
+for _, c in ipairs(golden.listen.commands) do HEX[c.name] = c.hex end
 
 -- Fresh State + Protocol + Controls with a recording fake Session.
 local sent, running, commandResult
@@ -365,4 +366,47 @@ test("PlayList refuses bad arguments, no library, no link, and a refused send", 
     commandResult = false
     assertEqual(C.PlayList(1), false, "refused by the session")
     assertEqual(#sent, 1, "only the refused attempt reached the session")
+end)
+
+test("PlayTrack sends the golden payload with the position in milliseconds, patches nothing", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", 90), true)
+    assertEqual(#sent, 1, "one command sent")
+    assertEqual(sent[1].hex, HEX["play track from 90000"], "payload")
+    assertEqual(#sent[1].watch, 0, "nothing to watch")
+    assertEqual(Snapshot(ns), before, "no optimistic change")
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC"), true)
+    assertEqual(sent[2].hex, HEX["play track from 0"], "no position starts at the top")
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", 0.0004), true)
+    assertEqual(sent[3].hex, HEX["play track from 0"], "rounded to the millisecond")
+end)
+
+test("QueueTrack sends the golden payload and patches nothing", function()
+    local ns, C = Fresh()
+    local before = Snapshot(ns)
+    assertEqual(C.QueueTrack("4uLU6hMCjMI75M1A2tKUQC"), true)
+    assertEqual(#sent, 1)
+    assertEqual(sent[1].hex, HEX["queue track"], "payload")
+    assertEqual(#sent[1].watch, 0, "nothing to watch")
+    assertEqual(Snapshot(ns), before)
+end)
+
+test("PlayTrack and QueueTrack refuse bad ids, bad positions, no link and a refused send", function()
+    local ns, C = Fresh()
+    assertEqual(C.PlayTrack("short", 1), false, "bad id")
+    assertEqual(C.PlayTrack(nil, 1), false, "no id")
+    assertEqual(C.QueueTrack("spotify:track:4uLU6hMCjMI75M1A2t"), false, "an address is not an id")
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", -1), false, "negative position")
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", "x"), false, "text position")
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", 0 / 0), false, "NaN position")
+    assertEqual(#sent, 0, "nothing reached the session")
+    ns.State.Set({ connected = false })
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", 1), false, "not connected")
+    assertEqual(C.QueueTrack("4uLU6hMCjMI75M1A2tKUQC"), false, "not connected")
+    ns.State.Set({ connected = true })
+    commandResult = false
+    assertEqual(C.PlayTrack("4uLU6hMCjMI75M1A2tKUQC", 1), false, "refused by the session")
+    assertEqual(C.QueueTrack("4uLU6hMCjMI75M1A2tKUQC"), false, "refused by the session")
+    assertEqual(#sent, 2, "only the refused attempts reached the session")
 end)

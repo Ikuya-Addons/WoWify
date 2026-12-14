@@ -665,3 +665,161 @@ test("only the last eight hovered lists are kept, and a library change forgets t
     L.Open(8)
     assertEqual(ns.State.Get().openList.status, "loading", "forgotten with the library")
 end)
+
+-- ---------------------------------------------------------------------------
+-- A song's id, for a request in a Listen Along session
+-- ---------------------------------------------------------------------------
+
+local TRACK = "4uLU6hMCjMI75M1A2tKUQC"
+
+local function TrackIdList(rev, item, offset, status, id)
+    return { kind = P.LIST_TRACK_ID, status = status or P.LIST_OK, rev = rev, item = item, offset = offset,
+        total = id and 1 or 0, rows = id and { id } or {} }
+end
+
+-- A library with ten rows, no list open.
+local function WithIndex(rev)
+    local ns, L = Fresh(rev)
+    Ask(ns, L, function(r) return IndexList(r.rev, r.offset, 10, IndexRows(1, 10)) end)
+    return ns, L
+end
+
+test("TrackID asks for the id of one row and gives it to the callback once", function()
+    local ns, L = WithIndex()
+    local got, calls = "unset", 0
+    L.TrackID(4, 7, function(id) got, calls = id, calls + 1 end)
+    assertEqual(calls, 0, "not before the answer")
+    local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    assertEqual(req.kind, P.LIST_TRACK_ID, "kind")
+    assertEqual(req.rev, 3, "revision")
+    assertEqual(req.item, 4, "library row")
+    assertEqual(req.offset, 7, "track index")
+    L.MarkAsked(GetTime(), req)
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), false, true), nil, "busy: not asked twice")
+    assertEqual(L.Apply(TrackIdList(3, 4, 7, P.LIST_OK, TRACK)), true)
+    assertEqual(got, TRACK, "the id")
+    assertEqual(calls, 1, "once")
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), false, false), nil, "nothing more is asked")
+    assertEqual(select(1, L.Apply(TrackIdList(3, 4, 7, P.LIST_OK, TRACK))), false, "a repeat of the answer is ignored")
+    assertEqual(calls, 1, "still once")
+end)
+
+test("a song id is asked ahead of pages, covers and hover fetches, even with the tab hidden", function()
+    local ns, L = WithIndex()
+    L.Hover(2)
+    WowStub.SetTime(101)
+    L.TrackID(1, 0, function() end)
+    for _, tabVisible in ipairs({ true, false }) do
+        local req = L.NextRequest(GetTime(), ns.State.Get(), tabVisible, false, true)
+        assertEqual(req.kind, P.LIST_TRACK_ID, "tab visible = " .. tostring(tabVisible))
+    end
+    -- An open list that wants its next page waits too.
+    L.Open(1)
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), true, false, true).kind, P.LIST_TRACK_ID)
+end)
+
+test("a song id that is still loading is asked again after a moment", function()
+    local ns, L = WithIndex()
+    local got, calls = "unset", 0
+    L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+    local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    L.MarkAsked(GetTime(), req)
+    assertEqual(L.Apply(TrackIdList(3, 0, 2, P.LIST_LOADING)), true)
+    assertEqual(calls, 0, "no answer yet")
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), false, false), nil, "a short wait")
+    WowStub.SetTime(100.2)
+    req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    assertEqual(req.kind, P.LIST_TRACK_ID, "asked again")
+    L.MarkAsked(GetTime(), req)
+    L.Apply(TrackIdList(3, 0, 2, P.LIST_OK, TRACK))
+    assertEqual(got, TRACK)
+    assertEqual(calls, 1)
+end)
+
+test("a song id that failed, is not there, or answers with no row gives nil, once", function()
+    for _, status in ipairs({ P.LIST_FAILED, P.LIST_NONE, P.LIST_OK }) do
+        local ns, L = WithIndex()
+        local got, calls = "unset", 0
+        L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+        local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+        L.MarkAsked(GetTime(), req)
+        L.Apply(TrackIdList(3, 0, 2, status))
+        assertEqual(got, nil, "nil for status " .. status)
+        assertEqual(calls, 1, "once for status " .. status)
+    end
+end)
+
+test("a stale song id answer drops the library, takes the new revision and gives nil", function()
+    local ns, L = WithIndex()
+    local got, calls = "unset", 0
+    L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+    L.MarkAsked(GetTime(), L.NextRequest(GetTime(), ns.State.Get(), false, false))
+    L.Apply(TrackIdList(5, 0, 2, P.LIST_STALE))
+    assertEqual(got, nil)
+    assertEqual(calls, 1)
+    assertEqual(ns.State.Get().libraryRev, 5, "the revision to ask with next")
+    assertEqual(ns.State.Get().library, nil, "the rows were for the old revision")
+end)
+
+test("an answer for another revision, and a library that changes or resets, give nil", function()
+    local ns, L = WithIndex()
+    local calls, got = 0, "unset"
+    L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+    L.MarkAsked(GetTime(), L.NextRequest(GetTime(), ns.State.Get(), false, false))
+    L.Apply(TrackIdList(2, 0, 2, P.LIST_OK, TRACK))
+    assertEqual(got, nil, "another revision")
+    assertEqual(calls, 1)
+
+    ns, L = WithIndex()
+    calls = 0
+    L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+    L.Reset()
+    assertEqual(calls, 1, "Reset cancels it")
+    assertEqual(got, nil)
+    L.Reset()
+    assertEqual(calls, 1, "and only once")
+
+    ns, L = WithIndex()
+    calls = 0
+    L.TrackID(0, 2, function() calls = calls + 1 end)
+    ns.State.Set({ libraryRev = 4 })
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), false, false), nil, "the library moved on")
+    assertEqual(calls, 1, "a changed revision cancels it")
+end)
+
+test("a song id nobody can ask for is answered nil at once; a second ask replaces the first", function()
+    local ns, L = Fresh()
+    local got, calls = "unset", 0
+    L.TrackID(0, 0, function(id) got, calls = id, calls + 1 end)
+    assertEqual(calls, 1, "no library loaded")
+    assertEqual(got, nil)
+    ns, L = WithIndex()
+    calls = 0
+    L.TrackID(99, 0, function() calls = calls + 1 end)
+    assertEqual(calls, 1, "no such row")
+    L.TrackID(-1, 0, function() calls = calls + 1 end)
+    L.TrackID(1, -1, function() calls = calls + 1 end)
+    L.TrackID(1, 0, nil)
+    assertEqual(calls, 3, "bad arguments, and no callback is ignored")
+    local first, second = "unset", "unset"
+    ns, L = WithIndex()
+    L.TrackID(1, 1, function(id) first = id end)
+    L.TrackID(2, 2, function(id) second = id end)
+    assertEqual(first, nil, "the older one is told nothing is coming")
+    local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    assertEqual(req.item, 2, "the newer one is asked")
+    L.MarkAsked(GetTime(), req)
+    L.Apply(TrackIdList(3, 2, 2, P.LIST_OK, TRACK))
+    assertEqual(second, TRACK)
+end)
+
+test("a song id that never arrives is given up after twenty seconds", function()
+    local ns, L = WithIndex()
+    local calls, got = 0, "unset"
+    L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
+    WowStub.SetTime(121)
+    local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    assertEqual(calls, 1, "told nothing is coming")
+    assertEqual(got, nil)
+    assertEqual(req == nil or req.kind ~= P.LIST_TRACK_ID, true, "no longer asked")
+end)

@@ -142,3 +142,32 @@ function Controls.PlayList(item, trackIndex)
     if not ok then return false, why or "command refused" end
     return true
 end
+
+-- Starts the song with Spotify id `trackId` at `positionSeconds` (nil = the
+-- start). Built like PlayList: not optimistic, nothing watched, shown once more.
+-- Listen Along uses it, and a song picked from a list by someone allowed to.
+function Controls.PlayTrack(trackId, positionSeconds)
+    if positionSeconds ~= nil and (type(positionSeconds) ~= "number" or positionSeconds ~= positionSeconds
+        or positionSeconds < 0) then
+        return false, "position must be 0 seconds or more"
+    end
+    local P = ns.Link.Protocol
+    local payload = P.EncodePlayTrack(trackId, positionSeconds and math.floor(positionSeconds * 1000 + 0.5) or 0)
+    if not payload then return false, "not a track id" end
+    local reason = Unavailable()
+    if reason then return false, reason end
+    local ok, why = ns.Link.Session.Command(payload, {})
+    if not ok then return false, why or "command refused" end
+    return true
+end
+
+-- Adds the song with Spotify id `trackId` to the end of the queue.
+function Controls.QueueTrack(trackId)
+    local payload = ns.Link.Protocol.EncodeQueueTrack(trackId)
+    if not payload then return false, "not a track id" end
+    local reason = Unavailable()
+    if reason then return false, reason end
+    local ok, why = ns.Link.Session.Command(payload, {})
+    if not ok then return false, why or "command refused" end
+    return true
+end

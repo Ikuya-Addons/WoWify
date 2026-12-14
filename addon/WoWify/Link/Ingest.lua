@@ -271,8 +271,10 @@ function Ingest.ApplyList(bytes)
     local list, reason = ns.Link.Protocol.DecodeList(bytes)
     if not list then return false, reason end
     local P = ns.Link.Protocol
-    -- A covers answer is plain file numbers: nothing to make display-safe.
-    for i, row in ipairs(list.kind == P.LIST_COVERS and {} or list.rows) do
+    -- A covers answer is plain file numbers and a song id answer a validated id:
+    -- nothing to make display-safe in either.
+    local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID
+    for i, row in ipairs(plain and {} or list.rows) do
         if list.kind == P.LIST_INDEX then
             list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
                 sub = EscapeDisplay(row.sub), count = row.count, art = row.art }

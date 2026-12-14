@@ -19,6 +19,11 @@ local _, ns = ...
 -- in the index rows (`art`). A revision change drops the index and the
 -- preload starts over.
 --
+-- SONG ID. A song picked in an opened list for a Listen Along request needs its
+-- Spotify id, which rows do not carry. TrackID asks the companion for it with a
+-- list request of its own kind and calls back once with the id, or nil when it
+-- cannot be had. It goes ahead of everything else, because a person is waiting.
+--
 -- A page holds up to 40 rows (Protocol.MAX_LIST_ROWS); nothing here assumes a
 -- page size, the next page starts after the rows the answer carried.
 --
@@ -61,6 +66,9 @@ local warm = {}          -- item -> { rows, total } fetched ahead, or { failed =
 local warmOrder = {}     -- items in `warm`, oldest first
 local warmRetryAt        -- do not ask for a hovered list before this time
 
+local TRACK_ID_SECONDS = 20 -- a song id not answered by then is given up
+local trackReq       -- the song id wanted: { item, offset, callback, at }
+
 local asked          -- the request last shown: { kind, rev, item, offset, at, hover }
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not asked yet
@@ -70,9 +78,17 @@ local lastWasCover = false -- was the request last shown a covers request?
 
 local function Protocol() return ns.Link.Protocol end
 
+-- Ends the wanted song id: forgets it and tells the one waiting, once.
+local function FinishTrackID(id)
+    local req = trackReq
+    trackReq = nil
+    if req then req.callback(id) end
+end
+
 -- Forgets what has been loaded and asked, keeping nothing of the old
 -- revision. The next NextRequest starts again from the index.
 local function Drop()
+    FinishTrackID(nil)
     asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
     coverAskedAt, lastWasCover = nil, false
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
@@ -138,8 +154,15 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     local library = state.library
     if library and library.rev ~= state.libraryRev then Drop() library = nil end
     if busy or state.libraryRev == 0 then return nil end
-    if not tabVisible and not preload then return nil end
     if retryAt and now < retryAt then return nil end
+    if trackReq then
+        if now - trackReq.at < TRACK_ID_SECONDS then
+            return { kind = Protocol().LIST_TRACK_ID, rev = state.libraryRev, item = trackReq.item,
+                offset = trackReq.offset }
+        end
+        FinishTrackID(nil)
+    end
+    if not tabVisible and not preload then return nil end
     if not tabVisible then
         if indexStatus == "failed" then return nil end
         if library and #library.rows >= library.total then return nil end
@@ -259,6 +282,20 @@ function Library.Apply(list)
         return true
     end
     local state = ns.State.Get()
+    if list.kind == P.LIST_TRACK_ID then
+        local req = trackReq
+        if not req or req.item ~= list.item or req.offset ~= list.offset then
+            return false, "no song id wanted"
+        end
+        if list.status == P.LIST_LOADING then
+            retryAt = GetTime() + RETRY_SECONDS
+        elseif list.status == P.LIST_OK and list.rev ~= state.libraryRev then
+            Drop()
+        else
+            FinishTrackID(list.status == P.LIST_OK and list.rows[1] or nil)
+        end
+        return true
+    end
     local isIndex = list.kind == P.LIST_INDEX
     local open = state.openList
     if list.kind == P.LIST_COVERS then
@@ -330,6 +367,26 @@ function Library.Apply(list)
         PatchOpen({ rows = rows, total = list.total, status = "ok" })
     end
     return true
+end
+
+-- Asks for the Spotify id of song `trackIndex` (0-based) of library row `item`
+-- (0-based) and calls `callback(id or nil)` once: at once with nil when the row
+-- is not loaded, later with the id, or with nil when the companion has none, the
+-- library changed meanwhile or nothing came within TRACK_ID_SECONDS. A second
+-- ask replaces the first, whose callback gets nil.
+function Library.TrackID(item, trackIndex, callback)
+    if type(callback) ~= "function" then return end
+    local state = ns.State.Get()
+    if type(item) ~= "number" or item < 0 or item % 1 ~= 0 or type(trackIndex) ~= "number"
+        or trackIndex < 0 or trackIndex % 1 ~= 0 or not (state.library and state.library.rows[item + 1]) then
+        callback(nil)
+        return
+    end
+    FinishTrackID(nil)
+    trackReq = { item = item, offset = trackIndex, callback = callback, at = GetTime() }
+    retryAt = nil
+    local session = ns.Link.Session
+    if session and session.Poke then session.Poke() end
 end
 
 -- Opens library row `item` (0-based). The name and kind come from the loaded

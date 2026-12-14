@@ -528,6 +528,52 @@ test("a covers answer reaches the library as plain numbers", function()
     assertEqual(rows[1].name, "A", "the rest of the row is kept")
 end)
 
+-- A song id answer body: kind 3, status, rev, item, offset, total, then one row
+-- (the id as a string) or none.
+local function TrackIdBody(status, rev, item, offset, id)
+    local b = { 3, status, rev, math.floor(item / 256), item % 256, math.floor(offset / 256), offset % 256,
+        0, id and 1 or 0, id and 1 or 0 }
+    if id then
+        b[#b + 1] = 0
+        b[#b + 1] = #id
+        for i = 1, #id do b[#b + 1] = id:byte(i) end
+    end
+    return b
+end
+
+test("a song id answer reaches the library's waiting callback", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.State.Set({ libraryRev = 2, library = { rev = 2, total = 3, rows = {
+        { kind = P.ROW_PLAYLIST, name = "A", sub = "", count = 1 },
+        { kind = P.ROW_PLAYLIST, name = "B", sub = "", count = 1 },
+        { kind = P.ROW_PLAYLIST, name = "C", sub = "", count = 1 } } } })
+    local got, calls = "unset", 0
+    ns.Link.Library.TrackID(1, 4, function(id) got, calls = id, calls + 1 end)
+    ns.Link.Library.MarkAsked(100, { kind = P.LIST_TRACK_ID, rev = 2, item = 1, offset = 4 })
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, TrackIdBody(0, 2, 1, 4, "4uLU6hMCjMI75M1A2tKUQC"))))
+    assertEqual(got, "4uLU6hMCjMI75M1A2tKUQC", "the id")
+    assertEqual(calls, 1, "once")
+end)
+
+test("a song id answer with no row, or a malformed id, gives nil or is refused", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.State.Set({ libraryRev = 2, library = { rev = 2, total = 1, rows = {
+        { kind = P.ROW_PLAYLIST, name = "A", sub = "", count = 1 } } } })
+    local got, calls = "unset", 0
+    ns.Link.Library.TrackID(0, 0, function(id) got, calls = id, calls + 1 end)
+    ns.Link.Library.MarkAsked(100, { kind = P.LIST_TRACK_ID, rev = 2, item = 0, offset = 0 })
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, TrackIdBody(0, 2, 0, 0, nil))))
+    assertEqual(got, nil, "no row: nil")
+    assertEqual(calls, 1)
+    ns.Link.Library.TrackID(0, 0, function(id) got, calls = id, calls + 1 end)
+    ns.Link.Library.MarkAsked(100, { kind = P.LIST_TRACK_ID, rev = 2, item = 0, offset = 0 })
+    local ok = ns.Link.Ingest.ApplyFrames(ListFrames(ns, TrackIdBody(0, 2, 0, 0, "not a track id!!")))
+    assertEqual(ok, false, "a body the protocol refuses is not applied")
+    assertEqual(calls, 1, "and nobody was told yet")
+end)
+
 test("a list answer nobody asked for changes nothing", function()
     local ns = Fresh()
     ns.State.Set({ libraryRev = 2 })
