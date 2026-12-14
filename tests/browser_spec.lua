@@ -1,0 +1,122 @@
+-- tests/browser_spec.lua -- spec for the pure parts of addon/WoWify/UI/Browser.lua
+-- (the Playlists window): which side of the player it opens on, and what each
+-- display row says. The window itself is frame assembly and is checked in the
+-- UIForever simulator and in game.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local function FreshBrowser()
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Player.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Browser.lua"))("WoWify", ns)
+    return ns.Browser, ns
+end
+
+-- ============================================================================
+-- Browser.Side
+-- ============================================================================
+
+test("the window goes on the right when it fits there", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.Side(100, 420, 1920, 380, 8), "RIGHT")
+    assertEqual(Browser.Side(100, 420, 808, 380, 8), "RIGHT", "exactly fitting counts as fitting")
+end)
+
+test("the window goes on the left when the right side would run off screen", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.Side(1500, 1820, 1920, 380, 8), "LEFT")
+    assertEqual(Browser.Side(388, 708, 1000, 380, 8), "LEFT", "exactly fitting on the left")
+end)
+
+test("the window stays on the right when neither side has room", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.Side(300, 620, 900, 380, 8), "RIGHT")
+end)
+
+test("an unknown position keeps the right-hand default", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.Side(nil, nil, 1920, 380, 8), "RIGHT")
+    assertEqual(Browser.Side(1500, 1800, nil, 380, 8), "RIGHT")
+    assertEqual(Browser.Side(1500, 1900, 1920, 380, nil), "LEFT", "no gap counts as zero")
+end)
+
+-- ============================================================================
+-- Browser.RowTexts
+-- ============================================================================
+
+test("a song row is its name, its artist and its length", function()
+    local Browser = FreshBrowser()
+    local t = Browser.RowTexts({ type = "track", track = 0, title = "Song", artist = "Band", duration = 211 })
+    assertEqual(t.layout, "two")
+    assertEqual(t.top, "Song")
+    assertEqual(t.bottom, "Band")
+    assertEqual(t.right, "3:31")
+end)
+
+test("a song with no known length has nothing on the right", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.RowTexts({ type = "track", title = "S", artist = "A" }).right, "")
+    assertEqual(Browser.RowTexts({ type = "track", title = "S", artist = "A", duration = 0 }).right, "")
+end)
+
+test("a playlist row shows its name and its song count, singular handled", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    local many = Browser.RowTexts({ type = "index", kind = P.ROW_PLAYLIST, name = "Mix", count = 12 })
+    assertEqual(many.top, "Mix")
+    assertEqual(many.bottom, "12 songs")
+    assertEqual(many.right, "")
+    local one = Browser.RowTexts({ type = "index", kind = P.ROW_PLAYLIST, name = "Solo", count = 1 })
+    assertEqual(one.bottom, "1 song")
+end)
+
+test("an album row shows its artist", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    local t = Browser.RowTexts({ type = "index", kind = P.ROW_ALBUM, name = "Record", sub = "Band", count = 9 })
+    assertEqual(t.top, "Record")
+    assertEqual(t.bottom, "Band")
+    assertEqual(t.right, "")
+end)
+
+test("a playlist of unknown size falls back to its sub text, or nothing", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    local named = Browser.RowTexts({ type = "index", kind = P.ROW_PLAYLIST, name = "X", sub = "by Me", count = 0 })
+    assertEqual(named.bottom, "by Me")
+    assertEqual(Browser.RowTexts({ type = "index", kind = P.ROW_PLAYLIST, name = "X", count = 0 }).bottom, "")
+end)
+
+test("the demo's playlists, which have no row type, read like playlist rows", function()
+    local Browser = FreshBrowser()
+    local t = Browser.RowTexts({ name = "Demo", trackCount = 3 })
+    assertEqual(t.layout, "two")
+    assertEqual(t.top, "Demo")
+    assertEqual(t.bottom, "3 songs")
+    assertEqual(t.right, "")
+end)
+
+test("section headings and status rows are one line", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    local recent = Browser.RowTexts({ type = "header", kind = P.ROW_RECENT })
+    assertEqual(recent.layout, "single")
+    assertEqual(recent.role, "heading")
+    assertEqual(recent.top, "Recently played")
+    assertEqual(Browser.RowTexts({ type = "header", kind = P.ROW_PLAYLIST }).top, "Playlists")
+    assertEqual(Browser.RowTexts({ type = "header", kind = P.ROW_ALBUM }).top, "Albums")
+    local loading = Browser.RowTexts({ type = "loading" })
+    assertEqual(loading.layout, "single")
+    assertEqual(loading.role, "status")
+    assertEqual(loading.top, "Loading...")
+    assertEqual(Browser.RowTexts({ type = "failed" }).top, "Could not load this list.")
+    assertEqual(Browser.RowTexts({ type = "failed" }).bottom, "")
+end)

@@ -91,8 +91,8 @@ end
 -- give fontSizeSmall a different value than the one the button was sized
 -- under -- today's three presets happen to share one value, but nothing
 -- guarantees that stays true).
-local function ApplyButtonStyle(theme, button, isActive)
-    local color = isActive and theme.textAccent or theme.textMuted
+local function ApplyButtonStyle(theme, button, isActive, isLit)
+    local color = (isActive or isLit) and theme.textAccent or theme.textMuted
     button.Label:SetFont(theme.fontFace, theme.fontSizeSmall, "")
     button.Label:SetTextColor(color.r, color.g, color.b, color.a)
     button:SetWidth(button.Label:GetStringWidth() + TAB_PAD_X * 2)
@@ -110,7 +110,12 @@ end
 
 -- ns.Tabs.Create(parent, specs) -> tabStrip
 --
--- specs: array of { id, label, build(parent) -> frame }. `label` is
+-- specs: array of { id, label, build(parent) -> frame, onClick, isLit }. A spec
+-- with `onClick` is an action, not a pane: selecting it calls onClick() and
+-- changes neither the active tab nor the shown pane (it needs no `build`).
+-- `isLit()`, optional, makes its label accent-coloured while it returns true
+-- (a window the action opened); strip:Refresh() repaints after that changes.
+-- `label` is
 -- already caller-localized text (ns.L[...] resolved by the caller, per
 -- this addon's "every file that touches ns.L owns its own keys"
 -- convention) -- this file only ever displays it verbatim.
@@ -183,7 +188,8 @@ function Tabs.Create(parent, specs)
             theme.panelBg.from.r, theme.panelBg.from.g, theme.panelBg.from.b, theme.panelBg.from.a)
 
         for _, spec in ipairs(specs) do
-            ApplyButtonStyle(theme, buttons[spec.id], spec.id == activeId)
+            ApplyButtonStyle(theme, buttons[spec.id], spec.id == activeId,
+                spec.isLit ~= nil and spec.isLit() == true)
         end
     end
 
@@ -219,12 +225,22 @@ function Tabs.Create(parent, specs)
             return false
         end
 
+        if matchedSpec.onClick then
+            matchedSpec.onClick()
+            ApplyStyle(ns.Themes.Current())
+            return true
+        end
+
         activeId = id
         EnsurePaneBuilt(matchedSpec)
         ShowPane(id)
         PositionActiveMask()
         ApplyStyle(ns.Themes.Current())
         return true
+    end
+
+    function strip:Refresh()
+        ApplyStyle(ns.Themes.Current())
     end
 
     function strip:GetActiveTab()

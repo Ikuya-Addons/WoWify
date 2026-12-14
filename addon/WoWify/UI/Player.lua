@@ -329,6 +329,9 @@ local function FormatTime(seconds)
     return ("%d:%02d"):format(minutes, secs)
 end
 
+-- Exposed for UI/Browser.lua, which shows track lengths in the same format.
+Player.FormatTime = FormatTime
+
 -- ============================================================================
 -- Structural constants -- plain pixel sizes outside the theme schema (a
 -- button's own size, an art frame's own size, a layout's own width/height)
@@ -477,6 +480,14 @@ end
 -- on the frame's scale at the time, so a screen-pixel value is the only
 -- one that still means the same place after the scale later changes (via
 -- the Settings slider, with no intervening drag to re-save it).
+-- The Playlists window sits on whichever side of the player has room; ask it
+-- to choose again after the player moved.
+local function RepositionBrowser()
+    if ns.Browser then
+        ns.Browser.Reposition()
+    end
+end
+
 local function SavePosition()
     if not panel then
         return
@@ -537,6 +548,7 @@ local function RestorePosition()
     panel:ClearAllPoints()
     panel:SetPoint(ANCHOR_POINT, UIParent, ANCHOR_REL_POINT, rawX, rawY)
     panel:SetClampedToScreen(true)
+    RepositionBrowser()
 end
 
 local function ApplyLock()
@@ -575,6 +587,11 @@ local function ApplyLayout(layoutName)
     currentLayout = layoutName
     local theme = ns.Themes.Current()
     local isCompact = layoutName == "compact"
+
+    -- The Playlists window is opened from the expanded layout's tab strip.
+    if layoutName ~= "expanded" and ns.Browser then
+        ns.Browser.Hide()
+    end
 
     -- Forces the thinner nineslice-tooltip look under the
     -- ornate nineslice-dialog style while compact, regardless of which
@@ -961,7 +978,8 @@ end
 -- ============================================================================
 -- The expanded layout's tab strip (Lyrics, Playlists, Search,
 -- Queue, Zones -- order matches the accepted design's tab row exactly).
--- Playlists/Queue share ns.Panes.List.Create; Search/Zones each get a
+-- Queue uses ns.Panes.List.Create (Playlists is a window of its own, UI/Browser.lua);
+-- Search/Zones each get a
 -- plain centred "coming with the companion" message rather than being
 -- hidden tabs: they need a companion
 -- that does not exist yet, so the pane says so rather than pretending
@@ -990,78 +1008,19 @@ local LIST_ROW_DETAIL_SHARE = 0.4
 local LIST_ROW_TEXT_GAP = 10
 local LIST_ROW_FALLBACK_WIDTH = 300 -- a row asked for its width before it has one
 
-local function NaturalWidth(fontString)
-    fontString:SetWidth(0) -- unconstrained, so the measure is of the whole text
-    local measure = fontString.GetUnboundedStringWidth or fontString.GetStringWidth
-    local width = measure(fontString)
-    return type(width) == "number" and width or 0
-end
-
 local function LayoutRowTexts(button, main, detail)
     local rowWidth = button:GetWidth()
     if type(rowWidth) ~= "number" or rowWidth <= 0 then
         rowWidth = LIST_ROW_FALLBACK_WIDTH
     end
     local inner = rowWidth - 2 * LIST_ROW_PADDING
-    local detailWidth = math.min(NaturalWidth(detail), math.floor(inner * LIST_ROW_DETAIL_SHARE))
+    local detailWidth = math.min(ns.Widgets.NaturalTextWidth(detail), math.floor(inner * LIST_ROW_DETAIL_SHARE))
     detail:SetWordWrap(false)
     detail:SetJustifyH("RIGHT")
     detail:SetWidth(math.max(detailWidth, 1))
     main:SetWordWrap(false)
     main:SetJustifyH("LEFT")
     main:SetWidth(math.max(inner - detailWidth - (detailWidth > 0 and LIST_ROW_TEXT_GAP or 0), 1))
-end
-
--- "%d songs"/"%d song" picked by count: a bare
--- "%d songs" read as "1 songs" for a single-track playlist.
-local function FormatTrackCount(count)
-    count = count or 0
-    if count == 1 then
-        return ns.L.WOWIFY_PANE_LIST_TRACK_COUNT_ONE:format(count)
-    end
-    return ns.L.WOWIFY_PANE_LIST_TRACK_COUNT:format(count)
-end
-
--- opts.renderRow for the Playlists tab's ns.Panes.List pane. `data` is one
--- entry of ns.State.Get().playlists (ns.Fixture's own shape: { name,
--- trackCount }). `isFirstBind` is ns.Panes.List's own signal (see
--- List.BindButtonToList's comment): true exactly when THIS row button's
--- ownership just changed to the Playlists pane, including a hand-off from
--- a DIFFERENT renderer (Queue's) that left ITS OWN fields on the same
--- physical button. ns.Panes.List itself already hides every foreign
--- field the instant that happens (the real fix -- the earlier
--- per-renderer `playlistRowBuilt` flag only stopped the
--- CRASH, not a silent overlay: Queue's TitleText/ArtistText stayed
--- SHOWN underneath Playlists' own NameText/CountText, same layer, no Lua
--- error). This function's own job is now just: reuse NameText/CountText
--- if this exact button already has them (never recreate -- they are
--- never destroyed, only hidden, so recreating would leak a new FontString
--- every hand-off), and re-:Show() them on every isFirstBind, since
--- ns.Panes.List's wipe just hid them (even if THIS renderer owned them
--- the previous time around).
-local function RenderPlaylistRow(button, data, index, isFirstBind)
-    if not button.NameText then
-        button.NameText = button:CreateFontString(nil, "OVERLAY")
-        button.NameText:SetPoint("LEFT", button, "LEFT", LIST_ROW_PADDING, 0)
-        button.CountText = button:CreateFontString(nil, "OVERLAY")
-        button.CountText:SetPoint("RIGHT", button, "RIGHT", -LIST_ROW_PADDING, 0)
-        SetRowPlaceholderFont(button.NameText)
-        SetRowPlaceholderFont(button.CountText)
-    end
-    if isFirstBind then
-        button.NameText:Show()
-        button.CountText:Show()
-    end
-
-    local theme = ns.Themes.Current()
-    button.NameText:SetFont(theme.fontFace, theme.fontSizeBody, "")
-    button.NameText:SetTextColor(theme.textBody.r, theme.textBody.g, theme.textBody.b, theme.textBody.a)
-    button.CountText:SetFont(theme.fontFace, theme.fontSizeSmall, "")
-    button.CountText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
-
-    button.NameText:SetText((data and data.name) or "")
-    button.CountText:SetText(FormatTrackCount(data and data.trackCount))
-    LayoutRowTexts(button, button.NameText, button.CountText)
 end
 
 -- The right-hand text of a queue row: the artist, then the track's length
@@ -1080,8 +1039,9 @@ end
 
 -- opts.renderRow for the Queue tab's ns.Panes.List pane. `data` is one
 -- entry of ns.State.Get().queue ({ title, artist, duration }; the fixture's own
--- tracks carry more, and the link's decoded rows are exactly these three). See RenderPlaylistRow's own comment
--- above for the full reasoning -- this is the same pattern, mirrored.
+-- tracks carry more, and the link's decoded rows are exactly these three).
+-- List.BindButtonToList hides every foreign region the moment this pane takes a
+-- button over, so isFirstBind only has to re-show the two font strings.
 local function RenderQueueRow(button, data, index, isFirstBind)
     if not button.TitleText then
         button.TitleText = button:CreateFontString(nil, "OVERLAY")
@@ -1105,194 +1065,6 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     button.TitleText:SetText((data and data.title) or "")
     button.ArtistText:SetText(Player.QueueRowDetail(data))
     LayoutRowTexts(button, button.TitleText, button.ArtistText)
-end
-
--- The right-hand text of an index row: an album's artist, otherwise the song
--- count when the library knows it.
-local function IndexRowDetail(data)
-    local P = ns.Link and ns.Link.Protocol
-    local isAlbum = P ~= nil and data.kind == P.ROW_ALBUM
-    if not isAlbum and (data.count or 0) > 0 then
-        return FormatTrackCount(data.count)
-    end
-    if (isAlbum or (data.count or 0) == 0) and data.sub and data.sub ~= "" then
-        return data.sub
-    end
-    return ""
-end
-
-local function HeaderText(kind)
-    local P = ns.Link.Protocol
-    if kind == P.ROW_RECENT then return ns.L.WOWIFY_PANE_PLAYLISTS_RECENT end
-    if kind == P.ROW_ALBUM then return ns.L.WOWIFY_PANE_PLAYLISTS_ALBUMS end
-    return ns.L.WOWIFY_PANE_PLAYLISTS_PLAYLISTS
-end
-
--- Shows or hides the two font strings a renderer owns, if it has made them.
-local function SetPairShown(first, second, shown)
-    if first then first:SetShown(shown) end
-    if second then second:SetShown(shown) end
-end
-
--- One row of the Playlists tab. `data` is a display row from
--- ns.Panes.List.BuildLibraryRows, or (demo, no library) one of the fixture's
--- { name, trackCount } playlists. Row buttons are shared between row kinds and
--- between panes, so every bind shows the font strings it uses and hides the
--- other renderers' ones.
-local function RenderPlaylistsRow(button, data, index, isFirstBind)
-    if not data or not data.type then
-        SetPairShown(button.TitleText, button.ArtistText, false)
-        RenderPlaylistRow(button, data, index, true)
-        return
-    end
-    if not button.NameText then
-        RenderPlaylistRow(button, nil, index, true)
-    end
-    local theme = ns.Themes.Current()
-    if data.type == "track" then
-        if not button.TitleText then
-            RenderQueueRow(button, nil, index, true)
-        end
-        SetPairShown(button.NameText, button.CountText, false)
-        RenderQueueRow(button, data, index, true)
-        return
-    end
-    SetPairShown(button.TitleText, button.ArtistText, false)
-    SetPairShown(button.NameText, button.CountText, true)
-    local name, detail, color
-    local nameSize = theme.fontSizeBody
-    if data.type == "index" then
-        name, detail, color = data.name or "", IndexRowDetail(data), theme.textBody
-    elseif data.type == "header" then
-        -- A section heading: smaller and in the accent colour, so it reads as
-        -- a divider between groups and not as one more playlist.
-        name, detail, color, nameSize = HeaderText(data.kind), "", theme.textAccent, theme.fontSizeSmall
-    elseif data.type == "loading" then
-        name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_LOADING, "", theme.textMuted
-    else
-        name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_FAILED, "", theme.textMuted
-    end
-    button.NameText:SetFont(theme.fontFace, nameSize, "")
-    button.NameText:SetTextColor(color.r, color.g, color.b, color.a)
-    button.CountText:SetFont(theme.fontFace, theme.fontSizeSmall, "")
-    button.CountText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
-    button.NameText:SetText(name)
-    button.CountText:SetText(detail)
-    LayoutRowTexts(button, button.NameText, button.CountText)
-end
-
-local function IsLibraryRowClickable(data)
-    return data ~= nil and (data.type == "index" or data.type == "track")
-end
-
--- Display rows for the current library view. The pane repaints on a new table,
--- so the same one is handed back until the view really changes.
-local libraryCache = {}
-local EMPTY_ROWS = {}
-
-local function PlaylistsData()
-    local state = ns.State.Get()
-    local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
-    local kind = ns.Panes.List.PlaylistsPaneState(state, fixtureRunning)
-    if kind == "noSource" then
-        return EMPTY_ROWS
-    end
-    if kind == "demo" then
-        return state.playlists
-    end
-    local view = ns.Link.Library.View(state)
-    local c = libraryCache
-    if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows
-        or c.loading ~= view.loading or c.failed ~= view.failed or c.total ~= view.total then
-        c.mode, c.source, c.loading, c.failed, c.total = view.mode, view.rows, view.loading, view.failed, view.total
-        c.rows = ns.Panes.List.BuildLibraryRows(view, ns.Link.Protocol)
-    end
-    return c.rows
-end
-
--- True while the library's list is open on screen.
-local function PlaylistsDetailShown()
-    local state = ns.State.Get()
-    return (state.libraryRev or 0) > 0 and state.openList ~= nil
-end
-
-local function PlaylistsEmptyText()
-    local state = ns.State.Get()
-    local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
-    local kind = ns.Panes.List.PlaylistsPaneState(state, fixtureRunning)
-    if kind == "noSource" then
-        return ns.L.WOWIFY_PANE_PLAYLISTS_NO_SOURCE
-    end
-    if kind == "library" and state.openList ~= nil then
-        return ns.L.WOWIFY_PANE_PLAYLISTS_LIST_EMPTY
-    end
-    return ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY
-end
-
-local function OnPlaylistsRowClick(data)
-    if not IsLibraryRowClickable(data) then
-        return
-    end
-    if data.type == "index" then
-        ns.Link.Library.Open(data.item)
-    else
-        local open = ns.State.Get().openList
-        if open then
-            ns.Link.Controls.PlayList(open.item, data.track)
-        end
-    end
-end
-
--- The list's header strip: back button, the list's name, Play button.
-local PLAYLISTS_HEADER_HEIGHT = 28
-local PLAYLISTS_PLAY_WIDTH = 52
-local PLAYLISTS_SCROLLBAR_GUTTER = 18 -- matches the list pane, so Play clears the scroll bar
-local PLAYLISTS_HEADER_GAP = 6
-
-local function BuildPlaylistsHeader(strip)
-    strip.Back = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = "<" },
-        onClick = function() ns.Link.Library.Back() end,
-    })
-    strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
-    strip.Play = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY },
-        onClick = function()
-            local open = ns.State.Get().openList
-            if open then
-                ns.Link.Controls.PlayList(open.item, nil)
-            end
-        end,
-    })
-    strip.Play:SetWidth(PLAYLISTS_PLAY_WIDTH)
-    strip.Play:SetPoint("RIGHT", strip, "RIGHT", -PLAYLISTS_SCROLLBAR_GUTTER, 0)
-    strip.Name = ns.Widgets.CreateLabel(strip, "body")
-    strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", PLAYLISTS_HEADER_GAP, 0)
-    strip.Name:SetPoint("RIGHT", strip.Play, "LEFT", -PLAYLISTS_HEADER_GAP, 0)
-    strip.Name:SetHeight(PLAYLISTS_HEADER_HEIGHT)
-end
-
-local function UpdatePlaylistsHeader(strip)
-    local open = ns.State.Get().openList
-    local name = open and open.name or ""
-    if strip.shownName ~= name then
-        strip.shownName = name
-        strip.Name:SetText(name)
-    end
-end
-
--- Passes the last library row on screen to the library, which decides whether
--- another page is wanted.
-local function OnPlaylistsLastVisible(index, data)
-    if (ns.State.Get().libraryRev or 0) == 0 then
-        return
-    end
-    ns.Link.Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
-end
-
-local function PlaylistsViewKey()
-    local open = ns.State.Get().openList
-    return open and open.item or "index"
 end
 
 -- A tab whose feature does not exist yet (Search, Zones -- both need a
@@ -1327,25 +1099,17 @@ local function BuildTabSpecs()
             end,
         },
         {
+            -- Not a pane: the tab opens and closes the Playlists window
+            -- beside the player (UI/Browser.lua) and leaves the selected pane alone.
             id = "playlists",
             label = ns.L.WOWIFY_TAB_PLAYLISTS,
-            build = function(parent)
-                return ns.Panes.List.Create(parent, {
-                    getData = PlaylistsData,
-                    renderRow = RenderPlaylistsRow,
-                    onClick = OnPlaylistsRowClick,
-                    isClickable = IsLibraryRowClickable,
-                    getViewKey = PlaylistsViewKey,
-                    onLastVisible = OnPlaylistsLastVisible,
-                    getEmptyText = PlaylistsEmptyText,
-                    emptyText = ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY,
-                    header = {
-                        height = PLAYLISTS_HEADER_HEIGHT,
-                        build = BuildPlaylistsHeader,
-                        update = UpdatePlaylistsHeader,
-                        isShown = PlaylistsDetailShown,
-                    },
-                })
+            onClick = function()
+                if ns.Browser then
+                    ns.Browser.Toggle()
+                end
+            end,
+            isLit = function()
+                return ns.Browser ~= nil and ns.Browser.IsShown()
             end,
         },
         {
@@ -1400,7 +1164,10 @@ local function EnsureBuilt()
     -- compact bar drags via panel's own OnDragStop further down. Both have to
     -- persist the result, or the next RestorePosition -- scale change, login,
     -- resolution change -- silently throws the drag away.
-    header.OnDragStopped = SavePosition
+    header.OnDragStopped = function()
+        SavePosition()
+        RepositionBrowser()
+    end
 
     art = ns.Widgets.CreateArtFrame(panel, STANDARD_ART_SIZE)
 
@@ -1553,6 +1320,7 @@ local function EnsureBuilt()
     panel:SetScript("OnDragStop", function()
         panel:StopMovingOrSizing()
         SavePosition()
+        RepositionBrowser()
     end)
 
     -- The quick menu's own header comment says "UI/Player.lua calls
@@ -1688,10 +1456,23 @@ function Player.IsQueueTabVisible()
         and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue"
 end
 
--- True while the Playlists tab is on screen (same rule as the Queue tab).
+-- True while the Playlists window is on screen: the player shown, in the
+-- expanded layout, with the window open and visible.
 function Player.IsPlaylistsTabVisible()
     return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
-        and tabStrip ~= nil and tabStrip:GetActiveTab() == "playlists"
+        and ns.Browser ~= nil and ns.Browser.IsVisible()
+end
+
+-- The player's frame, for UI/Browser.lua to attach its window to; nil until built.
+function Player.GetFrame()
+    return panel
+end
+
+-- Redraws the tab strip, for a tab whose lit state changed outside it.
+function Player.RefreshTabs()
+    if tabStrip then
+        tabStrip:Refresh()
+    end
 end
 
 function Player.Toggle()

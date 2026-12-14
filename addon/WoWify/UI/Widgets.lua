@@ -290,6 +290,15 @@ function Widgets.RefreshHairlines()
     end
 end
 
+-- The width of a font string's whole text on one line. Clears any width set on
+-- it first, so the measure is of the text and not of the old box.
+function Widgets.NaturalTextWidth(fontString)
+    fontString:SetWidth(0)
+    local measure = fontString.GetUnboundedStringWidth or fontString.GetStringWidth
+    local width = measure(fontString)
+    return type(width) == "number" and width or 0
+end
+
 
 -- Flat colour fill/line -- SetColorTexture needs no file at all, so there
 -- is nothing here to get wrong about a guessed texture path (the facts
