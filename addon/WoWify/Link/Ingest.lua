@@ -92,6 +92,9 @@ ns.Link.Ingest = Ingest
 local VERSION = 1
 local MAX_BODY_BYTES = 255 * 255 -- count and chunk length are each one byte
 local MAX_ASKED_AGE = 5 -- seconds: the oldest request time a stamp may claim
+local NO_LIBRARY_GRACE = 8 -- seconds a held library outlives states that bring none
+
+local noLibrarySince -- when states first stopped bringing a library, nil while they do
 
 local BOOL, STR, MS, U8, REPEAT, VOLUME = "bool", "str", "ms", "u8", "repeat", "volume"
 local FIELDS = {
@@ -229,12 +232,26 @@ function Ingest.Apply(bytes, askedAt)
     -- Likewise no library source: rows held from an earlier one go. The
     -- companion leaves the library revision out of a state when there is no
     -- library, so its absence means 0, not "unchanged".
+    -- A library that is missing only for a moment (the Spotify extension
+    -- reconnecting) must not close the list on screen: the held revision and
+    -- rows stay for NO_LIBRARY_GRACE seconds of states without one.
     if patch.libraryRev == nil then patch.libraryRev = 0 end
     if patch.libraryRev == 0 then
         local held = ns.State.Get()
-        if held.library ~= nil or held.openList ~= nil then
+        if (held.libraryRev or 0) ~= 0 then
+            local t = GetTime()
+            noLibrarySince = noLibrarySince or t
+            if t - noLibrarySince < NO_LIBRARY_GRACE then
+                patch.libraryRev = nil
+            else
+                noLibrarySince = nil
+                ns.Link.Library.Reset()
+            end
+        elseif held.library ~= nil or held.openList ~= nil then
             ns.Link.Library.Reset()
         end
+    else
+        noLibrarySince = nil
     end
     -- Both tags are left out when there is nothing to say, so their absence
     -- clears them rather than keeping an earlier track's.
