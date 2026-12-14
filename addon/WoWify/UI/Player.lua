@@ -1036,14 +1036,12 @@ local function FullRefresh()
 end
 
 -- ============================================================================
--- The expanded layout's tab strip (Lyrics, Playlists, Search,
--- Queue, Zones -- order matches the accepted design's tab row exactly).
--- Queue uses ns.Panes.List.Create (Playlists is a window of its own, UI/Browser.lua);
--- Search/Zones each get a
--- plain centred "coming with the companion" message rather than being
--- hidden tabs: they need a companion
--- that does not exist yet, so the pane says so rather than pretending
--- they are coming imminently.
+-- The expanded layout's tab strip (Lyrics, Playlists, Search, Queue,
+-- Together). Queue uses ns.Panes.List.Create (Playlists and Together are
+-- windows of their own, UI/Browser.lua and UI/Together.lua); Search gets a
+-- plain centred "coming with the companion" message rather than being a
+-- hidden tab: it needs a companion feature that does not exist yet, so the
+-- pane says so.
 -- ============================================================================
 
 local LIST_ROW_PADDING = 6
@@ -1127,8 +1125,8 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     LayoutRowTexts(button, button.TitleText, button.ArtistText)
 end
 
--- A tab whose feature does not exist yet (Search, Zones -- both need a
--- companion feature that does not exist yet): one centred,
+-- A tab whose feature does not exist yet (Search needs a companion
+-- feature that does not exist yet): one centred,
 -- wrapped, explanatory label, built through ns.Widgets' own documented
 -- constructors/setters (CreateLabel + the SetJustifyH/
 -- SetWordWrap wrappers) -- never a blank pane, which would read as broken
@@ -1206,11 +1204,6 @@ local function BuildTabSpecs()
             isLit = function()
                 return ns.Together ~= nil and ns.Together.TabIsLit() == true
             end,
-        },
-        {
-            id = "zones",
-            label = ns.L.WOWIFY_TAB_ZONES,
-            build = BuildComingWithCompanionPane(ns.L.WOWIFY_PANE_ZONES_EMPTY),
         },
     }
 end
@@ -1370,8 +1363,8 @@ local function EnsureBuilt()
     -- ApplyLayout only ever shows/hides expandedRegion itself (see above),
     -- never rebuilds or repositions anything inside it, per "one frame
     -- tree, built once." Only the Lyrics pane (tabStrip's first/default
-    -- tab) is built synchronously by this call; Playlists/Search/Queue/
-    -- Zones build lazily the first time each is actually clicked (ns.Tabs'
+    -- tab) is built synchronously by this call; Search and Queue
+    -- build lazily the first time each is actually clicked (ns.Tabs'
     -- own design decision -- see UI/Tabs.lua's header comment).
     expandedRegion = CreateFrame("Frame", nil, panel)
     tabStrip = ns.Tabs.Create(expandedRegion, BuildTabSpecs())

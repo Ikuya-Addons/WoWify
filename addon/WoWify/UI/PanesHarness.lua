@@ -22,7 +22,7 @@
 --   /wowifypanes playlists200   -- connected=true, 200-row synthetic playlists
 --   /wowifypanes empty          -- ns.State.Reset() (back to fully disconnected/empty)
 --   /wowifypanes tab <id>       -- ns.Player._debug.SelectExpandedTab(id); id one of
---                                  lyrics|playlists|search|queue|zones. A debug-only
+--                                  lyrics|playlists|search|queue. A debug-only
 --                                  accessor (see UI/Player.lua's own comment on it) that
 --                                  selects an expanded-layout tab without a mouse click on
 --                                  the game canvas -- UIForever

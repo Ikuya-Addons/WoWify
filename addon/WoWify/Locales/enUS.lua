@@ -52,12 +52,11 @@ L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify in the companion app to like track
 L.WOWIFY_UI_REASON_TOGETHER_LOCKED = "Listening with %s"
 
 -- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
--- accepted design's tab strip exactly (Lyrics, Playlists, Search, Queue, Zones).
+-- tab strip (Lyrics, Playlists, Search, Queue, Together).
 L.WOWIFY_TAB_LYRICS = "Lyrics"
 L.WOWIFY_TAB_PLAYLISTS = "Playlists"
 L.WOWIFY_TAB_SEARCH = "Search"
 L.WOWIFY_TAB_QUEUE = "Queue"
-L.WOWIFY_TAB_ZONES = "Zones"
 L.WOWIFY_TAB_TOGETHER = "Together"
 
 -- UI/Panes/List.lua -- generic emptyText default; Player.lua's Playlists/Queue tabs pass
@@ -79,7 +78,6 @@ L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP = "Play this list from the top"
 L.WOWIFY_PANE_QUEUE_EMPTY = "Nothing queued"
 L.WOWIFY_PANE_QUEUE_NO_SOURCE = "Connect Spotify in the companion app to see the queue"
 L.WOWIFY_PANE_SEARCH_EMPTY = "Search is coming with the companion -- not available yet."
-L.WOWIFY_PANE_ZONES_EMPTY = "Zone rules are coming with the companion -- not available yet."
 L.WOWIFY_PANE_LIST_TRACK_COUNT = "%d songs" -- playlist row's right-hand column, %d = trackCount
 -- other than exactly 1 (a bare "%d songs" read as "1 songs" for a single-track list).
 L.WOWIFY_PANE_LIST_TRACK_COUNT_ONE = "%d song"
