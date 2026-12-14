@@ -73,8 +73,10 @@ list of upcoming tracks in the Queue tab, and the Playlists tab, where you can o
 playlists, Liked Songs and saved albums and click a song to start it. It also makes shuffle and
 repeat reliable.
 
-Lists in the Playlists tab fill in a page at a time, about ten rows every few seconds, because
-the link between the companion and the game is slow by design.
+The Playlists tab opens a window of its own that you can drag anywhere by its title bar. Lists
+in it fill in a page at a time, about ten rows every few seconds, because the link between the
+companion and the game is slow by design. Playlist covers appear a few seconds after their rows;
+the game can show about 120 of them before a `/reload`.
 
 Spicetify modifies the Spotify app, which Spotify's terms do not allow. Whether to use it is
 your decision; WoWify never requires it.
@@ -89,7 +91,8 @@ your decision; WoWify never requires it.
 
 The extension talks only to the companion on your own PC and sends nothing anywhere else. It
 reads what is playing, your queue, and the names of your playlists, albums and their songs, so
-the game can show them; none of it is saved or logged. Other
+the game can show them; none of it is saved or logged. To show playlist covers it downloads
+those pictures from Spotify's own image servers, as Spotify itself does. Other
 Spicetify extensions run inside the same Spotify app and could do whatever this one can.
 
 To remove it, press Remove extension in the companion window and run the commands it shows, or
