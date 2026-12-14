@@ -9,8 +9,8 @@ Spicetify modifies the Spotify app, which Spotify's terms do not allow.
 
 ## What it sends, and where
 
-Only to `ws://127.0.0.1` (ports 47611 to 47615), that is, to the WoWify companion on the same
-PC. It makes no other network request. It sends:
+It sends only to `ws://127.0.0.1` (ports 47611 to 47615), that is, to the WoWify companion on
+the same PC. Its only other network request is the cover picture read described below. It sends:
 
 - the current track's title, artist and album, whether it is playing, its length and position,
   shuffle, repeat, and whether it is liked;
@@ -20,12 +20,18 @@ PC. It makes no other network request. It sends:
   albums, and Liked Songs. At most 300 entries. It is read again every minute and sent again
   when a playlist or album is added, removed or renamed;
 - on request, one page (up to 50) of songs, with title, artist and length, of a playlist, album
-  or Liked Songs that it listed.
+  or Liked Songs that it listed;
+- on request, a small 128 by 128 picture of a playlist's cover, so the game can show it.
 
-The companion can ask it for exactly ten things: play, pause, next, previous, seek, shuffle,
-repeat, like, read a page of songs of a listed playlist or album, and start a listed playlist
-or album (from the top or from a chosen song). Anything not in your library is refused. Nothing
-else is run. The file is one short script you can read in full:
+To make that picture it reads the playlist's cover from Spotify's own image servers (addresses
+ending in `.scdn.co` or `.spotifycdn.com`), the same pictures Spotify itself shows. It reads
+nothing from anywhere else, and only for playlists it has listed. The library list only says
+whether a playlist has a cover; the picture's address is never sent to the companion.
+
+The companion can ask it for exactly eleven things: play, pause, next, previous, seek, shuffle,
+repeat, like, read a page of songs of a listed playlist or album, start a listed playlist or
+album (from the top or from a chosen song), and `cover` (the small picture of a listed
+playlist). Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
 `wowify.js`.
 
 The pairing token is kept in Spotify's local storage, which other Spicetify extensions can read.

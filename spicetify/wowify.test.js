@@ -270,3 +270,73 @@ test("the file has no dynamic code and no URL but ws://127.0.0.1", () => {
     assert.ok(m[0].startsWith("ws://127.0.0.1"), "unexpected URL " + m[0]);
   }
 });
+
+test("imageUrl turns the three address forms into https addresses", () => {
+  assert.strictEqual(h.imageUrl("spotify:image:ab67706c0000da84"), "https://i.scdn.co/image/ab67706c0000da84");
+  assert.strictEqual(h.imageUrl("spotify:mosaic:aa:bb:cc:dd"), "https://mosaic.scdn.co/300/aabbccdd");
+  assert.strictEqual(h.imageUrl("https://image-cdn-ak.spotifycdn.com/image/x"), "https://image-cdn-ak.spotifycdn.com/image/x");
+  assert.strictEqual(h.imageUrl("https://i.scdn.co/image/x"), "https://i.scdn.co/image/x");
+});
+
+test("imageUrl refuses anything else", () => {
+  for (const bad of [
+    "", undefined, null, 5, "spotify:image:", "spotify:image:a/b", "spotify:image:a:b",
+    "spotify:mosaic:a:b:c", "spotify:mosaic:a:b:c:d:e", "spotify:mosaic:a:b:c:",
+    "http://i.scdn.co/image/x", "https://example.com/x", "https://scdn.co/x",
+    "https://evil.com/.scdn.co", "https://i.scdn.co.evil.com/x", "https://evilscdn.co/x",
+    "https://u:p@i.scdn.co/x", "https://i.scdn.co@evil.com/x", "ftp://i.scdn.co/x", "data:image/png;base64,AAAA",
+  ]) {
+    assert.strictEqual(h.imageUrl(bad), null, String(bad));
+  }
+});
+
+test("coverUrl prefers the standard entry, else the first with an address", () => {
+  const std = "https://i.scdn.co/image/std";
+  assert.strictEqual(h.coverUrl([{ url: "spotify:image:aa" }, { url: "spotify:image:std", label: "standard" }]), "https://i.scdn.co/image/std");
+  assert.strictEqual(h.coverUrl([{ label: "small" }, { url: "spotify:image:bb" }, { url: "spotify:image:cc", label: "x" }]), "https://i.scdn.co/image/bb");
+  assert.strictEqual(h.coverUrl([{ url: std, label: "standard" }]), std);
+  assert.strictEqual(h.coverUrl([{ url: "https://example.com/x" }]), null);
+  assert.strictEqual(h.coverUrl([null, {}, { url: "" }]), null);
+  assert.strictEqual(h.coverUrl(undefined), null);
+  assert.strictEqual(h.coverUrl([]), null);
+});
+
+test("library items carry art for playlists with a usable picture, and art is not in the change key", () => {
+  const withImg = { type: "playlist", uri: "spotify:playlist:p", name: "P", totalLength: 3, images: [{ url: "spotify:image:aa" }], lastPlayedAt: 5000 };
+  const noImg = { type: "playlist", uri: "spotify:playlist:q", name: "Q", totalLength: 1, images: [{ url: "https://example.com/x" }] };
+  const album = { type: "album", uri: "spotify:album:a", name: "A", artists: [{ name: "B" }], images: [{ url: "spotify:image:zz" }], lastPlayedAt: 6000 };
+  const recent = h.recentItems([withImg, album]);
+  const lists = h.playlistItems([withImg, noImg]);
+  const items = h.assembleLibrary(recent, null, lists, h.albumItems([album]));
+  assert.deepStrictEqual(items.map((i) => i.art), [undefined, true, true, undefined, undefined]);
+  assert.ok(!JSON.stringify(items).includes("scdn"));
+  assert.deepStrictEqual(h.coverMap([].concat(recent, lists), items), {
+    "spotify:playlist:p": "https://i.scdn.co/image/aa",
+  });
+  const plain = items.map((i) => ({ ...i, art: undefined }));
+  assert.strictEqual(h.libraryKey(items), h.libraryKey(plain));
+  assert.strictEqual(h.libraryKey(items), h.libraryKey(items.map((i) => ({ ...i, art: true }))));
+});
+
+test("validateListArg for cover needs a listed address with art", () => {
+  const lib = [{ kind: "playlist", uri: "u:a", name: "A", art: true }, { kind: "playlist", uri: "u:b", name: "B" }];
+  assert.deepStrictEqual(h.validateListArg("cover", { uri: "u:a" }, lib), { ok: true, uri: "u:a" });
+  assert.strictEqual(h.validateListArg("cover", { uri: "u:b" }, lib).ok, false);
+  assert.strictEqual(h.validateListArg("cover", { uri: "u:zz" }, lib).error, "unknown list");
+  assert.strictEqual(h.validateListArg("cover", { uri: 4 }, lib).ok, false);
+  assert.strictEqual(h.validateListArg("cover", { uri: "u:a" }, null).ok, false);
+});
+
+test("centreSquare takes the middle of a non-square image", () => {
+  assert.deepStrictEqual(h.centreSquare(300, 300), { sx: 0, sy: 0, size: 300 });
+  assert.deepStrictEqual(h.centreSquare(400, 200), { sx: 100, sy: 0, size: 200 });
+  assert.deepStrictEqual(h.centreSquare(200, 301), { sx: 0, sy: 50, size: 200 });
+});
+
+test("toBase64 matches Buffer, empty and large inputs", () => {
+  assert.strictEqual(h.toBase64(new Uint8Array(0)), "");
+  const small = Uint8Array.from([0, 1, 2, 250, 255]);
+  assert.strictEqual(h.toBase64(small), Buffer.from(small).toString("base64"));
+  const big = new Uint8Array(1000000).map((_, i) => (i * 31) & 255);
+  assert.strictEqual(h.toBase64(big), Buffer.from(big).toString("base64"));
+});
