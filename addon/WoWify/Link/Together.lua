@@ -1363,7 +1363,8 @@ function Together.New(deps, saved)
         bucket = { [PREFIX_SYNC] = { tokens = BUDGET_BURST, at = deps.now() },
             [PREFIX_CHAT] = { tokens = BUDGET_BURST, at = deps.now() } },
         counter = 0, seq = 0, dirty = false, pumping = false, whispers = {},
-        pending = nil, declined = {}, muted = {}, order = { declined = {}, muted = {} }, chat = {}, chatSeq = 0, endReason = nil,
+        pending = nil, declined = {}, muted = {}, order = { declined = {}, muted = {} },
+        chat = {}, chatSeq = 0, endReason = nil,
     }, Session)
     Reset(self)
     if saved ~= nil then
