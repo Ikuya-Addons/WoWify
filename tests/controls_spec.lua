@@ -410,3 +410,99 @@ test("PlayTrack and QueueTrack refuse bad ids, bad positions, no link and a refu
     assertEqual(C.QueueTrack("4uLU6hMCjMI75M1A2tKUQC"), false, "refused by the session")
     assertEqual(#sent, 2, "only the refused attempts reached the session")
 end)
+
+test("the coalescer sends the first push at once and the latest of a burst on the trailing edge", function()
+    local now, timers, got = 0, {}, {}
+    local C = Fresh().Link.Controls
+    local c = C.NewCoalescer(0.15, function() return now end,
+        function(wait, fn) timers[#timers + 1] = { at = now + wait, fn = fn } end,
+        function(v) got[#got + 1] = v end)
+    c.Push(10)
+    assertEqual(#got, 1, "the first push goes out at once")
+    now = 0.05
+    c.Push(20)
+    now = 0.07
+    c.Push(30)
+    assertEqual(#got, 1, "the rest wait")
+    assertEqual(#timers, 1, "one timer for the burst")
+    assertEqual(math.floor(timers[1].at * 100 + 0.5), 15, "due when the interval is over")
+    now = timers[1].at
+    timers[1].fn()
+    assertEqual(#got, 2)
+    assertEqual(got[2], 30, "the latest level")
+    now = 1
+    c.Push(40)
+    assertEqual(got[3], 40, "after a quiet spell it is immediate again")
+    assertEqual(#timers, 1, "and arms nothing")
+end)
+
+test("SetVolume clamps, moves the bar at once and sends one command per interval", function()
+    local ns, C = Fresh({ canVolume = true, volume = 0.5 })
+    assertEqual(C.SetVolume(130), true)
+    assertEqual(ns.State.Get().volume, 1, "clamped, optimistic")
+    assertEqual(#sent, 1)
+    assertEqual(sent[1].hex, "0c64", "level 100")
+    assertEqual(#sent[1].watch, 0, "nothing watched")
+    C.SetVolume(-5)
+    C.SetVolume(40)
+    assertEqual(ns.State.Get().volume, 0.4, "the bar follows every call")
+    assertEqual(#sent, 1, "coalesced")
+    WowStub.AdvanceTime(0.2)
+    assertEqual(#sent, 2, "one trailing command")
+    assertEqual(sent[2].hex, "0c28", "carrying the latest level")
+end)
+
+test("SetVolume refuses without the capability, a link or a number", function()
+    local ns, C = Fresh({ canVolume = false, volume = 0.5 })
+    assertEqual(C.SetVolume(10), false, "no canVolume")
+    ns.State.Set({ canVolume = true })
+    assertEqual(C.SetVolume("loud"), false)
+    ns.State.Set({ connected = false })
+    assertEqual(C.SetVolume(10), false, "not connected")
+    assertEqual(#sent, 0)
+    assertEqual(ns.State.Get().volume, 0.5, "untouched")
+end)
+
+local function QueueState(extra)
+    local fields = { canQueueEdit = true, queueRev = 9, queueHeldRev = 7,
+        queue = { { title = "a" }, { title = "b" }, { title = "c" } } }
+    for k, v in pairs(extra or {}) do fields[k] = v end
+    return fields
+end
+
+test("QueueEdit names the revision of the rows held and hurries the queue", function()
+    local ns, C = Fresh(QueueState())
+    local hurried = 0
+    ns.Link.Session.HurryQueue = function() hurried = hurried + 1 end
+    local P = ns.Link.Protocol
+    assertEqual(C.QueueEdit(P.QUEUE_OP_MOVE, 2, 0), true)
+    assertEqual(sent[1].hex, "0d" .. "03" .. "07" .. "02" .. "00", "move, held rev 7 not 9")
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 1), true)
+    assertEqual(sent[2].hex, "0d0107" .. "0100")
+    assertEqual(C.QueueEdit(P.QUEUE_OP_JUMP, 0), true)
+    assertEqual(sent[3].hex, "0d0207" .. "0000")
+    assertEqual(C.QueueEdit(P.QUEUE_OP_CLEAR), true)
+    assertEqual(sent[4].hex, "0d0407" .. "0000")
+    assertEqual(hurried, 4)
+end)
+
+test("QueueEdit refuses what does not fit, and what the player may not do", function()
+    local ns, C = Fresh(QueueState())
+    local P = ns.Link.Protocol
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 3), false, "past the rows")
+    assertEqual(C.QueueEdit(P.QUEUE_OP_MOVE, 0, 3), false, "target past the rows")
+    assertEqual(C.QueueEdit(P.QUEUE_OP_MOVE, 1, 1), false, "move to itself")
+    assertEqual(C.QueueEdit(99, 0), false, "unknown op")
+    ns.State.Set({ queueHeldRev = 0 })
+    assertEqual(C.QueueEdit(P.QUEUE_OP_CLEAR), false, "no queue held")
+    ns.State.Set({ queueHeldRev = 7, canQueueEdit = false })
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 0), false, "no capability")
+    ns.State.Set({ canQueueEdit = true })
+    ns.Link.TogetherWire = { PlayerState = function() return { listening = true, host = "H" } end }
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 0), false, "a listener")
+    ns.Link.TogetherWire = { PlayerState = function() return nil end }
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 0), true, "a host or a solo player")
+    ns.State.Set({ connected = false })
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 0), false, "not connected")
+    assertEqual(#sent, 1)
+end)

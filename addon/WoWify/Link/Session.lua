@@ -696,6 +696,12 @@ function Session.Poke()
     Pump()
 end
 
+-- The queue was just edited: the next tick asks for it again as soon as a state
+-- announces a new revision, without waiting out the usual spacing between asks.
+function Session.HurryQueue()
+    lastQueueAskAt = -math.huge
+end
+
 -- One housekeeping pass, every TICK_SECONDS.
 function Session.Tick()
     if not running then return end

@@ -121,6 +121,95 @@ function Controls.SetRepeat(mode)
     return Send(Encode(ns.Link.Protocol.CMD_REPEAT, arg), { repeatMode = mode }, { "repeatMode" })
 end
 
+-- A trailing-edge coalescer: Push(value) any number of times; `send` gets the
+-- latest value, at most once per `interval` seconds. The first push after a
+-- quiet spell goes out at once. Pure: the clock and the timer are parameters.
+function Controls.NewCoalescer(interval, clock, after, send)
+    local pending, lastAt, armed
+    local coalescer = {}
+    local function Flush()
+        armed = false
+        if pending == nil then return end
+        local value = pending
+        pending, lastAt = nil, clock()
+        send(value)
+    end
+    function coalescer.Push(value)
+        pending = value
+        if armed then return end
+        local wait = lastAt and (lastAt + interval - clock()) or 0
+        if wait <= 0 then
+            Flush()
+        else
+            armed = true
+            after(wait, Flush)
+        end
+    end
+    return coalescer
+end
+
+local VOLUME_INTERVAL = 0.15 -- seconds between volume commands
+
+local function SendVolume(percent)
+    local payload = ns.Link.Protocol.EncodeVolume(percent)
+    if not payload then return end
+    -- Not watched (the bar already moved): shown once more, and a newer level
+    -- takes the place of one still waiting.
+    ns.Link.Session.Command(payload, {}, "volume")
+end
+
+local volumeCoalescer
+
+-- Sets Spotify's volume to `level` percent (0..100, clamped). The bar moves at
+-- once; the command goes out within VOLUME_INTERVAL carrying the latest level.
+function Controls.SetVolume(level)
+    if type(level) ~= "number" or level ~= level then return false, "volume needs a number" end
+    local reason = Unavailable()
+    if reason then return false, reason end
+    if ns.State.Get().canVolume ~= true then return false, "volume is not available" end
+    level = math.max(0, math.min(math.floor(level + 0.5), ns.Link.Protocol.MAX_VOLUME))
+    ns.State.Set({ volume = level / 100 })
+    volumeCoalescer = volumeCoalescer or Controls.NewCoalescer(VOLUME_INTERVAL, GetTime, C_Timer.After, SendVolume)
+    volumeCoalescer.Push(level)
+    return true
+end
+
+-- True while this player listens in someone's Listen Along session: the same
+-- answer the player's lock reads.
+local function IsListener()
+    local wire = ns.Link.TogetherWire
+    local together = wire and wire.PlayerState and wire.PlayerState() or nil
+    return type(together) == "table" and together.listening == true
+end
+
+-- Edits the upcoming songs: `op` is a Protocol.QUEUE_OP_* value, `index` and
+-- `to` 0-based positions among the rows held (the rows on screen). The command
+-- names the revision those rows came from, so the companion can refuse an edit
+-- made against a queue that has since changed. Not optimistic: the rows are
+-- asked for again at once and refresh when they arrive.
+function Controls.QueueEdit(op, index, to)
+    local P = ns.Link.Protocol
+    local reason = Unavailable()
+    if reason then return false, reason end
+    local state = ns.State.Get()
+    if state.canQueueEdit ~= true then return false, "queue editing is not available" end
+    if IsListener() then return false, "listening to a session" end
+    local rows = type(state.queue) == "table" and #state.queue or 0
+    local rev = state.queueHeldRev
+    if not rev or rev == 0 then return false, "no queue held" end
+    index, to = index or 0, to or 0
+    if op ~= P.QUEUE_OP_CLEAR then
+        if index >= rows then return false, "no such row" end
+        if op == P.QUEUE_OP_MOVE and to >= rows then return false, "no such row" end
+    end
+    local payload = P.EncodeQueueEdit(op, rev, index, to)
+    if not payload then return false, "not a valid queue edit" end
+    local ok, why = ns.Link.Session.Command(payload, {})
+    if not ok then return false, why or "command refused" end
+    if ns.Link.Session.HurryQueue then ns.Link.Session.HurryQueue() end
+    return true
+end
+
 -- Starts library row `item` (0-based) from song `trackIndex` (0-based; nil =
 -- from the top). Not optimistic: the player changes when the next state
 -- arrives, so nothing is patched and no State field is watched. The command
