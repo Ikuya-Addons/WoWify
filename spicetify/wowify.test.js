@@ -143,6 +143,55 @@ test("albumItems keeps albums with the first artist, count 0", () => {
   ]);
 });
 
+test("albumItems come in a stable order that does not follow play history", () => {
+  const a = al("beta", "spotify:album:2", "X");
+  const b = al("Alpha", "spotify:album:9", "X");
+  const c = al("alpha", "spotify:album:1", "X");
+  const want = ["spotify:album:1", "spotify:album:9", "spotify:album:2"];
+  assert.deepStrictEqual(h.albumItems([a, b, c]).map((i) => i.uri), want);
+  assert.deepStrictEqual(h.albumItems([c, a, b]).map((i) => i.uri), want);
+  assert.deepStrictEqual(h.albumItems([b, c, a]).map((i) => i.uri), want);
+});
+
+test("the library key is the same when Spotify returns the albums in another order", () => {
+  const contents = [al("B", "spotify:album:b", "X"), al("A", "spotify:album:a", "X"), pl("P", "spotify:playlist:p", 3)];
+  const send = (c) => h.assembleLibrary(h.recentItems(c), null, [], h.albumItems(c));
+  assert.strictEqual(h.libraryKey(send(contents)), h.libraryKey(send([contents[1], contents[2], contents[0]])));
+});
+
+test("libraryKey sees an album's artist change", () => {
+  const row = { kind: "album", name: "A", sub: "X", count: 0, uri: "u:a" };
+  assert.notStrictEqual(h.libraryKey([row]), h.libraryKey([{ ...row, sub: "Y" }]));
+});
+
+test("holdRecents keeps the recent rows as first sent while the key is unchanged", () => {
+  const rec = (n) => ({ kind: "recent", name: n, sub: "", count: 1, uri: "u:" + n });
+  const rest = [{ kind: "playlist", name: "P", sub: "", count: 3, uri: "u:p" }];
+  const prev = [rec("r1"), rec("r2"), ...rest];
+  const same = [rec("r9"), ...rest.map((r) => ({ ...r, count: 4 }))];
+  assert.deepStrictEqual(h.holdRecents(same, prev), [rec("r1"), rec("r2"), { ...rest[0], count: 4 }]);
+  const changed = [rec("r9"), { ...rest[0], name: "P2" }];
+  assert.strictEqual(h.holdRecents(changed, prev), changed);
+  assert.strictEqual(h.holdRecents(same, null), same);
+});
+
+test("a failed section read re-uses the last good read; a first failure gives null", async () => {
+  const store = {};
+  assert.strictEqual(await h.readSection(store, "x", async () => { throw new Error("no"); }), null);
+  assert.deepStrictEqual(await h.readSection(store, "x", async () => [1, 2]), [1, 2]);
+  assert.deepStrictEqual(await h.readSection(store, "x", async () => { throw new Error("no"); }), [1, 2]);
+  assert.deepStrictEqual(await h.readSection(store, "x", async () => []), []);
+  assert.deepStrictEqual(await h.readSection(store, "x", async () => { throw new Error("no"); }), []);
+});
+
+test("a briefly empty user name falls back to the last known one", () => {
+  const store = {};
+  assert.strictEqual(h.rememberUser(store, ""), "");
+  assert.strictEqual(h.rememberUser(store, "me"), "me");
+  assert.strictEqual(h.rememberUser(store, ""), "me");
+  assert.strictEqual(h.rememberUser(store, "you"), "you");
+});
+
 test("likedItem needs a user name", () => {
   assert.deepStrictEqual(h.likedItem(596, "me"), { kind: "liked", name: "Liked Songs", sub: "", count: 596, uri: "spotify:user:me:collection" });
   assert.strictEqual(h.likedItem(5, undefined), null);
