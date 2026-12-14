@@ -31,7 +31,7 @@ test("buildState from a full Player.data", () => {
     shuffle: true,
     repeat: 2,
     liked: true,
-    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false },
+    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false },
   });
 });
 
@@ -50,7 +50,7 @@ test("buildState with missing metadata gives empty strings", () => {
     assert.strictEqual(s.positionMs, 0);
     assert.strictEqual(s.playing, false);
     assert.strictEqual(s.liked, false);
-    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false });
+    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false, volume: false, queueEdit: false });
     assert.ok(!("track" in s));
   }
 });
@@ -69,14 +69,14 @@ const entry = (title, artist, duration) => ({
 
 test("trimQueue reads title, artist and numeric duration", () => {
   assert.deepStrictEqual(h.trimQueue([entry("A", "X", "180000"), entry("B", "Y", "90000")]), [
-    { title: "A", artist: "X", durationMs: 180000 },
-    { title: "B", artist: "Y", durationMs: 90000 },
+    { title: "A", artist: "X", durationMs: 180000, uri: "", uid: "u", queued: false },
+    { title: "B", artist: "Y", durationMs: 90000, uri: "", uid: "u", queued: false },
   ]);
 });
 
 test("trimQueue skips entries without a title and bad shapes", () => {
   const out = h.trimQueue([entry("", "X", "1"), null, {}, { contextTrack: {} }, entry("Ok", "Z", "x")]);
-  assert.deepStrictEqual(out, [{ title: "Ok", artist: "Z", durationMs: 0 }]);
+  assert.deepStrictEqual(out, [{ title: "Ok", artist: "Z", durationMs: 0, uri: "", uid: "u", queued: false }]);
   assert.deepStrictEqual(h.trimQueue(undefined), []);
 });
 
@@ -605,4 +605,179 @@ test("a 40-row page of 1000-character names stays inside the message limits", ()
     const bytes = h.byteLen(JSON.stringify({ type: "tracks", id: 1, total: 40, offset: 0, tracks: page.tracks }));
     assert.ok(bytes < 60000, String(bytes));
   }
+});
+
+// ---- Volume and queue editing ----
+
+const T1 = "spotify:track:" + "a".repeat(22);
+const T2 = "spotify:track:" + "b".repeat(22);
+const T3 = "spotify:track:" + "c".repeat(22);
+const T4 = "spotify:track:" + "d".repeat(22);
+
+test("volumeLevel maps 0..1 to a whole 0..100 and rejects non-numbers", () => {
+  assert.strictEqual(h.volumeLevel(0), 0);
+  assert.strictEqual(h.volumeLevel(0.5), 50);
+  assert.strictEqual(h.volumeLevel(0.333), 33);
+  assert.strictEqual(h.volumeLevel(1), 100);
+  assert.strictEqual(h.volumeLevel(1.7), 100);
+  assert.strictEqual(h.volumeLevel(-1), 0);
+  for (const v of [undefined, null, "0.5", NaN, Infinity]) assert.strictEqual(h.volumeLevel(v), null);
+});
+
+test("buildState carries volume only with the capability and a usable level", () => {
+  const caps = { ...allCaps, volume: true, queueEdit: true };
+  const s = h.buildState({ ...playerData, volume: 0.25 }, false, caps);
+  assert.strictEqual(s.volume, 25);
+  assert.strictEqual(s.can.volume, true);
+  assert.strictEqual(s.can.queueEdit, true);
+  assert.ok(!("volume" in h.buildState({ ...playerData, volume: 0.25 }, false, allCaps)));
+  assert.ok(!("volume" in h.buildState(playerData, false, caps)));
+});
+
+test("validateVolumeArg takes whole numbers 0..100 only", () => {
+  assert.deepStrictEqual(h.validateVolumeArg({ level: 0 }), { ok: true, level: 0 });
+  assert.deepStrictEqual(h.validateVolumeArg({ level: 100 }), { ok: true, level: 100 });
+  for (const a of [undefined, null, 5, {}, { level: -1 }, { level: 101 }, { level: 50.5 }, { level: "50" }, { level: NaN }]) {
+    assert.deepStrictEqual(h.validateVolumeArg(a), { ok: false, error: "bad argument" });
+  }
+});
+
+test("queueUri accepts tracks, episodes and local files only", () => {
+  assert.strictEqual(h.queueUri(T1), T1);
+  assert.strictEqual(h.queueUri("spotify:episode:" + "E".repeat(22)), "spotify:episode:" + "E".repeat(22));
+  assert.strictEqual(h.queueUri("spotify:local:Artist:Album:Title:215"), "spotify:local:Artist:Album:Title:215");
+  for (const v of ["", "spotify:track:short", "spotify:album:" + "a".repeat(22), "https://x", "spotify:local:a b", "spotify:local:", undefined, 5]) {
+    assert.strictEqual(h.queueUri(v), "");
+  }
+});
+
+test("trimQueue keeps identity and says whether a row was queued by the user", () => {
+  const rows = h.trimQueue([
+    { contextTrack: { uri: T1, uid: "u1", metadata: { title: "A", artist_name: "X", duration: "1" } }, provider: "queue" },
+    { contextTrack: { uri: T2, uid: "u2", metadata: { title: "B", artist_name: "Y", duration: "2" } }, provider: "context" },
+  ]);
+  assert.deepStrictEqual(rows.map((r) => [r.uri, r.uid, r.queued]), [[T1, "u1", true], [T2, "u2", false]]);
+  assert.deepStrictEqual(h.queueWire(rows)[0], { title: "A", artist: "X", durationMs: 1, uri: T1 });
+  assert.notStrictEqual(h.queueKey(rows), h.queueKey([{ ...rows[0], uri: T3 }, rows[1]]));
+});
+
+test("validateQueueEditArg checks op, positions and address", () => {
+  assert.deepStrictEqual(h.validateQueueEditArg({ op: "remove", index: 2, uri: T1 }), { ok: true, op: "remove", index: 2, to: 0, uri: T1 });
+  assert.deepStrictEqual(h.validateQueueEditArg({ op: "move", index: 3, to: 0, uri: T1 }), { ok: true, op: "move", index: 3, to: 0, uri: T1 });
+  assert.deepStrictEqual(h.validateQueueEditArg({ op: "clear" }), { ok: true, op: "clear", index: 0, to: 0, uri: "" });
+  const bad = { ok: false, error: "bad argument" };
+  for (const a of [
+    undefined, null, {}, { op: "swap", index: 0, uri: T1 }, { op: "remove", uri: T1 },
+    { op: "remove", index: -1, uri: T1 }, { op: "remove", index: 10, uri: T1 }, { op: "remove", index: 1.5, uri: T1 },
+    { op: "remove", index: "1", uri: T1 }, { op: "remove", index: 1 }, { op: "remove", index: 1, uri: "spotify:album:" + "a".repeat(22) },
+    { op: "move", index: 1, uri: T1 }, { op: "move", index: 1, to: 10, uri: T1 }, { op: "move", index: 2, to: 2, uri: T1 },
+  ]) {
+    assert.deepStrictEqual(h.validateQueueEditArg(a), bad, JSON.stringify(a));
+  }
+});
+
+// A fake Spicetify whose queue is rows 1..4 and which records every call.
+function fakeSpicetify(parts) {
+  const calls = [];
+  const rec = (name) => (...a) => { calls.push([name, ...a]); return Promise.resolve(); };
+  const S = { Player: { next: rec("next") }, Platform: { PlayerAPI: {} } };
+  for (const p of parts) {
+    if (p === "removeFromQueue") S.removeFromQueue = rec("removeFromQueue");
+    else if (p === "pa.removeFromQueue") S.Platform.PlayerAPI.removeFromQueue = rec("pa.removeFromQueue");
+    else S.Platform.PlayerAPI[p] = rec(p);
+  }
+  return { S, calls };
+}
+const rowsOf = () => [T1, T2, T3, T4].map((u, i) => ({ title: "t" + i, artist: "", durationMs: 1, uri: u, uid: "u" + i, queued: i === 0 }));
+const call = (fn) => Promise.resolve().then(fn);
+const id = (i) => ({ uri: rowsOf()[i].uri, uid: "u" + i });
+function editor(parts, rows = rowsOf()) {
+  const f = fakeSpicetify(parts);
+  return { ...f, ed: h.createQueueEditor(f.S, () => rows, call) };
+}
+
+test("queue editor: available when a remove call exists", () => {
+  assert.strictEqual(editor([]).ed.available(), false);
+  assert.strictEqual(editor(["removeFromQueue"]).ed.available(), true);
+  assert.strictEqual(editor(["pa.removeFromQueue"]).ed.available(), true);
+});
+
+test("queue editor: remove uses the helper, else the platform call", async () => {
+  let e = editor(["removeFromQueue", "pa.removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "remove", index: 1, to: 0, uri: T2 }), null);
+  assert.deepStrictEqual(e.calls, [["removeFromQueue", [id(1)]]]);
+  e = editor(["pa.removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "remove", index: 2, to: 0, uri: T3 }), null);
+  assert.deepStrictEqual(e.calls, [["pa.removeFromQueue", [id(2)]]]);
+  e = editor([]);
+  assert.strictEqual(await e.ed.run({ op: "remove", index: 2, to: 0, uri: T3 }), "unavailable");
+});
+
+test("queue editor: a different song at the position is refused with 'queue changed' and nothing runs", async () => {
+  const e = editor(["removeFromQueue", "skipTo", "reorderQueue"]);
+  for (const v of [
+    { op: "remove", index: 1, to: 0, uri: T3 },
+    { op: "jump", index: 1, to: 0, uri: T3 },
+    { op: "move", index: 1, to: 0, uri: T3 },
+    { op: "remove", index: 7, to: 0, uri: T3 },
+    { op: "move", index: 1, to: 6, uri: T2 },
+  ]) assert.strictEqual(await e.ed.run(v), "queue changed", JSON.stringify(v));
+  assert.deepStrictEqual(e.calls, []);
+});
+
+test("queue editor: an unreadable queue fails without a call", async () => {
+  const f = fakeSpicetify(["removeFromQueue"]);
+  const ed = h.createQueueEditor(f.S, () => null, call);
+  assert.strictEqual(await ed.run({ op: "remove", index: 0, to: 0, uri: T1 }), "failed");
+  assert.deepStrictEqual(f.calls, []);
+});
+
+test("queue editor: jump skips to the entry when skipTo exists", async () => {
+  const e = editor(["removeFromQueue", "skipTo"]);
+  assert.strictEqual(await e.ed.run({ op: "jump", index: 2, to: 0, uri: T3 }), null);
+  assert.deepStrictEqual(e.calls, [["skipTo", id(2)]]);
+});
+
+test("queue editor: jump without skipTo removes the earlier entries, then next", async () => {
+  let e = editor(["removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "jump", index: 2, to: 0, uri: T3 }), null);
+  assert.deepStrictEqual(e.calls, [["removeFromQueue", [id(0), id(1)]], ["next"]]);
+  e = editor(["removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "jump", index: 0, to: 0, uri: T1 }), null);
+  assert.deepStrictEqual(e.calls, [["next"]]);
+});
+
+test("queue editor: move reorders before the target going up and after it going down", async () => {
+  let e = editor(["removeFromQueue", "reorderQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "move", index: 2, to: 0, uri: T3 }), null);
+  assert.deepStrictEqual(e.calls, [["reorderQueue", [id(2)], { before: id(0) }]]);
+  e = editor(["removeFromQueue", "reorderQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "move", index: 0, to: 2, uri: T1 }), null);
+  assert.deepStrictEqual(e.calls, [["reorderQueue", [id(0)], { after: id(2) }]]);
+});
+
+test("queue editor: move without reorder removes and inserts; without both it is unavailable", async () => {
+  let e = editor(["removeFromQueue", "insertIntoQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "move", index: 3, to: 1, uri: T4 }), null);
+  assert.deepStrictEqual(e.calls, [["removeFromQueue", [id(3)]], ["insertIntoQueue", [{ uri: T4 }], { before: id(1) }]]);
+  e = editor(["removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "move", index: 3, to: 1, uri: T4 }), "unavailable");
+  assert.deepStrictEqual(e.calls, []);
+});
+
+test("queue editor: clear needs clearQueue", async () => {
+  let e = editor(["removeFromQueue", "clearQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "clear", index: 0, to: 0, uri: "" }), null);
+  assert.deepStrictEqual(e.calls, [["clearQueue"]]);
+  e = editor(["removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "clear", index: 0, to: 0, uri: "" }), "unavailable");
+});
+
+test("queue editor: a throwing or hanging call rejects, so the command acks once as failed", async () => {
+  const f = fakeSpicetify(["removeFromQueue"]);
+  f.S.removeFromQueue = () => { throw new Error("boom"); };
+  const ed = h.createQueueEditor(f.S, () => rowsOf(), call);
+  await assert.rejects(ed.run({ op: "remove", index: 0, to: 0, uri: T1 }));
+  const slow = h.createQueueEditor({ removeFromQueue: () => new Promise(() => {}) }, () => rowsOf(), (fn) => h.withTimeout(call(fn), 20));
+  await assert.rejects(slow.run({ op: "remove", index: 0, to: 0, uri: T1 }), /timeout/);
 });

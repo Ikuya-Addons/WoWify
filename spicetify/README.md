@@ -14,7 +14,9 @@ the same PC. Its only other network request is the cover picture read described 
 
 - the current track's title, artist and album, whether it is playing, its length and position,
   shuffle, repeat, and whether it is liked;
-- the next 20 queued tracks (title, artist, length);
+- the next 20 queued tracks (title, artist, length, and the song's Spotify address, so the game
+  can name a song it wants to edit);
+- Spotify's volume, 0 to 100;
 - your library: the names of your playlists and saved albums (with the first artist of each
   album), how many songs each playlist holds, your five most recently played playlists and
   albums, and Liked Songs. At most 300 entries. It is read again every minute and sent again
@@ -30,12 +32,14 @@ ending in `.scdn.co` or `.spotifycdn.com`), the same pictures Spotify itself sho
 nothing from anywhere else, and only for playlists it has listed. The library list only says
 whether a playlist has a cover; the picture's address is never sent to the companion.
 
-The companion can ask it for exactly thirteen things: play, pause, next, previous, seek, shuffle,
-repeat, like, read a page of songs of a listed playlist or album, start a listed playlist or
+The companion can ask it for exactly fifteen things: play, pause, next, previous, seek, shuffle,
+repeat, like, `setVolume` (set Spotify's volume), `queueEdit` (remove a queued song, play it now,
+move it up or down, or clear the songs you queued yourself), read a page of songs of a listed playlist or album, start a listed playlist or
 album (from the top or from a chosen song), `cover` (the small picture of a listed
 playlist), and `playTrack` and `queueTrack` (start one track and move into it, or add it to the queue). `playTrack` is answered at
 once and finished in the background; a newer one replaces an older one still running. The
-companion asks for those two only in a Listen Along session you joined or are hosting. Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
+companion asks for those two only in a Listen Along session you joined or are hosting. Volume and queue edits happen only when you ask from the game, and a queue edit is refused unless
+the song at that position is still the one the game showed. Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
 `wowify.js`.
 
 The pairing token is kept in Spotify's local storage, which other Spicetify extensions can read.
