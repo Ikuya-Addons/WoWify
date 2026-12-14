@@ -45,6 +45,8 @@ local realmCache
 
 local function Realm()
     if realmCache then return realmCache end
+    -- UNVERIFIED: on Forever, when GetNormalizedRealmName first answers after a
+    -- load, and whether the sender of CHAT_MSG_ADDON carries this same realm form.
     local realm = GetNormalizedRealmName and GetNormalizedRealmName()
     if type(realm) ~= "string" or realm == "" then
         realm = GetRealmName and GetRealmName()
@@ -86,6 +88,7 @@ local function Send(prefix, text, chatType, target)
     if not api then return false end
     -- The session says RAID for the group; the game falls back to PARTY outside a
     -- raid. An instance group (a queue, a battleground) is reached by INSTANCE_CHAT.
+    -- UNVERIFIED: that Forever defines LE_PARTY_CATEGORY_INSTANCE; its value is 2.
     if chatType == "RAID" and IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE or 2) then
         chatType = "INSTANCE_CHAT"
     end
