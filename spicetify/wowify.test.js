@@ -631,7 +631,13 @@ test("buildState carries volume only with the capability and a usable level", ()
   assert.strictEqual(s.can.volume, true);
   assert.strictEqual(s.can.queueEdit, true);
   assert.ok(!("volume" in h.buildState({ ...playerData, volume: 0.25 }, false, allCaps)));
-  assert.ok(!("volume" in h.buildState(playerData, false, caps)));
+  // No level yet (startup): the state neither carries one nor claims the capability.
+  const none = h.buildState(playerData, false, caps);
+  assert.ok(!("volume" in none));
+  assert.strictEqual(none.can.volume, false);
+  assert.strictEqual(none.can.queueEdit, true);
+  assert.strictEqual(h.buildState({ ...playerData, volume: "x" }, false, caps).can.volume, false);
+  assert.strictEqual(h.buildState({ ...playerData, volume: 0 }, false, caps).can.volume, true);
 });
 
 test("validateVolumeArg takes whole numbers 0..100 only", () => {
@@ -691,9 +697,14 @@ function fakeSpicetify(parts) {
 const rowsOf = () => [T1, T2, T3, T4].map((u, i) => ({ title: "t" + i, artist: "", durationMs: 1, uri: u, uid: "u" + i, queued: i === 0 }));
 const call = (fn) => Promise.resolve().then(fn);
 const id = (i) => ({ uri: rowsOf()[i].uri, uid: "u" + i });
-function editor(parts, rows = rowsOf()) {
+const noSleep = () => Promise.resolve();
+// The first read is the queue before the edit; later reads are the queue after
+// it, which differs from the first unless `after` says otherwise.
+function editor(parts, rows = rowsOf(), after) {
   const f = fakeSpicetify(parts);
-  return { ...f, ed: h.createQueueEditor(f.S, () => rows, call) };
+  let reads = 0;
+  const read = () => (reads++ === 0 ? rows : after !== undefined ? after : rows.slice(1));
+  return { ...f, ed: h.createQueueEditor(f.S, read, call, noSleep) };
 }
 
 test("queue editor: available when a remove call exists", () => {
@@ -714,15 +725,19 @@ test("queue editor: remove uses the helper, else the platform call", async () =>
 });
 
 test("queue editor: a different song at the position is refused with 'queue changed' and nothing runs", async () => {
-  const e = editor(["removeFromQueue", "skipTo", "reorderQueue"]);
+  const calls = [];
   for (const v of [
     { op: "remove", index: 1, to: 0, uri: T3 },
     { op: "jump", index: 1, to: 0, uri: T3 },
     { op: "move", index: 1, to: 0, uri: T3 },
     { op: "remove", index: 7, to: 0, uri: T3 },
     { op: "move", index: 1, to: 6, uri: T2 },
-  ]) assert.strictEqual(await e.ed.run(v), "queue changed", JSON.stringify(v));
-  assert.deepStrictEqual(e.calls, []);
+  ]) {
+    const e = editor(["removeFromQueue", "skipTo", "reorderQueue"]);
+    assert.strictEqual(await e.ed.run(v), "queue changed", JSON.stringify(v));
+    calls.push(...e.calls);
+  }
+  assert.deepStrictEqual(calls, []);
 });
 
 test("queue editor: an unreadable queue fails without a call", async () => {
@@ -738,13 +753,34 @@ test("queue editor: jump skips to the entry when skipTo exists", async () => {
   assert.deepStrictEqual(e.calls, [["skipTo", id(2)]]);
 });
 
-test("queue editor: jump without skipTo removes the earlier entries, then next", async () => {
-  let e = editor(["removeFromQueue"]);
-  assert.strictEqual(await e.ed.run({ op: "jump", index: 2, to: 0, uri: T3 }), null);
-  assert.deepStrictEqual(e.calls, [["removeFromQueue", [id(0), id(1)]], ["next"]]);
-  e = editor(["removeFromQueue"]);
-  assert.strictEqual(await e.ed.run({ op: "jump", index: 0, to: 0, uri: T1 }), null);
-  assert.deepStrictEqual(e.calls, [["next"]]);
+test("queue editor: jump without skipTo is unavailable and removes nothing", async () => {
+  const e = editor(["removeFromQueue"]);
+  assert.strictEqual(await e.ed.run({ op: "jump", index: 2, to: 0, uri: T3 }), "unavailable");
+  assert.deepStrictEqual(e.calls, []);
+});
+
+test("queue editor: an edit that leaves the queue as it was is 'unchanged'", async () => {
+  for (const [parts, v] of [
+    [["removeFromQueue"], { op: "remove", index: 1, to: 0, uri: T2 }],
+    [["removeFromQueue", "skipTo"], { op: "jump", index: 1, to: 0, uri: T2 }],
+    [["removeFromQueue", "reorderQueue"], { op: "move", index: 1, to: 0, uri: T2 }],
+  ]) {
+    const e = editor(parts, rowsOf(), rowsOf());
+    assert.strictEqual(await e.ed.run(v), "unchanged", v.op);
+  }
+  // A queue that cannot be read again is not reported as unchanged.
+  const f = fakeSpicetify(["removeFromQueue"]);
+  let n = 0;
+  const ed = h.createQueueEditor(f.S, () => (n++ === 0 ? rowsOf() : null), call, noSleep);
+  assert.strictEqual(await ed.run({ op: "remove", index: 1, to: 0, uri: T2 }), null);
+});
+
+test("queue editor: waits before reading the queue again", async () => {
+  const f = fakeSpicetify(["removeFromQueue"]);
+  const waits = [];
+  const ed = h.createQueueEditor(f.S, () => rowsOf(), call, (n) => { waits.push(n); return Promise.resolve(); });
+  await ed.run({ op: "remove", index: 1, to: 0, uri: T2 });
+  assert.deepStrictEqual(waits, [300]);
 });
 
 test("queue editor: move reorders before the target going up and after it going down", async () => {
@@ -763,6 +799,45 @@ test("queue editor: move without reorder removes and inserts; without both it is
   e = editor(["removeFromQueue"]);
   assert.strictEqual(await e.ed.run({ op: "move", index: 3, to: 1, uri: T4 }), "unavailable");
   assert.deepStrictEqual(e.calls, []);
+});
+
+test("queue editor: a rejected reorder is a rejection, not a success", async () => {
+  const f = fakeSpicetify(["removeFromQueue"]);
+  f.S.Platform.PlayerAPI.reorderQueue = () => Promise.reject(new Error("no"));
+  const ed = h.createQueueEditor(f.S, () => rowsOf(), call, noSleep);
+  await assert.rejects(ed.run({ op: "move", index: 2, to: 0, uri: T3 }));
+});
+
+test("queue editor: a failed insert puts the song back at its old place", async () => {
+  // index 3 was moved before index 1; it goes back after the row that was above it
+  let f = fakeSpicetify(["removeFromQueue"]);
+  const ins = [];
+  f.S.Platform.PlayerAPI.insertIntoQueue = (items, where) => {
+    ins.push([items, where]);
+    return ins.length === 1 ? Promise.reject(new Error("no")) : Promise.resolve();
+  };
+  let ed = h.createQueueEditor(f.S, () => rowsOf(), call, noSleep);
+  assert.strictEqual(await ed.run({ op: "move", index: 3, to: 1, uri: T4 }), "failed");
+  assert.deepStrictEqual(ins, [[[{ uri: T4 }], { before: id(1) }], [[{ uri: T4 }], { after: id(2) }]]);
+  // the first row has nothing above it: it goes back before the row below
+  f = fakeSpicetify(["removeFromQueue"]);
+  const ins2 = [];
+  f.S.Platform.PlayerAPI.insertIntoQueue = (items, where) => {
+    ins2.push(where);
+    return ins2.length === 1 ? Promise.reject(new Error("no")) : Promise.resolve();
+  };
+  ed = h.createQueueEditor(f.S, () => rowsOf(), call, noSleep);
+  assert.strictEqual(await ed.run({ op: "move", index: 0, to: 2, uri: T1 }), "failed");
+  assert.deepStrictEqual(ins2, [{ after: id(2) }, { before: id(1) }]);
+});
+
+test("queue editor: a song that cannot be put back is 'lost'", async () => {
+  const f = fakeSpicetify(["removeFromQueue"]);
+  let n = 0;
+  f.S.Platform.PlayerAPI.insertIntoQueue = () => { n++; return Promise.reject(new Error("no")); };
+  const ed = h.createQueueEditor(f.S, () => rowsOf(), call, noSleep);
+  assert.strictEqual(await ed.run({ op: "move", index: 3, to: 1, uri: T4 }), "lost");
+  assert.strictEqual(n, 3); // the insert, the restore, one retry
 });
 
 test("queue editor: clear needs clearQueue", async () => {
