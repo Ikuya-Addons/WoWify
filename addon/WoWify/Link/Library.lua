@@ -94,10 +94,10 @@ local function WantsMore(loaded, total)
     return loaded < total and lastVisible >= loaded - LOOK_AHEAD
 end
 
--- Only playlists and recents can have a cover; liked songs and albums never do.
+-- Playlists, albums and recents can have a cover from Spotify; Liked Songs
+-- never does (the window draws its own heart there).
 local function CanHaveCover(row)
-    local P = Protocol()
-    return row.kind == P.ROW_PLAYLIST or row.kind == P.ROW_RECENT
+    return row.kind ~= Protocol().ROW_LIKED
 end
 
 -- The covers request that is due now, or nil: it starts at the first row

@@ -302,17 +302,19 @@ test("coverUrl prefers the standard entry, else the first with an address", () =
   assert.strictEqual(h.coverUrl([]), null);
 });
 
-test("library items carry art for playlists with a usable picture, and art is not in the change key", () => {
+test("library items carry art for playlists and albums with a usable picture, and art is not in the change key", () => {
   const withImg = { type: "playlist", uri: "spotify:playlist:p", name: "P", totalLength: 3, images: [{ url: "spotify:image:aa" }], lastPlayedAt: 5000 };
   const noImg = { type: "playlist", uri: "spotify:playlist:q", name: "Q", totalLength: 1, images: [{ url: "https://example.com/x" }] };
   const album = { type: "album", uri: "spotify:album:a", name: "A", artists: [{ name: "B" }], images: [{ url: "spotify:image:zz" }], lastPlayedAt: 6000 };
   const recent = h.recentItems([withImg, album]);
   const lists = h.playlistItems([withImg, noImg]);
-  const items = h.assembleLibrary(recent, null, lists, h.albumItems([album]));
-  assert.deepStrictEqual(items.map((i) => i.art), [undefined, true, true, undefined, undefined]);
+  const albums = h.albumItems([album]);
+  const items = h.assembleLibrary(recent, null, lists, albums);
+  assert.deepStrictEqual(items.map((i) => i.art), [true, true, true, undefined, true]);
   assert.ok(!JSON.stringify(items).includes("scdn"));
-  assert.deepStrictEqual(h.coverMap([].concat(recent, lists), items), {
+  assert.deepStrictEqual(h.coverMap([].concat(recent, lists, albums), items), {
     "spotify:playlist:p": "https://i.scdn.co/image/aa",
+    "spotify:album:a": "https://i.scdn.co/image/zz",
   });
   const plain = items.map((i) => ({ ...i, art: undefined }));
   assert.strictEqual(h.libraryKey(items), h.libraryKey(plain));

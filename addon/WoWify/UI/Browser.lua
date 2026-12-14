@@ -28,6 +28,8 @@ local WINDOW_WIDTH = 380
 local WINDOW_HEIGHT = 460
 local ROW_HEIGHT = 40
 local ROW_PADDING = 6
+-- The player's own heart icon, shown in the Liked Songs row's cover square.
+local HEART_ICON = "Interface\\AddOns\\WoWify\\media\\heart"
 local ROW_LINE_GAP = 4 -- between a row's two lines, which sit centred as a block
 local HEADING_LIFT = 5 -- a heading's text rides this far above the row's divider
 local ROW_TEXT_GAP = 10 -- between a row's text and its right-hand text
@@ -211,10 +213,17 @@ end
 -- Browser.CoverPath(data) -> texture path | nil
 --
 -- The art pool file an index row shows as its cover; nil for every other row
--- and for an index row with no cover (the square then stays empty).
+-- and for an index row with no cover (the square then stays empty). The Liked
+-- Songs row has no cover of Spotify's: it shows the addon's own heart icon,
+-- and the second result says so, because an icon is tinted like the player's
+-- buttons while a cover keeps its colours.
 function Browser.CoverPath(data)
     if type(data) ~= "table" or data.type ~= "index" then
         return nil
+    end
+    local protocol = ns.Link and ns.Link.Protocol
+    if protocol and data.kind == protocol.ROW_LIKED then
+        return HEART_ICON, true
     end
     return ns.Player.ArtFilePath(data.art)
 end
@@ -535,10 +544,20 @@ local function RenderRow(button, data)
     local coverSize = Browser.CoverSize(ROW_HEIGHT, math.floor(theme.spacing / 2))
     local left = Browser.TextLeft(data, ROW_PADDING, coverSize, theme.spacing)
     local cover = button.BrowserCover
-    local path = Browser.CoverPath(data)
+    local path, isIcon = Browser.CoverPath(data)
     if path then
-        cover:SetSize(coverSize, coverSize)
+        -- The heart sits a little smaller inside the square than a cover does.
+        local side = isIcon and math.floor(coverSize * 0.6) or coverSize
+        cover:SetSize(side, side)
+        cover:ClearAllPoints()
+        cover:SetPoint("CENTER", button, "LEFT", ROW_PADDING + coverSize / 2, 0)
         cover:SetTexture(path)
+        local tint = isIcon and theme.buttonIcon
+        if tint then
+            cover:SetVertexColor(tint.r, tint.g, tint.b, tint.a or 1)
+        else
+            cover:SetVertexColor(1, 1, 1, 1)
+        end
         cover:Show()
     else
         cover:SetTexture(nil)

@@ -366,12 +366,15 @@ test("an answer that changes nothing leaves the library table alone", function()
     assertEqual(ns.State.Get().library, before, "same table")
 end)
 
-test("liked songs and albums never cause a covers ask", function()
+test("liked songs never cause a covers ask, albums and recents do", function()
     local ns, L = Fresh()
+    ns.State.Set({ library = { rev = 3, total = 1, rows = {
+        { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 } } } })
+    assertEqual(Next(ns, L, 100), nil, "nothing to ask")
     ns.State.Set({ library = { rev = 3, total = 2, rows = {
         { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 },
         { kind = P.ROW_ALBUM, name = "Album", sub = "A", count = 5 } } } })
-    assertEqual(Next(ns, L, 100), nil, "nothing to ask")
+    assertEqual(Next(ns, L, 100).offset, 1, "an album row is asked about")
     ns.State.Set({ library = { rev = 3, total = 3, rows = {
         { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 },
         { kind = P.ROW_RECENT, name = "Recent", sub = "", count = 5 },

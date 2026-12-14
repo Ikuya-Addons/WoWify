@@ -253,6 +253,11 @@ test("an index row shows its cover file; no number, 0 and other rows show none",
     assertEqual(Browser.CoverPath({ type = "track", art = 9 }), nil, "a song row")
     assertEqual(Browser.CoverPath({ name = "Demo" }), nil, "a demo row")
     assertEqual(Browser.CoverPath(nil), nil, "nothing")
+    local path, isIcon = Browser.CoverPath({ type = "index", kind = P.ROW_LIKED })
+    assertEqual(path, "Interface\\AddOns\\WoWify\\media\\heart", "Liked Songs shows the heart")
+    assertEqual(isIcon, true, "and says it is an icon")
+    local _, coverIsIcon = Browser.CoverPath({ type = "index", kind = P.ROW_ALBUM, art = 9 })
+    assertEqual(coverIsIcon, nil, "a cover is not an icon")
 end)
 
 test("the cover square is the row height less the inset on both sides", function()
