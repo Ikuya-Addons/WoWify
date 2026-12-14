@@ -33,7 +33,7 @@ ns.Link.Library = Library
 
 -- The wait after a "loading" answer: the companion is fetching, and the answer
 -- that follows is one slot away, so a short wait costs little.
-local RETRY_SECONDS = 0.5
+local RETRY_SECONDS = 0.15
 -- Rows: the next page is wanted while fewer than this many are loaded beyond
 -- the last one on screen. A page takes a few seconds to arrive, so loading
 -- runs well ahead of the reader instead of starting when they reach the end.

@@ -42,8 +42,10 @@ local SESSION_PATH = LINK_DIR .. "session.ttf"
 -- How long after a request is shown before its slot is opened. The companion
 -- has to capture the strip and replace the file inside this; there is one look.
 local READ_DELAY = 0.5
--- Follow-on chunks were written with the first one, so they need only a moment.
-local CHUNK_DELAY = 0.1
+-- Follow-on chunks were written with the first one, long before it was read,
+-- so the next is opened on the following frame or so. A page of songs is
+-- several chunks, and a tenth of a second each was most of its loading time.
+local CHUNK_DELAY = 0.02
 -- A font is usable one frame (~10 ms) after SetFont. Past this, nobody answered.
 local LOAD_TIMEOUT = 0.5
 -- A byte costs ~0.003 ms to read, so this is ~0.4 ms on a frame that is reading.

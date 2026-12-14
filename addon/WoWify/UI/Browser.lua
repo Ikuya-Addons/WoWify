@@ -28,6 +28,9 @@ local WINDOW_WIDTH = 380
 local WINDOW_HEIGHT = 460
 local ROW_HEIGHT = 40
 local ROW_PADDING = 6
+-- A little longer than the rest the library asks of the pointer before it
+-- fetches a list ahead.
+local HOVER_POKE_SECONDS = 0.35
 -- The player's own heart icon, shown in the Liked Songs row's cover square.
 local HEART_ICON = "Interface\\AddOns\\WoWify\\media\\heart"
 local ROW_LINE_GAP = 4 -- between a row's two lines, which sit centred as a block
@@ -345,6 +348,7 @@ local function OnRowClick(data)
     end
     if data.type == "index" then
         ns.Link.Library.Open(data.item)
+        ns.Link.Session.Poke() -- ask for its songs now, not on the link's next tick
     else
         local open = ns.State.Get().openList
         if open then
@@ -358,6 +362,10 @@ end
 local function OnRowHover(data)
     local item = data and data.type == "index" and IsRowClickable(data) and data.item or nil
     ns.Link.Library.Hover(item)
+    if item then
+        -- Look again once the pointer has rested, rather than on the next tick.
+        C_Timer.After(HOVER_POKE_SECONDS, ns.Link.Session.Poke)
+    end
 end
 
 -- Passes the last library row on screen to the library, which decides whether

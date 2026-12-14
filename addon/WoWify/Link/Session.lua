@@ -153,6 +153,9 @@ local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
 local QUEUE_ASK_SECONDS = 5
+-- After a list answer, look once more this much later: just past the library's
+-- wait after a "loading" answer.
+local LIST_RECHECK_SECONDS = 0.2
 local END_COOLDOWN_SECONDS = 2
 local END_LEAD_SECONDS = 1  -- ask this long before the predicted end: the answer takes about as long
 
@@ -600,8 +603,11 @@ local function OnAnswer(gen, frame, askedAt)
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()
         elseif applied == true and frame.msgType == ns.Link.Protocol.MSG_LIST and not cadence then
-            -- Chain: the next ask goes out now, not on the next Tick.
+            -- Chain: the next ask goes out now, not on the next Tick. After a
+            -- "loading" answer the library waits a moment before it asks
+            -- again; one more look just after that wait catches it.
             AskNext(Now(), ns.State.Get())
+            C_Timer.After(LIST_RECHECK_SECONDS, Session.Poke)
         end
     end
 end
@@ -660,6 +666,15 @@ AskNext = function(now, state)
     else
         RequestList(now, state)
     end
+end
+
+-- Runs the chain of asks now instead of on the next Tick: for a click or a
+-- rested pointer in the Playlists window, where half a second is felt. It
+-- follows every rule Tick does, so calling it when nothing is due is free.
+function Session.Poke()
+    if not running or cadence or not ns.State.Get().connected then return end
+    AskNext(Now(), ns.State.Get())
+    Pump()
 end
 
 -- One housekeeping pass, every TICK_SECONDS.
