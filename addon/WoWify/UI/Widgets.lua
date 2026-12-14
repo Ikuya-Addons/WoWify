@@ -937,6 +937,7 @@ end
 local ICON_BUTTON_DEFAULT_SIZE = 26
 local ICON_BUTTON_ICON_PADDING = 8
 local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
+local ICON_BUTTON_BADGE_INSET = 2
 
 -- CreateIconButton(parent, opts) -- opts:
 --   size           pixel width/height (default 26; the "main"
@@ -958,6 +959,10 @@ local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
 --                  visibly disabled (buttonIconDim) with a reason in its
 --                  tooltip, never hidden.
 --   onClick        function(self), called only while enabled.
+--
+-- button:SetBadge(text) shows a short text in the button's bottom-right
+-- corner, in the icon's own colour, or hides it for nil. The repeat button
+-- uses it to tell "repeat one" from "repeat all".
 --
 -- buttonStyle = "native" shows Forever's real SquareIconButtonTemplate
 -- (the ONLY two real small-icon-button template
@@ -1023,6 +1028,11 @@ function Widgets.CreateIconButton(parent, opts)
     button.Glyph:SetPoint("CENTER")
     button.Glyph:Hide()
 
+    button.Badge = button:CreateFontString(nil, "OVERLAY")
+    SetPlaceholderFont(button.Badge)
+    button.Badge:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -ICON_BUTTON_BADGE_INSET, ICON_BUTTON_BADGE_INSET)
+    button.Badge:Hide()
+
     if opts.icon then
         if opts.icon.atlas then
             button.Icon:SetAtlas(opts.icon.atlas)
@@ -1086,6 +1096,8 @@ function Widgets.CreateIconButton(parent, opts)
         button.Icon:SetVertexColor(color.r, color.g, color.b, color.a)
         button.Glyph:SetFont(theme.fontFace, theme.fontSizeBody, "")
         button.Glyph:SetTextColor(color.r, color.g, color.b, color.a)
+        button.Badge:SetFont(theme.fontFace, theme.fontSizeSmall, "OUTLINE")
+        button.Badge:SetTextColor(color.r, color.g, color.b, color.a)
     end
 
     local enabled = opts.enabled
@@ -1103,6 +1115,11 @@ function Widgets.CreateIconButton(parent, opts)
     function button:SetActive(active)
         opts.active = active
         ApplyStyle(ns.Themes.Current())
+    end
+
+    function button:SetBadge(text)
+        self.Badge:SetText(text or "")
+        self.Badge:SetShown(text ~= nil)
     end
 
     function button:SetButtonEnabled(isEnabled, disabledReason)

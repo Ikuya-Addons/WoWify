@@ -383,6 +383,19 @@ test("ComputeControlState gates shuffle on canShuffle and repeat on canRepeat", 
     assertEqual(unset.repeatMode.enabled, false, "only canRepeat == true enables repeat")
 end)
 
+test("ComputeControlState marks repeat one with a badge, and only repeat one", function()
+    local Player = FreshPlayer()
+    local function Repeat(mode)
+        return Player.ComputeControlState(ConnectedSnapshot({ canRepeat = true, repeatMode = mode })).repeatMode
+    end
+    assertEqual(Repeat("off").active, false)
+    assertEqual(Repeat("off").badge, nil)
+    assertEqual(Repeat("all").active, true)
+    assertEqual(Repeat("all").badge, nil)
+    assertEqual(Repeat("one").active, true)
+    assertEqual(Repeat("one").badge, "1")
+end)
+
 test("ComputeControlState keeps like disabled with its reason when canLike is false", function()
     local Player = FreshPlayer()
     local ns = {}

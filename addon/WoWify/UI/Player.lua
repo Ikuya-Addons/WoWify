@@ -251,6 +251,8 @@ end
 -- change what it returns -- the actual "the control row never moves" is a
 -- rendering fact (fixed-size, ellipsised labels; see UI/Widgets.lua's own
 -- CreateLabel truncation), checked in the simulator/in-game, not here.
+local REPEAT_ONE_BADGE = "1"
+
 function Player.ComputeControlState(snapshot)
     snapshot = snapshot or {}
     local connected = snapshot.connected == true
@@ -259,6 +261,8 @@ function Player.ComputeControlState(snapshot)
     local repeatEntry = ControlEntry(connected, snapshot.canRepeat == true, repeatMode ~= "off",
         "WOWIFY_UI_REASON_NO_REPEAT")
     repeatEntry.mode = repeatMode
+    -- "all" and "one" both light the button; the badge tells them apart.
+    repeatEntry.badge = repeatMode == "one" and REPEAT_ONE_BADGE or nil
 
     local volumeEntry = ControlEntry(connected, true, nil, nil)
     volumeEntry.value = snapshot.volume or 0
@@ -898,6 +902,7 @@ local function RenderSnapshot(snapshot)
 
     repeatButton:SetButtonEnabled(controlState.repeatMode.enabled, controlState.repeatMode.disabledReason)
     repeatButton:SetActive(controlState.repeatMode.active)
+    repeatButton:SetBadge(controlState.repeatMode.badge)
 
     likeButton:SetButtonEnabled(controlState.like.enabled, controlState.like.disabledReason)
     likeButton:SetActive(controlState.like.active)
