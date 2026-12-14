@@ -1083,3 +1083,142 @@ test("together: a host that ends, then hosts again, starts a clean session", fun
     assertEqual(select(1, h.s:Leave()), false)
     assertEqual(select(1, a.s:Host()), true, "a released listener can host")
 end)
+
+test("together: a pending invite expires after 60 seconds", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    local l = w:Add("Lis-Realm")
+    h.s:Host()
+    h.s:Invite("player", "Lis-Realm"); w:Settle()
+    assertEqual(l.s:View().invite.host, "Host-Realm")
+    local before = l.changes
+    w:Advance(55)
+    assertEqual(l.s:View().invite.host, "Host-Realm", "still there at 55 s")
+    w:Advance(7)
+    assertEqual(l.s:View().invite, nil, "gone after a minute")
+    assertTrue(l.changes > before, "the view was told")
+    assertEqual(select(1, l.s:Accept()), false, "Accept finds nothing")
+    assertEqual(#l.cmds, 0, "and nothing was commanded")
+    -- It was not a decline: a new invite from the same host is shown at once.
+    h.s:Invite("player", "Lis-Realm"); w:Settle()
+    assertEqual(l.s:View().invite.host, "Host-Realm")
+    -- An expired invite is gone even when nothing ticked in between.
+    local w2 = NewWorld()
+    local h2 = w2:Add("Host-Realm", { trackId = Id(1), playing = true })
+    local l2 = w2:Add("Lis-Realm")
+    h2.s:Host(); h2.s:Invite("player", "Lis-Realm"); w2:Settle()
+    w2.t = w2.t + 61
+    assertEqual(l2.s:View().invite, nil)
+    assertEqual(select(1, l2.s:Accept()), false)
+end)
+
+test("together: listeners keep alive every minute and a silent one is dropped after 150 seconds", function()
+    Load()
+    local w, h, a, b, c = Party()
+    w:Advance(2)
+    local joinsFrom = #w.sent
+    local songFrom = w:Count("song", { from_name = "Host-Realm" })
+    local peopleFrom = w:Count("people", { from_name = "Host-Realm" })
+    local cmdsFrom = #a.cmds + #b.cmds + #c.cmds
+    w:Advance(200)
+    assertEqual(Names(h.s:View()), "Host-Realm,Ann-Realm,Bob-Realm,Cy-Realm", "everyone is still there")
+    local joins = w:Count("join", { from_name = "Ann-Realm", from = joinsFrom })
+    assertTrue(joins >= 3 and joins <= 4, "about one a minute, got " .. joins)
+    assertEqual(w:Count("song", { from_name = "Host-Realm" }), songFrom, "a keep-alive announces nothing")
+    assertEqual(w:Count("people", { from_name = "Host-Realm" }), peopleFrom, "and changes no list")
+    assertEqual(#a.cmds + #b.cmds + #c.cmds, cmdsFrom, "the listeners stayed in step the whole time")
+
+    -- Ann goes quiet (no ticks, so no keep-alive). Others carry on.
+    a.silent = true
+    local removedFrom = w:Count("removed")
+    w:Advance(60)
+    assertTrue(PersonOf(h.s:View(), "Ann-Realm") ~= nil, "not yet, under 150 s since the last keep-alive")
+    w:Advance(100)
+    assertEqual(PersonOf(h.s:View(), "Ann-Realm"), nil, "gone after 150 s of silence")
+    assertTrue(PersonOf(h.s:View(), "Bob-Realm") ~= nil, "the others stay")
+    assertEqual(w:Count("removed"), removedFrom, "no removed message: she may simply be back")
+    w:Advance(3)
+    assertEqual(Names(b.s:View()), "Host-Realm,Bob-Realm,Cy-Realm", "the others were told")
+    -- Coming back, she joins again like anyone.
+    a.silent = false
+    a.s:Tick(); w:Advance(61)
+    assertTrue(PersonOf(h.s:View(), "Ann-Realm") ~= nil, "her keep-alive brought her back in")
+end)
+
+test("together: a keep-alive join from a known listener is not a new join", function()
+    Load()
+    local w, h = Party()
+    w:Advance(2)
+    local sid = h.saved.sid
+    local from = #w.sent
+    h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", sid, "1", "k"), "WHISPER", "Ann-Realm")
+    w:Advance(1)
+    assertEqual(#w.sent, from, "nothing is sent back")
+    assertEqual(#h.s:View().people, 4)
+    -- An old-style join (no flag) still re-announces, which a reloaded listener needs.
+    h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", sid, "1"), "WHISPER", "Ann-Realm")
+    w:Advance(1)
+    assertTrue(#w.sent > from, "a real join gets the state again")
+    -- A keep-alive from someone the host does not know is a join.
+    h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", sid, "1", "k"), "WHISPER", "New-Realm")
+    assertTrue(PersonOf(h.s:View(), "New-Realm") ~= nil)
+    -- A banned player's keep-alive is refused as before.
+    h.s:Remove("Bob-Realm")
+    local removed = w:Count("removed")
+    h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", sid, "1", "k"), "WHISPER", "Bob-Realm")
+    assertEqual(PersonOf(h.s:View(), "Bob-Realm"), nil)
+    assertEqual(w:Count("removed"), removed + 1)
+end)
+
+test("together: any message from a listener counts as being heard", function()
+    Load()
+    local w, h, a = Party()
+    w:Advance(2)
+    a.silent = true
+    w:Advance(100)
+    a.s:Say("still here")
+    w:Advance(100)
+    assertTrue(PersonOf(h.s:View(), "Ann-Realm") ~= nil, "a chat line 100 s ago keeps her")
+    w:Advance(60)
+    assertEqual(PersonOf(h.s:View(), "Ann-Realm"), nil)
+end)
+
+test("together: whispers do not use the per-prefix budget, but at most 20 go out a second", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    local from = #w.sent
+    for i = 1, 15 do h.s:Invite("player", ("Pal%02d-Realm"):format(i)) end
+    assertEqual(w:Count("invite", { from = from }), 15, "15 whispers at once, more than the burst of ten")
+
+    local w2 = NewWorld()
+    local h2 = w2:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h2.s:Host()
+    local from2 = #w2.sent
+    for i = 1, 35 do h2.s:Invite("player", ("Pal%02d-Realm"):format(i)) end
+    assertEqual(w2:Count("invite", { from = from2 }), 20, "20 in the first second")
+    w2:Advance(1)
+    assertEqual(w2:Count("invite", { from = from2 }), 35, "the rest in the next")
+    -- In no window of one second are there more than twenty.
+    local times = {}
+    for i = from2 + 1, #w2.sent do if w2.sent[i].chatType == "WHISPER" then times[#times + 1] = w2.sent[i].t end end
+    for i = 1, #times do
+        local n = 0
+        for j = i, #times do if times[j] - times[i] < 1 then n = n + 1 end end
+        assertTrue(n <= 20, "more than twenty whispers inside one second")
+    end
+
+    -- Group messages keep the game's burst of ten even while whispers flow.
+    local w3 = NewWorld()
+    local h3 = w3:Add("Host-Realm", { trackId = Id(1), playing = true })
+    w3.group["Host-Realm"] = true
+    h3.s:Host(); h3.s:Invite("group")
+    local base = #w3.sent
+    for i = 1, 12 do h3.s:Invite("player", ("Pal%02d-Realm"):format(i)) end
+    local group = 0
+    for i = base + 1, #w3.sent do if w3.sent[i].chatType == "RAID" then group = group + 1 end end
+    assertEqual(w3:Count("invite", { from = base, chatType = "WHISPER" }), 12, "whispers unaffected by the group sends")
+    assertTrue(group <= 10, "group traffic still holds to its burst")
+end)

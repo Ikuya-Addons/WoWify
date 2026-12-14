@@ -24,7 +24,9 @@ local _, ns = ...
 --     removed  reason ("removed" or "full")
 --     ended
 -- Sync prefix, listener to host:
---     join     can play 1/0
+--     join     can play 1/0, optionally "k" (a keep-alive: sent every minute so the
+--              host knows the listener is there; it changes and announces nothing
+--              for a listener the host already has)
 --     leave
 --     control  action, seconds (seek only)
 --     request  track id, title, artist, mode n (now) / q (queue)
@@ -39,7 +41,8 @@ local _, ns = ...
 -- host, by whisper. The host relays chat and the people list.
 --
 -- SENDING. One queue per prefix with the game's budget (burst 10, one regained a
--- second; whispers count too). Lower number first: sync, then song/people/queue,
+-- second). Whispers do not use that budget (the game does not throttle them outside
+-- instances); at most 20 whispers go out in any second instead. Lower number first: sync, then song/people/queue,
 -- then chat. A refused send stays queued; anything older than 10 s is dropped
 -- except `ended` and `removed`; a newer sync/song/people/queue replaces an unsent
 -- older one for the same target.
@@ -82,6 +85,10 @@ local END_AFTER = 120
 local RESUME_WITHIN = 120
 local UNAVAILABLE_AFTER = 10
 local INVITE_COOLDOWN = 60
+local INVITE_LIFETIME = 60       -- an invite nobody answered goes away after this
+local KEEPALIVE_EVERY = 60       -- a listener tells the host it is still there
+local LISTENER_SILENCE = 150     -- the host forgets a listener it has not heard from
+local WHISPER_LIMIT = 20         -- whispers sent in any one second
 local CHAT_BURST = 4
 
 local SYNC_KINDS = {
@@ -248,6 +255,7 @@ local function Reset(self)
     self.lastHostMsg, self.waiting = nil, false
     self.unavailable, self.tried, self.lastCmd, self.lastSeq = nil, nil, nil, -1
     self.savedAt = 0
+    self.joinedAt = nil
 end
 
 local function NextSeq(self)
@@ -270,6 +278,19 @@ local function MyName(self) return Clean(self.deps.me(), NAME_MAX) end
 local function FindPerson(self, name)
     for i, person in ipairs(self.people) do
         if Same(person.name, name) then return i, person end
+    end
+end
+
+-- An invite nobody answered goes away by itself.
+local function PendingExpired(self)
+    local pending = self.pending
+    return pending ~= nil and self.deps.now() - pending.at >= INVITE_LIFETIME
+end
+
+local function ExpirePending(self)
+    if PendingExpired(self) then
+        self.pending = nil
+        Mark(self)
     end
 end
 
@@ -360,6 +381,8 @@ local function Pump(self)
     self.pumping = true
     local d = self.deps
     local t = d.now()
+    local whispers = self.whispers
+    while whispers[1] and t - whispers[1] >= 1 do table.remove(whispers, 1) end
     for _, prefix in ipairs({ PREFIX_SYNC, PREFIX_CHAT }) do
         local q, bucket = self.q[prefix], self.bucket[prefix]
         local elapsed = t - bucket.at
@@ -372,13 +395,22 @@ local function Pump(self)
                 table.remove(q, i)
             end
         end
-        while #q > 0 and bucket.tokens >= 1 do
+        while #q > 0 do
             local best
             for _, e in ipairs(q) do
-                if not best or e.prio < best.prio or (e.prio == best.prio and e.n < best.n) then best = e end
+                local whisper = e.chatType == "WHISPER"
+                local allowed = whisper and #whispers < WHISPER_LIMIT or (not whisper and bucket.tokens >= 1)
+                if allowed and (not best or e.prio < best.prio or (e.prio == best.prio and e.n < best.n)) then
+                    best = e
+                end
             end
+            if not best then break end
             if not d.send(best.prefix, best.text, best.chatType, best.target) then break end
-            bucket.tokens = bucket.tokens - 1
+            if best.chatType == "WHISPER" then
+                whispers[#whispers + 1] = t
+            else
+                bucket.tokens = bucket.tokens - 1
+            end
             -- The send may have run other code that changed the queue: find the entry again.
             for i, e in ipairs(q) do
                 if e == best then table.remove(q, i) break end
@@ -552,6 +584,14 @@ local function HostTick(self)
         self.cur = { pos = pos, at = t, playing = playing }
         Broadcast(self, "sync", { SyncText(self, pos, playing) })
     end
+    for i = #self.people, 1, -1 do
+        local person = self.people[i]
+        if person.heard and t - person.heard >= LISTENER_SILENCE then
+            table.remove(self.people, i)
+            Persist(self)
+            Mark(self)
+        end
+    end
     local lost = self.lost
     self.lost = {}
     if lost.song and not songChanged then Broadcast(self, "song", { SongText(self) }) end
@@ -640,6 +680,7 @@ local HOST_HANDLERS = {}
 
 function HOST_HANDLERS.join(self, f, sender)
     if self.deps.isIgnored(sender) then return end
+    local keepAlive = f[2] == "k"
     local name = Clean(sender, NAME_MAX)
     if IsBanned(self, name) then
         QueueTo(self, "removed", { Make("removed", self.sid, "removed") }, "WHISPER", sender)
@@ -647,6 +688,8 @@ function HOST_HANDLERS.join(self, f, sender)
     end
     local canPlay = f[1] == "1"
     local _, person = FindPerson(self, name)
+    -- A keep-alive from someone the host already has only says they are there.
+    if person and keepAlive and person.canPlay == canPlay then return end
     if person then
         person.canPlay = canPlay
     else
@@ -654,7 +697,8 @@ function HOST_HANDLERS.join(self, f, sender)
             QueueTo(self, "removed", { Make("removed", self.sid, "full") }, "WHISPER", sender)
             return
         end
-        person = { name = name, role = "listener", canPlay = canPlay, byName = InvitedByName(self, name) }
+        person = { name = name, role = "listener", canPlay = canPlay, byName = InvitedByName(self, name),
+            heard = self.deps.now() }
         self.people[#self.people + 1] = person
         Persist(self)
     end
@@ -864,13 +908,14 @@ end
 -- Receiving.
 
 local function OnInvite(self, f, sender, chatType, sid)
+    ExpirePending(self)
     if self.role ~= "none" or self.pending then return end
     local d = self.deps
     if (d.invitesEnabled and not d.invitesEnabled()) or d.isIgnored(sender) then return end
     if not INVITE_CARRIERS[chatType] or not Same(f[1], sender) then return end
     local declined = self.declined[Key(sender)]
     if declined and d.now() - declined < INVITE_COOLDOWN then return end
-    self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX) }
+    self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX), at = d.now() }
     Mark(self)
 end
 
@@ -879,14 +924,18 @@ local function Receive(self, prefix, text, chatType, sender)
     if not kind or type(sender) ~= "string" or sender == "" then return end
     if Same(sender, self.deps.me()) then return end
     if ARITY[kind] then
-        if #f ~= ARITY[kind] then return end
+        if #f ~= ARITY[kind] and not (kind == "join" and #f == 2 and f[2] == "k") then return end
     elseif #f < 3 then
         return
     end
     if kind == "invite" then
         OnInvite(self, f, sender, chatType, sid)
     elseif self.role == "host" and HOST_HANDLERS[kind] then
-        if sid == self.sid then HOST_HANDLERS[kind](self, f, sender) end
+        if sid == self.sid then
+            local _, person = FindPerson(self, sender)
+            if person then person.heard = self.deps.now() end
+            HOST_HANDLERS[kind](self, f, sender)
+        end
     elseif self.role == "listener" and LISTENER_HANDLERS[kind] then
         if sid == self.sid and Same(sender, self.host) then
             self.lastHostMsg = self.deps.now()
@@ -913,6 +962,11 @@ local function ListenerTick(self)
         Mark(self)
     end
     Follow(self)
+    if self.joinedAt and t - self.joinedAt >= KEEPALIVE_EVERY then
+        self.joinedAt = t
+        local p = d.player() or {}
+        ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack), "k"))
+    end
     if t - self.savedAt >= SYNC_EVERY then Persist(self) end
 end
 
@@ -1024,6 +1078,7 @@ Public("Remove", function(self, name)
 end)
 
 Public("Accept", function(self)
+    ExpirePending(self)
     local inv = self.pending
     if not inv or self.role ~= "none" then return false, "noInvite" end
     local d = self.deps
@@ -1035,12 +1090,14 @@ Public("Accept", function(self)
     self.endReason = nil
     local p = d.player() or {}
     ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack)))
+    self.joinedAt = d.now()
     Persist(self)
     Mark(self)
     return true
 end)
 
 Public("Decline", function(self)
+    ExpirePending(self)
     local inv = self.pending
     if not inv then return false, "noInvite" end
     self.pending = nil
@@ -1113,6 +1170,7 @@ Public("OnMessage", function(self, prefix, text, chatType, sender)
 end)
 
 Public("Tick", function(self)
+    ExpirePending(self)
     if self.role == "host" then
         HostTick(self)
     elseif self.role == "listener" then
@@ -1127,7 +1185,9 @@ function Session:View()
     local role = self.role
     local v = { role = role, people = {}, queue = {}, chat = {}, waiting = self.waiting, endReason = self.endReason }
     v.host = role == "host" and MyName(self) or self.host
-    v.invite = self.pending and { host = self.pending.host, note = self.pending.note } or nil
+    if self.pending and not PendingExpired(self) then
+        v.invite = { host = self.pending.host, note = self.pending.note }
+    end
     v.canControl = MayControl(self)
     v.controlOn = (role == "host" or role == "listener") and self.control or false
     v.locked = role == "listener" and not v.canControl
@@ -1170,7 +1230,7 @@ local function ResumeHost(self, saved)
         if type(person) == "table" and type(person.name) == "string" and #self.people < Together.MAX_PEOPLE then
             self.people[#self.people + 1] = { name = Clean(person.name, NAME_MAX),
                 role = person.role == "helper" and "helper" or "listener",
-                canPlay = person.canPlay ~= false, byName = person.byName == true }
+                canPlay = person.canPlay ~= false, byName = person.byName == true, heard = self.deps.now() }
         end
     end
     for _, key in ipairs({ "banned", "invited" }) do
@@ -1193,6 +1253,7 @@ local function ResumeListener(self, saved)
     self.lastHostMsg = self.deps.now()
     local p = self.deps.player() or {}
     ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack)))
+    self.joinedAt = self.deps.now()
     return true
 end
 
@@ -1201,7 +1262,7 @@ function Together.New(deps, saved)
         deps = deps, q = { [PREFIX_SYNC] = {}, [PREFIX_CHAT] = {} },
         bucket = { [PREFIX_SYNC] = { tokens = BUDGET_BURST, at = deps.now() },
             [PREFIX_CHAT] = { tokens = BUDGET_BURST, at = deps.now() } },
-        counter = 0, seq = 0, dirty = false, pumping = false,
+        counter = 0, seq = 0, dirty = false, pumping = false, whispers = {},
         pending = nil, declined = {}, muted = {}, chat = {}, endReason = nil,
     }, Session)
     Reset(self)
