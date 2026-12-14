@@ -103,8 +103,8 @@ app, and afterwards a notification tells you whether to `/reload` or restart the
 - If the tray says it is waiting for the addon, type `/reload` in game.
 - If cover art does not show after a first install or an update, type `/reload` once.
 - If the tray says the addon was not found, the companion could not locate your game folder.
-- The companion reads the bottom-left corner of the game window. If another window covers that
-  corner, the link pauses until it is uncovered.
+- The companion reads the bottom-left corner of the game window. It keeps reading while another
+  window covers the game, but the link pauses while the game is minimised.
 
 ## Privacy
 
