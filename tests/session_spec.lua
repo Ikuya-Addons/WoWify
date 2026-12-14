@@ -26,7 +26,7 @@ local function Load(db)
     local ns = { Link = {}, L = STRINGS, db = db }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
-    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Ingest", "Strip", "Session" }) do
+    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Library", "Ingest", "Strip", "Session" }) do
         assert(loadfile(base .. "Link/" .. f .. ".lua"))("WoWify", ns)
     end
     return ns
@@ -1551,5 +1551,123 @@ test("losing the companion clears the queue and its revisions", function()
     assertEqual(#s.queue, 0, "rows gone")
     assertEqual(s.queueRev, 0, "queueRev reset")
     assertEqual(s.queueHeldRev, 0, "queueHeldRev reset")
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- List requests
+-- ---------------------------------------------------------------------------
+
+-- A MSG_LIST body: kind status rev item offset total count, then index rows.
+local function ListBody(kind, status, rev, item, offset, total, rows)
+    local b = { kind, status, rev, math.floor(item / 256), item % 256, math.floor(offset / 256), offset % 256,
+        math.floor(total / 256), total % 256, #(rows or {}) }
+    local function put(s)
+        b[#b + 1] = math.floor(#s / 256)
+        b[#b + 1] = #s % 256
+        for i = 1, #s do b[#b + 1] = s:byte(i) end
+    end
+    for _, r in ipairs(rows or {}) do
+        b[#b + 1] = 3
+        put(r)
+        put("")
+        b[#b + 1] = 0
+        b[#b + 1] = 7
+    end
+    return b
+end
+
+local function AnswerList(ns, nonce, gen, body)
+    local P = ns.Link.Protocol
+    local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_LIST, 5, 0, 1, #body }
+    for _, v in ipairs(body) do bytes[#bytes + 1] = v end
+    bytes[#bytes + 1] = P.CRC8(bytes)
+    WowStub.SetFontData(ns.Link.Reader.SlotPath(gen), SlotBody(ns, P.SLOT_KIND_FRAME, gen, nonce, bytes))
+end
+
+local function LibrarySession(rev)
+    local ns, disk = Fresh()
+    local tab = { visible = false }
+    ns.Player = { IsShown = function() return true end,
+        IsPlaylistsTabVisible = function() return tab.visible end }
+    ns.Link.Session.Start("0badcafe")
+    WowStub.AdvanceTime(1)
+    local b = Body("A", true, 0, 1000)
+    b[#b + 1] = 0x14
+    b[#b + 1] = rev
+    Answer(ns, disk, "0badcafe", GenOf(OnStrip(ns)), b)
+    Step(3)
+    assertEqual(ns.State.Get().libraryRev, rev, "precondition: libraryRev")
+    return ns, tab
+end
+
+-- Runs a companion for `seconds`, answering heartbeats with the library
+-- revision and handing every list request's parameters to `onList(slot, req)`.
+local function ListCompanion(ns, seconds, rev, onList)
+    local P = ns.Link.Protocol
+    local seen, requests = {}, {}
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and not seen[GenOf(f)] then
+            if f.msgType == P.MSG_REQUEST then
+                seen[GenOf(f)] = true
+                local b = Body("A", true, 0, 1000)
+                b[#b + 1] = 0x14
+                b[#b + 1] = rev
+                Answer(ns, nil, "0badcafe", GenOf(f), b)
+            elseif f.msgType == P.MSG_LIST_REQUEST then
+                seen[GenOf(f)] = true
+                local p = f.payload
+                local req = { kind = p[5], rev = p[6], item = p[7] * 256 + p[8], offset = p[9] * 256 + p[10],
+                    length = #p }
+                requests[#requests + 1] = req
+                onList(GenOf(f), req)
+            end
+        end
+    end
+    return requests
+end
+
+test("a hidden Playlists tab spends no slot on the library", function()
+    local ns = LibrarySession(2)
+    local requests = ListCompanion(ns, 12, 2, function() end)
+    assertEqual(#requests, 0, "no list request")
+    ns.Link.Session.Stop()
+end)
+
+test("the visible Playlists tab asks for the index and pages it in as the answers arrive", function()
+    local ns, tab = LibrarySession(2)
+    tab.visible = true
+    local names = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L" }
+    local requests = ListCompanion(ns, 30, 2, function(slot, req)
+        local from = req.offset + 1
+        local page = {}
+        for i = from, math.min(from + 9, #names) do page[#page + 1] = names[i] end
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, #names, page))
+        ns.Link.Library.SetLastVisible(req.offset + #page)
+    end)
+    assertEqual(requests[1].length, 10, "the slot and the six parameter bytes")
+    assertEqual(requests[1].kind, 0, "the index first")
+    assertEqual(requests[1].rev, 2, "the revision State announces")
+    assertEqual(requests[1].offset, 0, "from the start")
+    assertEqual(requests[2].offset, 10, "then the next page")
+    assertEqual(#requests, 2, "and no more once everything is loaded")
+    assertEqual(#ns.State.Get().library.rows, 12, "rows loaded")
+    assertEqual(ns.State.Get().library.rows[12].name, "L", "in order")
+    ns.Link.Session.Stop()
+end)
+
+test("losing the companion forgets the library", function()
+    local ns, tab = LibrarySession(2)
+    tab.visible = true
+    ListCompanion(ns, 8, 2, function(slot, req)
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, 1, { "A" }))
+    end)
+    assertEqual(#ns.State.Get().library.rows, 1, "precondition: rows held")
+    Step(20)
+    assertEqual(ns.State.Get().connected, false, "stale")
+    assertEqual(ns.State.Get().library, nil, "library gone")
+    assertEqual(ns.State.Get().libraryRev, 0, "libraryRev reset")
     ns.Link.Session.Stop()
 end)

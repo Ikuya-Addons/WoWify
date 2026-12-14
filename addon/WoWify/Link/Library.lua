@@ -1,0 +1,198 @@
+local _, ns = ...
+
+-- The browsable library: decides what to ask the companion for next, and folds
+-- the answers into ns.State. No frames, no timers: Session calls NextRequest
+-- and MarkAsked, Ingest calls Apply, the Playlists tab calls Open, Back and
+-- SetLastVisible and reads View.
+--
+-- State holds
+--   library  = { rev, total, rows }   the index, rows in order from offset 0
+--   openList = { item, name, kind, total, rows, status }   one opened list
+-- Both are replaced, never changed in place (a pane repaints on a new table),
+-- so every page builds a new rows array: the old rows plus the page. Both are
+-- nil while nothing is loaded.
+--
+-- One request is asked at a time and an answer is used only when it is the one
+-- asked for (kind, item, offset) and its rows start exactly where the loaded
+-- ones end. A revision that has moved on (the answer's, or the one State now
+-- announces) drops everything and the index is asked for again from offset 0.
+
+ns.Link = ns.Link or {}
+local Library = {}
+ns.Link.Library = Library
+
+local RETRY_SECONDS = 1
+local LOOK_AHEAD = 5 -- rows: the next page is wanted this close to the loaded end
+
+local asked          -- the request last shown: { kind, rev, item, offset, at }
+local retryAt        -- do not ask before this time (after a "loading" answer)
+local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not asked yet
+local lastVisible = 0
+
+local function Protocol() return ns.Link.Protocol end
+
+-- Forgets what has been loaded and asked, keeping nothing of the old
+-- revision. The next NextRequest starts again from the index.
+local function Drop()
+    asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
+    local state = ns.State.Get()
+    if state.library ~= nil or state.openList ~= nil then
+        ns.State.Set({ library = ns.State.CLEAR, openList = ns.State.CLEAR })
+    end
+end
+
+function Library.Reset()
+    Drop()
+end
+
+-- A copy of `rows` with `page` added at the end.
+local function Appended(rows, page)
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = 1, #page do out[#out + 1] = page[i] end
+    return out
+end
+
+-- Replaces the open list with a copy that has `changes` applied.
+local function PatchOpen(changes)
+    local old = ns.State.Get().openList
+    local new = {}
+    for k, v in pairs(old) do new[k] = v end
+    for k, v in pairs(changes) do new[k] = v end
+    ns.State.Set({ openList = new })
+end
+
+-- Is the last row on screen close enough to the loaded end to want more?
+local function WantsMore(loaded, total)
+    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
+end
+
+-- What to ask for next, or nil. `tabVisible` is whether the Playlists tab is
+-- on screen; `busy` is true while another request is queued or being read.
+function Library.NextRequest(now, state, tabVisible, busy)
+    local library = state.library
+    if library and library.rev ~= state.libraryRev then Drop() library = nil end
+    if busy or not tabVisible or state.libraryRev == 0 then return nil end
+    if retryAt and now < retryAt then return nil end
+    local P, rev, open = Protocol(), state.libraryRev, state.openList
+    if open then
+        if open.status == "failed" then return nil end
+        local loaded = #open.rows
+        -- An answered empty list (status "ok", no rows) is not asked again.
+        if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+            return { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
+        end
+        return nil
+    end
+    if indexStatus == "failed" then return nil end
+    if not library then
+        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
+    end
+    if WantsMore(#library.rows, library.total) then
+        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
+    end
+    return nil
+end
+
+-- The request is on the strip: remember exactly what was asked, so an answer
+-- is matched against it and a repeat carries the same parameters.
+function Library.MarkAsked(now, request)
+    asked = { kind = request.kind, rev = request.rev, item = request.item,
+        offset = request.offset, at = now }
+    retryAt = nil
+end
+
+-- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
+-- answer was used, false and a reason when it was ignored.
+function Library.Apply(list)
+    local P = Protocol()
+    local a = asked
+    if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+        return false, "not the list asked for"
+    end
+    asked = nil
+    if list.status == P.LIST_STALE or list.status == P.LIST_NONE then
+        Drop()
+        return true
+    end
+    local state = ns.State.Get()
+    local isIndex = list.kind == P.LIST_INDEX
+    local open = state.openList
+    if not isIndex and not (open and open.item == list.item) then
+        return false, "list no longer open"
+    end
+    if list.status == P.LIST_FAILED then
+        if isIndex then indexStatus = "failed" else PatchOpen({ status = "failed" }) end
+        return true
+    end
+    if list.status == P.LIST_LOADING then
+        retryAt = GetTime() + RETRY_SECONDS
+        if isIndex then indexStatus = "loading" else PatchOpen({ status = "loading" }) end
+        return true
+    end
+    -- LIST_OK
+    if list.rev ~= state.libraryRev or (state.library and state.library.rev ~= list.rev) then
+        Drop()
+        return true
+    end
+    local held = isIndex and (state.library and state.library.rows or {}) or open.rows
+    if list.offset ~= #held then return false, "rows do not follow the loaded ones" end
+    retryAt = nil
+    local rows = Appended(held, list.rows)
+    if isIndex then
+        indexStatus = "ok"
+        ns.State.Set({ library = { rev = list.rev, total = list.total, rows = rows } })
+    else
+        PatchOpen({ rows = rows, total = list.total, status = "ok" })
+    end
+    return true
+end
+
+-- Opens library row `item` (0-based). The name and kind come from the loaded
+-- index. The list that is already open keeps its rows; a failed one is tried
+-- again. Returns true, or false and a reason.
+function Library.Open(item)
+    local state = ns.State.Get()
+    local row = state.library and state.library.rows[(tonumber(item) or -1) + 1]
+    if not row then return false, "no such row" end
+    retryAt, lastVisible = nil, 0
+    local open = state.openList
+    if open and open.item == item then
+        if open.status == "failed" then PatchOpen({ status = "loading" }) end
+        return true
+    end
+    ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind,
+        total = row.count or 0, rows = {}, status = "loading" } })
+    return true
+end
+
+-- Back to the index, which is tried again if it had failed.
+function Library.Back()
+    retryAt, lastVisible = nil, 0
+    if indexStatus == "failed" then indexStatus = nil end
+    if ns.State.Get().openList ~= nil then ns.State.Set({ openList = ns.State.CLEAR }) end
+end
+
+-- The 1-based index of the last row on screen in the current view.
+function Library.SetLastVisible(index)
+    lastVisible = tonumber(index) or 0
+end
+
+-- What the pane shows: { mode = "none"|"index"|"detail", rows, total, loading,
+-- failed, name }. `loading` is true while more rows are expected.
+function Library.View(state)
+    if state.libraryRev == 0 then
+        return { mode = "none", rows = {}, total = 0, loading = false, failed = false }
+    end
+    local open = state.openList
+    if open then
+        return { mode = "detail", rows = open.rows, total = open.total, name = open.name,
+            failed = open.status == "failed",
+            loading = open.status ~= "failed" and #open.rows < open.total or open.status == "loading" }
+    end
+    local library = state.library
+    local rows = library and library.rows or {}
+    return { mode = "index", rows = rows, total = library and library.total or 0,
+        failed = indexStatus == "failed",
+        loading = indexStatus ~= "failed" and (library == nil or #rows < library.total) }
+end

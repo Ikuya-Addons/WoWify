@@ -120,3 +120,22 @@ function Controls.SetRepeat(mode)
     if reason then return false, reason end
     return Send(Encode(ns.Link.Protocol.CMD_REPEAT, arg), { repeatMode = mode }, { "repeatMode" })
 end
+
+-- Starts library row `item` (0-based) from song `trackIndex` (0-based; nil =
+-- from the top). Not optimistic: the player changes when the next state
+-- arrives, so nothing is patched and no State field is watched. The command
+-- is shown long enough to be captured and repeated once, not until a change
+-- that may never come.
+function Controls.PlayList(item, trackIndex)
+    if type(item) ~= "number" or item < 0 or item % 1 ~= 0 then return false, "play needs a list number" end
+    if trackIndex ~= nil and (type(trackIndex) ~= "number" or trackIndex < 0 or trackIndex % 1 ~= 0) then
+        return false, "song number must be 0 or more"
+    end
+    local reason = Unavailable()
+    if reason then return false, reason end
+    local rev = ns.State.Get().libraryRev
+    if rev == 0 then return false, "no library" end
+    local ok, why = ns.Link.Session.Command(ns.Link.Protocol.EncodePlayList(rev, item, trackIndex), {})
+    if not ok then return false, why or "command refused" end
+    return true
+end

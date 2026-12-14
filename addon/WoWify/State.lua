@@ -14,6 +14,8 @@ local TABLE_FIELDS = {
     playlists = true,
     queue = true,
     lyrics = true,
+    library = true,
+    openList = true,
 }
 
 -- Sentinel for State.Set() patches. A plain Lua table constructor cannot
@@ -57,6 +59,10 @@ local function DefaultSnapshot()
         queueRev = 0,
         queueHeldRev = 0,
         libraryRev = 0,
+        -- The browsable library and the one list opened from it (see
+        -- Link/Library.lua). nil means nothing is loaded.
+        library = nil,
+        openList = nil,
         lyrics = nil,
     }
 end
@@ -177,7 +183,7 @@ end
 function State.Reset()
     state = DefaultSnapshot()
 
-    local changed = {}
+    local changed = { library = true, openList = true }
     for key in pairs(state) do
         changed[key] = true
     end

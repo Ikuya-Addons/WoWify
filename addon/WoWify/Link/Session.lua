@@ -65,6 +65,13 @@ local _, ns = ...
 -- only when no heartbeat is due: the heartbeat keeps its schedule. Nothing is
 -- asked while the tab is hidden, so an idle player spends no slot on it.
 --
+-- LIST REQUESTS. While the Playlists tab is visible, the library module
+-- (Link/Library.lua) says which page of the index or of an opened list it wants
+-- next, and a request of its own kind (MSG_LIST_REQUEST: the slot, then kind,
+-- revision, item and offset) goes through the same single-request path. It is
+-- the last ask in Tick's chain, so it never delays the heartbeat, the
+-- end-of-track ask or the queue ask, and at most one per LIST_ASK_SECONDS.
+--
 -- Reader.Expect is called when a request frame is actually SHOWN on the strip,
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
@@ -130,6 +137,7 @@ local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
 local QUEUE_ASK_SECONDS = 5
+local LIST_ASK_SECONDS = 1 -- the shortest gap between two list requests
 local END_COOLDOWN_SECONDS = 2
 local END_LEAD_SECONDS = 1  -- ask this long before the predicted end: the answer takes about as long
 
@@ -150,6 +158,7 @@ local lastPayloadAt
 local nextHeartbeatAt = 0
 local lastEndRequestAt = -math.huge
 local lastQueueAskAt = -math.huge
+local lastListAskAt = -math.huge
 local lastHelloAt = -math.huge -- the last hello queued while connected
 local queue = {}          -- items waiting for the strip: { bytes, gen?, command? }
 local showing             -- the item on the strip: { bytes, gen?, command?, shownAt }
@@ -194,8 +203,12 @@ local function GenBytes(gen)
              math.floor(gen / 256) % 256, gen % 256 }
 end
 
-local function RequestFrame(gen, msgType)
-    return ns.Link.Strip.EncodeFrame(msgType or ns.Link.Protocol.MSG_REQUEST, gen % 256, GenBytes(gen))
+-- `tail` is the bytes that follow the slot in a request of a kind that has
+-- parameters (a list request); the plain request is the slot alone.
+local function RequestFrame(gen, msgType, tail)
+    local payload = GenBytes(gen)
+    for _, b in ipairs(tail or {}) do payload[#payload + 1] = b end
+    return ns.Link.Strip.EncodeFrame(msgType or ns.Link.Protocol.MSG_REQUEST, gen % 256, payload)
 end
 
 -- The current cadence index (1, 2, ...) by elapsed time since cadence started.
@@ -214,14 +227,14 @@ end
 -- (requests come only from the cadence), before the sentinel has been read,
 -- with no pool, or with the pool spent. Returns bytes, slot. The reader is NOT
 -- told here: see Pump, which calls Expect when the frame is shown.
-local function NewRequest(msgType)
+local function NewRequest(msgType, tail)
     if cadence or booting or poolMissing or exhausted then return nil end
     if lastGen >= ns.Link.Protocol.POOL_SIZE then
         exhausted = true
         print(ns.L.WOWIFY_LINK_EXHAUSTED)
         return nil
     end
-    local frame = RequestFrame(lastGen + 1, msgType)
+    local frame = RequestFrame(lastGen + 1, msgType, tail)
     if not frame then return nil end
     Spend(lastGen + 1)
     stats.requests = stats.requests + 1
@@ -369,11 +382,11 @@ end
 -- flight), and in cadence mode. Deliberately does NOT touch nextHeartbeatAt
 -- on a refusal -- Tick retries every TICK_SECONDS, so a suppressed heartbeat
 -- goes out as soon as the reader is free instead of a whole heartbeat later.
-local function RequestOfKind(msgType)
+local function RequestOfKind(msgType, tail)
     if not running or not ns.State.Get().connected or HasQueuedRequest() then return false end
     if Silenced() then return false end -- naming a slot nobody will be shown for wastes it
     if ns.Link.Reader.HasPending() then return false end
-    local frame, gen = NewRequest(msgType)
+    local frame, gen = NewRequest(msgType, tail)
     if not frame then return false end
     queue[#queue + 1] = { bytes = frame, gen = gen }
     return true
@@ -414,6 +427,29 @@ local function RequestQueue(now)
     return true
 end
 
+-- Is the Playlists tab on screen? Absent until the player offers it.
+local function ListTabVisible()
+    local player = ns.Player
+    return player ~= nil and player.IsPlaylistsTabVisible ~= nil and player.IsPlaylistsTabVisible() == true
+end
+
+-- Asks for the next page of the library when the Library module wants one
+-- (see Link/Library.lua). The request's parameters are fixed here, in the
+-- frame, and remembered by the library, so what is shown is what is matched.
+local function RequestList(now, state)
+    local Library = ns.Link.Library
+    local busy = HasQueuedRequest() or ns.Link.Reader.HasPending()
+    local want = Library.NextRequest(now, state, ListTabVisible(), busy)
+    if not want then return false end
+    local P = ns.Link.Protocol
+    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
+    if not RequestOfKind(P.MSG_LIST_REQUEST, tail) then return false end
+    Library.MarkAsked(now, want)
+    lastListAskAt = now
+    Pump()
+    return true
+end
+
 -- Sends a command and repeats it until one of `watchKeys` (State fields) is
 -- seen to change, or COMMAND_REPEATS repeats have been spent. A request follows
 -- every showing so the effect can come back. Returns true, or false and a reason.
@@ -430,7 +466,10 @@ function Session.Command(payload, watchKeys, supersedes)
     if not frame then return false, err end
     local before = {}
     for _, key in ipairs(watchKeys or {}) do before[key] = ns.State.Get()[key] end
-    local command = { left = COMMAND_REPEATS, kind = supersedes }
+    -- With nothing to watch there is no sign to wait for, so the command is
+    -- shown once more (the companion drops the repeat by its sequence) and no
+    -- further.
+    local command = { left = (watchKeys and #watchKeys == 0) and 1 or COMMAND_REPEATS, kind = supersedes }
     if supersedes ~= nil then
         if showing and showing.command and showing.command.kind == supersedes then
             showing.command.left = 0
@@ -619,6 +658,8 @@ function Session.Tick()
         elseif Session.ShouldRequestQueue(now, state, QueueTabVisible(), lastQueueAskAt,
             HasQueuedRequest() or ns.Link.Reader.HasPending()) then
             RequestQueue(now)
+        elseif now - lastListAskAt >= LIST_ASK_SECONDS then
+            RequestList(now, state)
         end
     end
     Pump()
@@ -782,6 +823,7 @@ function Session.Start(fixedNonce)
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
     lastQueueAskAt = -math.huge
+    lastListAskAt = -math.huge
     lastHelloAt = -math.huge
     lastGen = math.max(lastGen, tonumber(Store().slot) or 0)
     booting, poolMissing, exhausted, discStep = true, false, false, 0
@@ -805,7 +847,8 @@ function Session.Start(fixedNonce)
             ns.Link.Reader.FlushQueue()
             -- The list belongs to the companion that went away; a returning
             -- one announces its own revision.
-            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0 })
+            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0, libraryRev = 0 })
+            ns.Link.Library.Reset()
         end
     end)
 

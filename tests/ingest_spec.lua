@@ -9,7 +9,7 @@ end
 
 local function Fresh()
     local ns = { Link = {} }
-    for _, f in ipairs({ "State.lua", "Link/Protocol.lua", "Link/Ingest.lua" }) do
+    for _, f in ipairs({ "State.lua", "Link/Protocol.lua", "Link/Library.lua", "Link/Ingest.lua" }) do
         assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/" .. f))("WoWify", ns)
     end
     WowStub.SetTime(100)
@@ -443,7 +443,7 @@ test("a frame of any other type is still rejected", function()
     bytes[#bytes + 1] = P.CRC8(bytes)
     local ok, why = ns.Link.Ingest.OnFrame(assert(P.DecodeFrame(bytes)))
     assertEqual(ok, false, "rejected")
-    assertEqual(why, "not a state or queue frame", "reason")
+    assertEqual(why, "not a state, queue or list frame", "reason")
 end)
 
 test("a state without a queue clears the rows the game still holds", function()
@@ -467,4 +467,53 @@ test("a state that leaves the queue revision alone does not rebuild the queue", 
     assertEqual(cleared ~= rows, true, "replaced once, on the way down")
     assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 3), { 0x13, 0 })))
     assertEqual(ns.State.Get().queue, cleared, "and not again while it stays down")
+end)
+
+-- ---------------------------------------------------------------------------
+-- List answers
+-- ---------------------------------------------------------------------------
+
+local function ListFrames(ns, body, seq)
+    local P = ns.Link.Protocol
+    local bytes = { P.MAGIC0, P.MAGIC1, P.MSG_LIST, seq or 1, 0, 1, #body }
+    for _, v in ipairs(body) do bytes[#bytes + 1] = v end
+    bytes[#bytes + 1] = P.CRC8(bytes)
+    return { bytes }
+end
+
+-- A one-row index body at `rev`, the row named `name`.
+local function IndexBody(rev, name)
+    local b = { 0, 0, rev, 0, 0, 0, 0, 0, 1, 1, 3, math.floor(#name / 256), #name % 256 }
+    for i = 1, #name do b[#b + 1] = name:byte(i) end
+    for _, v in ipairs({ 0, 0, 0, 5 }) do b[#b + 1] = v end
+    return b
+end
+
+test("a list answer reaches the library with its strings made display-safe", function()
+    local ns = Fresh()
+    ns.State.Set({ libraryRev = 2 })
+    local request = { kind = 0, rev = 2, item = 0, offset = 0 }
+    ns.Link.Library.MarkAsked(100, request)
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, IndexBody(2, "|cffff0000Red"))))
+    local row = ns.State.Get().library.rows[1]
+    assertEqual(row.name, "||cffff0000Red", "pipes doubled")
+    assertEqual(row.count, 5, "count")
+end)
+
+test("a list answer nobody asked for changes nothing", function()
+    local ns = Fresh()
+    ns.State.Set({ libraryRev = 2 })
+    local ok = ns.Link.Ingest.ApplyFrames(ListFrames(ns, IndexBody(2, "A")))
+    assertEqual(ok, false, "ignored")
+    assertEqual(ns.State.Get().library, nil, "nothing loaded")
+end)
+
+test("a state with libraryRev 0 drops the library and the open list", function()
+    local ns = Fresh()
+    ns.State.Set({ libraryRev = 2, library = { rev = 2, total = 1, rows = { { name = "A", kind = 3, count = 1 } } },
+        openList = { item = 0, name = "A", kind = 3, total = 1, rows = {}, status = "ok" } })
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 1), { 0x14, 0 })))
+    assertEqual(ns.State.Get().library, nil, "library gone")
+    assertEqual(ns.State.Get().openList, nil, "open list gone")
+    assertEqual(ns.State.Get().libraryRev, 0, "revision 0")
 end)

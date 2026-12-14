@@ -74,6 +74,10 @@ local _, ns = ...
 -- replace a newer one. Rows are stored as { title, artist, duration } with the
 -- duration in seconds, the one shape the Queue pane (and the demo) uses.
 --
+-- A LIST message (frame msgType MSG_LIST) is reassembled the same way; its body
+-- is decoded by Protocol.DecodeList and applied by Link/Library.lua, which
+-- ignores an answer that is not the one it asked for.
+--
 -- Rejection reasons are developer diagnostics, not user-visible text, so they
 -- do not go through ns.L.
 
@@ -214,6 +218,13 @@ function Ingest.Apply(bytes, askedAt)
             patch.queue, patch.queueHeldRev = {}, 0
         end
     end
+    -- Likewise no library source: rows held from an earlier one go.
+    if patch.libraryRev == 0 then
+        local held = ns.State.Get()
+        if held.library ~= nil or held.openList ~= nil then
+            ns.Link.Library.Reset()
+        end
+    end
     -- ours, never the payload's: when the request was shown, bounded to the
     -- last 5 s and never in the future.
     local now = GetTime()
@@ -239,6 +250,26 @@ function Ingest.ApplyQueue(bytes)
     return true
 end
 
+-- Applies a reassembled MSG_LIST body: decodes it, makes every string safe to
+-- display and hands it to the library, which decides whether it is the answer
+-- that was asked for. Track rows get the queue's row shape (duration in
+-- seconds). Returns true, or false and a reason.
+function Ingest.ApplyList(bytes)
+    local list, reason = ns.Link.Protocol.DecodeList(bytes)
+    if not list then return false, reason end
+    local P = ns.Link.Protocol
+    for i, row in ipairs(list.rows) do
+        if list.kind == P.LIST_INDEX then
+            list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
+                sub = EscapeDisplay(row.sub), count = row.count }
+        else
+            list.rows[i] = { title = EscapeDisplay(row.title), artist = EscapeDisplay(row.artist),
+                duration = row.durationMs / 1000 }
+        end
+    end
+    return ns.Link.Library.Apply(list)
+end
+
 -- Chunk reassembly. `assembling` = { seq, count, nextIndex, bytes }.
 local assembling
 
@@ -253,8 +284,9 @@ end
 -- chunk's is used (see TIMING INVARIANTS).
 function Ingest.OnFrame(frame, askedAt)
     local P = ns.Link.Protocol
-    if type(frame) ~= "table" or (frame.msgType ~= P.MSG_STATE and frame.msgType ~= P.MSG_QUEUE) then
-        return false, "not a state or queue frame"
+    if type(frame) ~= "table" or (frame.msgType ~= P.MSG_STATE and frame.msgType ~= P.MSG_QUEUE
+            and frame.msgType ~= P.MSG_LIST) then
+        return false, "not a state, queue or list frame"
     end
     local a = assembling
     if frame.index == 0 then
@@ -284,6 +316,7 @@ function Ingest.OnFrame(frame, askedAt)
     end
     assembling = nil
     if a.msgType == P.MSG_QUEUE then return Ingest.ApplyQueue(out) end
+    if a.msgType == P.MSG_LIST then return Ingest.ApplyList(out) end
     return Ingest.Apply(out, a.askedAt)
 end
 
