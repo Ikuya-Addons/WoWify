@@ -356,16 +356,18 @@ end)
 -- Scrolling labels
 -- ============================================================================
 
-test("MarqueeOffset rests, slides to the end, rests, and starts again", function()
+test("MarqueeOffset rests, slides to the end, rests, and slides back", function()
     local Widgets = FreshWidgets()
     -- 50 units of overflow at 25 units a second: 2 s rest, 2 s slide, 2 s rest.
     assertEqual(Widgets.MarqueeOffset(0, 50), 0)
     assertEqual(Widgets.MarqueeOffset(2, 50), 0)
     assertEqual(Widgets.MarqueeOffset(3, 50), 25)
     assertEqual(Widgets.MarqueeOffset(4, 50), 50)
-    assertEqual(Widgets.MarqueeOffset(5.9, 50), 50)
-    assertEqual(Widgets.MarqueeOffset(6.5, 50), 0, "a new cycle starts at rest")
-    assertEqual(Widgets.MarqueeOffset(9, 50), 25)
+    assertEqual(Widgets.MarqueeOffset(5.9, 50), 50, "it rests at the end")
+    assertEqual(Widgets.MarqueeOffset(7, 50), 25, "then slides back, not jumps")
+    assertEqual(Widgets.MarqueeOffset(8, 50), 0)
+    assertEqual(Widgets.MarqueeOffset(9.5, 50), 0, "a new cycle starts at rest")
+    assertEqual(Widgets.MarqueeOffset(11, 50), 25)
     assertEqual(Widgets.MarqueeOffset(3, 0), 0, "text that fits never moves")
     assertEqual(Widgets.MarqueeOffset(3, -10), 0)
     assertEqual(Widgets.MarqueeOffset(nil, nil), 0)

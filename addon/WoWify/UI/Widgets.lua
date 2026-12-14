@@ -1533,7 +1533,7 @@ local LABEL_ROLE_TOKENS = {
 -- ns.Widgets.Truncate, and attaches a tooltip carrying the full string only
 -- when truncation actually happened.
 -- A label too long for its width can scroll instead of being cut: it rests at
--- its start, slides left until its end shows, rests there, then starts again.
+-- its start, slides left until its end shows, rests there, then slides back.
 local MARQUEE_PAUSE_SECONDS = 2
 local MARQUEE_SPEED = 25 -- UI units per second
 
@@ -1545,14 +1545,21 @@ function Widgets.MarqueeOffset(elapsed, overflow)
         return 0
     end
     local travel = overflow / MARQUEE_SPEED
-    local t = (elapsed or 0) % (MARQUEE_PAUSE_SECONDS + travel + MARQUEE_PAUSE_SECONDS)
-    if t <= MARQUEE_PAUSE_SECONDS then
-        return 0
+    local half = MARQUEE_PAUSE_SECONDS + travel
+    local t = (elapsed or 0) % (2 * half)
+    local back = t >= half
+    if back then
+        t = t - half
     end
-    if t >= MARQUEE_PAUSE_SECONDS + travel then
-        return math.floor(overflow + 0.5)
+    -- Each half is a rest and then a slide; the second half runs the other way.
+    local moved = 0
+    if t > MARQUEE_PAUSE_SECONDS then
+        moved = (t - MARQUEE_PAUSE_SECONDS) * MARQUEE_SPEED
     end
-    return math.floor((t - MARQUEE_PAUSE_SECONDS) * MARQUEE_SPEED + 0.5)
+    if back then
+        moved = overflow - moved
+    end
+    return math.floor(moved + 0.5)
 end
 
 function Widgets.CreateLabel(parent, role)
