@@ -32,6 +32,7 @@ local session       -- the live Together session, nil before Start
 local ticker        -- the half-second tick, only while there is something to tick
 local eventFrame
 local reporter
+local wlog = nil        -- the Together window's lines, see NewLog
 local playerState   -- what the player UI reads, nil unless listening
 local playerKey = ""
 local promptFrame, promptText, promptShownFor, promptHiding
@@ -169,18 +170,26 @@ function TogetherWire.NewReporter()
     end
     Forget()
 
-    function r:Update(view)
+    -- What changed since the last view, as events { kind, text, ... }. The kinds:
+    -- start and end (the session began or finished), chat (from, body), join and
+    -- leave (name), status (waiting, back, unavailable, holding).
+    function r:Events(view)
         local L = ns.L
         local out = {}
+        local function Add(kind, text, extra)
+            local event = extra or {}
+            event.kind, event.text = kind, text
+            out[#out + 1] = event
+        end
         if view.role ~= self.role then
             if view.role == "host" then
-                out[#out + 1] = L.WOWIFY_TOGETHER_HOSTING
+                Add("start", L.WOWIFY_TOGETHER_HOSTING)
             elseif view.role == "listener" then
-                out[#out + 1] = L.WOWIFY_TOGETHER_LISTENING:format(view.host or "")
+                Add("start", L.WOWIFY_TOGETHER_LISTENING:format(view.host or ""))
             elseif self.role == "host" then
-                out[#out + 1] = L.WOWIFY_TOGETHER_ENDED_HOST
+                Add("end", L.WOWIFY_TOGETHER_ENDED_HOST)
             else
-                out[#out + 1] = L[END_REASON[view.endReason] or "WOWIFY_TOGETHER_END_ENDED"]:format(self.host or "")
+                Add("end", L[END_REASON[view.endReason] or "WOWIFY_TOGETHER_END_ENDED"]:format(self.host or ""))
             end
             self.role, self.host = view.role, view.host
             Forget()
@@ -188,7 +197,7 @@ function TogetherWire.NewReporter()
         for _, line in ipairs(view.chat) do
             if line.id > self.lastChat then
                 self.lastChat = line.id
-                out[#out + 1] = L.WOWIFY_TOGETHER_CHAT:format(line.from, line.text)
+                Add("chat", L.WOWIFY_TOGETHER_CHAT:format(line.from, line.text), { from = line.from, body = line.text })
             end
         end
         if view.role == "none" then return out end
@@ -200,29 +209,36 @@ function TogetherWire.NewReporter()
                 if person.role ~= "host" then
                     now[person.name] = true
                     if self.seeded and not self.known[person.name] then
-                        out[#out + 1] = L.WOWIFY_TOGETHER_JOINED:format(person.name)
+                        Add("join", L.WOWIFY_TOGETHER_JOINED:format(person.name), { name = person.name })
                     end
                 end
             end
             if self.seeded then
                 for name in pairs(self.known) do
-                    if not now[name] then out[#out + 1] = L.WOWIFY_TOGETHER_LEFT:format(name) end
+                    if not now[name] then Add("leave", L.WOWIFY_TOGETHER_LEFT:format(name), { name = name }) end
                 end
             end
             self.known, self.seeded = now, true
         end
         if view.waiting ~= self.waiting then
             self.waiting = view.waiting
-            out[#out + 1] = (view.waiting and L.WOWIFY_TOGETHER_WAITING or L.WOWIFY_TOGETHER_BACK)
-                :format(view.host or "")
+            Add("status", (view.waiting and L.WOWIFY_TOGETHER_WAITING or L.WOWIFY_TOGETHER_BACK)
+                :format(view.host or ""))
         end
         local unavailable = view.song ~= nil and view.song.unavailable == true
-        if unavailable and not self.unavailable then out[#out + 1] = L.WOWIFY_TOGETHER_UNAVAILABLE end
+        if unavailable and not self.unavailable then Add("status", L.WOWIFY_TOGETHER_UNAVAILABLE) end
         self.unavailable = unavailable
         local holding = view.song ~= nil and view.song.holding == true
-        if holding and not self.holding then out[#out + 1] = L.WOWIFY_TOGETHER_HOLDING end
+        if holding and not self.holding then Add("status", L.WOWIFY_TOGETHER_HOLDING) end
         self.holding = holding
         return out
+    end
+
+    -- The same, as the lines the chat frame gets.
+    function r:Update(view)
+        local lines = {}
+        for i, event in ipairs(self:Events(view)) do lines[i] = event.text end
+        return lines
     end
 
     return r
@@ -256,6 +272,64 @@ end
 
 local function Say(text)
     print(ns.L.WOWIFY_TOGETHER_LINE:format(text))
+end
+
+-- ---------------------------------------------------------------------------
+-- Where the lines go: the Together window while it is on screen, the chat frame
+-- otherwise. Pure.
+
+local MAX_LOG = 100
+-- What the window shows while it is open instead of the chat frame: the chat, who
+-- came and went, and how the session ended (which it shows above its start button).
+local IN_WINDOW = { chat = true, join = true, leave = true, ["end"] = true }
+-- What the window keeps as lines of its chat area.
+local IN_LOG = { chat = true, join = true, leave = true }
+
+-- Whether an event of this kind goes to the chat frame, given whether the window is
+-- on screen.
+function TogetherWire.ShouldPrint(kind, windowVisible)
+    return not (windowVisible == true and IN_WINDOW[kind] == true)
+end
+
+-- The window's lines, oldest first. Each is { seq, kind, text, from, body, printed };
+-- `printed` says the chat frame got it (the window was closed), and the window then
+-- leaves it out, so no line is shown twice. A line the window was open for is never
+-- printed. A session's lines start afresh when the next one begins.
+function TogetherWire.NewLog()
+    local log = { entries = {}, seq = 0, endLine = nil }
+
+    log.gen = 0 -- counts the times the lines were thrown away, so a reader knows to start over
+
+    function log:Clear()
+        self.entries, self.endLine, self.gen = {}, nil, self.gen + 1
+    end
+
+    -- Takes in the events of one view and says the ones that are to be printed.
+    function log:Deliver(events, windowVisible, say)
+        for _, event in ipairs(events) do
+            local toChat = TogetherWire.ShouldPrint(event.kind, windowVisible)
+            if event.kind == "start" then
+                self:Clear()
+            elseif event.kind == "end" then
+                self.endLine = { text = event.text, printed = toChat }
+            elseif IN_LOG[event.kind] then
+                self.seq = self.seq + 1
+                local entries = self.entries
+                entries[#entries + 1] = { seq = self.seq, kind = event.kind, text = event.text,
+                    from = event.from, body = event.body, printed = toChat }
+                if #entries > MAX_LOG then table.remove(entries, 1) end
+            end
+            if toChat then say(event.text) end
+        end
+    end
+
+    -- The way the last session ended, unless the chat frame told it already.
+    function log:EndText()
+        local line = self.endLine
+        return line and not line.printed and line.text or nil
+    end
+
+    return log
 end
 
 -- ---------------------------------------------------------------------------
@@ -367,7 +441,9 @@ end
 local function Refresh(view)
     SyncTicker(view)
 
-    for _, line in ipairs(reporter:Update(view)) do Say(line) end
+    local together = ns.Together
+    local visible = together ~= nil and together.IsVisible ~= nil and together.IsVisible() == true
+    wlog:Deliver(reporter:Events(view), visible, Say)
 
     if view.invite then ShowPrompt(view.invite) else HidePrompt() end
 
@@ -420,6 +496,7 @@ function TogetherWire.Start()
         ns.RegisterEvents(eventFrame, handlers)
     end
     reporter = TogetherWire.NewReporter()
+    wlog = TogetherWire.NewLog()
     playerState, playerKey = nil, ""
     local created = T.New({
         send = Send,
@@ -448,6 +525,18 @@ end
 -- The one live session, or nil before Start.
 function TogetherWire.Session() return session end
 
+-- This player's name as the session knows it ("Name-Realm"), and this
+-- character's realm, for the window to tell its own entry from the others and to
+-- leave its own realm off names.
+function TogetherWire.Me() return Me() end
+function TogetherWire.MyRealm() return Realm() end
+
+-- The window's chat lines (see NewLog), and the sentence for how the last
+-- session ended while the chat frame has not told it. Empty before Start.
+function TogetherWire.WindowLines() return wlog and wlog.entries or {} end
+function TogetherWire.EndText() return wlog and wlog:EndText() or nil end
+function TogetherWire.WindowGeneration() return wlog and wlog.gen or 0 end
+
 -- ---------------------------------------------------------------------------
 -- /wowify host | invite | end | leave | say | control | together | accept | decline
 
@@ -471,6 +560,29 @@ local function Report(ok, why)
     if not ok then Say(TogetherWire.ReasonText(why)) end
 end
 
+-- Invites the group, the guild or the player `name`. Returns whether it worked
+-- and the sentence to tell the user either way (the slash command and the window
+-- say the same thing).
+function TogetherWire.DoInvite(target, name)
+    local L = ns.L
+    if not session then return false, L.WOWIFY_TOGETHER_NOT_RUNNING end
+    local ok, why, done
+    if target == "group" then
+        if IsInGroup and not IsInGroup() then return false, L.WOWIFY_TOGETHER_NOT_IN_GROUP end
+        ok, why = session:Invite("group")
+        done = L.WOWIFY_TOGETHER_INVITED_GROUP
+    elseif target == "guild" then
+        if IsInGuild and not IsInGuild() then return false, L.WOWIFY_TOGETHER_NOT_IN_GUILD end
+        ok, why = session:Invite("guild")
+        done = L.WOWIFY_TOGETHER_INVITED_GUILD
+    else
+        name = TogetherWire.NormalizeName(name or "")
+        ok, why = session:Invite("player", name)
+        done = L.WOWIFY_TOGETHER_INVITED_PLAYER:format(name)
+    end
+    return ok == true, ok and done or TogetherWire.ReasonText(why)
+end
+
 local COMMAND_NAMES = {
     host = true, invite = true, ["end"] = true, leave = true, say = true, control = true,
     together = true, accept = true, decline = true,
@@ -491,24 +603,10 @@ function TogetherWire.HandleSlash(command, rest)
         local target = rest:lower()
         if rest == "" then
             Say(L.WOWIFY_TOGETHER_INVITE_USAGE)
-        elseif target == "group" then
-            if IsInGroup and not IsInGroup() then
-                Say(L.WOWIFY_TOGETHER_NOT_IN_GROUP)
-            else
-                local ok, why = session:Invite("group")
-                if ok then Say(L.WOWIFY_TOGETHER_INVITED_GROUP) else Report(ok, why) end
-            end
-        elseif target == "guild" then
-            if IsInGuild and not IsInGuild() then
-                Say(L.WOWIFY_TOGETHER_NOT_IN_GUILD)
-            else
-                local ok, why = session:Invite("guild")
-                if ok then Say(L.WOWIFY_TOGETHER_INVITED_GUILD) else Report(ok, why) end
-            end
+        elseif target == "group" or target == "guild" then
+            Say(select(2, TogetherWire.DoInvite(target)))
         else
-            local name = TogetherWire.NormalizeName(rest)
-            local ok, why = session:Invite("player", name)
-            if ok then Say(L.WOWIFY_TOGETHER_INVITED_PLAYER:format(name)) else Report(ok, why) end
+            Say(select(2, TogetherWire.DoInvite("player", rest)))
         end
     elseif command == "end" then
         Report(session:End())
