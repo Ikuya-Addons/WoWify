@@ -1222,3 +1222,26 @@ test("together: whispers do not use the per-prefix budget, but at most 20 go out
     assertEqual(w3:Count("invite", { from = base, chatType = "WHISPER" }), 12, "whispers unaffected by the group sends")
     assertTrue(group <= 10, "group traffic still holds to its burst")
 end)
+
+test("together: every chat line carries a number that only goes up, even past the 100 line cap", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    h.s:Say("one"); h.s:Say("two")
+    local chat = h.s:View().chat
+    assertTrue(chat[2].id > chat[1].id, "increasing")
+    local last = chat[2].id
+    for i = 1, 130 do
+        w.t = w.t + 1
+        h.s:Say("line " .. i)
+    end
+    chat = h.s:View().chat
+    assertEqual(#chat, 100, "capped")
+    assertEqual(chat[100].id, last + 130, "the newest keeps counting")
+    assertEqual(chat[1].id, chat[100].id - 99, "and the oldest is 99 behind it")
+    h.s:End()
+    h.s:Host()
+    h.s:Say("again")
+    assertTrue(h.s:View().chat[1].id > last + 130, "a new session does not start over")
+end)

@@ -797,6 +797,20 @@ local function RegisterGeneralSection(category)
         ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS, true, getPreloadPlaylists, setPreloadPlaylists)
     Settings.CreateCheckbox(category, preloadSetting, ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS_TOOLTIP)
 
+    -- Listen Along invites -- read by Link/TogetherWire.lua. On unless turned off.
+    local function getTogetherInvites()
+        return (ns.db == nil) or (ns.db.togetherInvites ~= false)
+    end
+    local function setTogetherInvites(value)
+        if ns.db then
+            ns.db.togetherInvites = value and true or false
+        end
+    end
+    local togetherSetting = Settings.RegisterProxySetting(
+        category, "WOWIFY_TOGETHER_INVITES", Settings.VarType.Boolean,
+        ns.L.WOWIFY_SETTINGS_GENERAL_TOGETHER_INVITES, true, getTogetherInvites, setTogetherInvites)
+    Settings.CreateCheckbox(category, togetherSetting, ns.L.WOWIFY_SETTINGS_GENERAL_TOGETHER_INVITES_TOOLTIP)
+
     -- Read-only status line: a section-header row whose `name` is looked up each
     -- time the row is initialised, so it is current whenever the panel is opened.
     -- UNVERIFIED: that "SettingsListSectionHeaderTemplate" exists on Forever and
@@ -898,6 +912,7 @@ local function RegisterAdvancedSection(subcategory)
                     ns.db.alertNoCompanion = nil
                     ns.db.compactScrollTitle = nil
                     ns.db.preloadPlaylists = nil
+                    ns.db.togetherInvites = nil
                     ns.db.lyricsEnabled = nil
                 end
             end,

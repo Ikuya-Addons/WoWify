@@ -65,6 +65,8 @@ read_globals = {
     "WOW_PROJECT_ID", "WOW_PROJECT_MAINLINE", "WOW_PROJECT_CLASSIC", "WOW_PROJECT_CAMELOT",
     "LE_EXPANSION_LEVEL_CURRENT", "LibStub",
     "SendChatMessage", "SendAddonMessage", "RegisterAddonMessagePrefix",
+    -- Link/TogetherWire.lua: names, groups and the party category constant.
+    "GetNormalizedRealmName", "IsInGuild", "LE_PARTY_CATEGORY_INSTANCE",
     "UIParent", "GameTooltip", "GameFontNormal", "GameFontHighlight",
     "C_Timer", "C_AddOns", "C_Item", "C_Container", "C_Spell", "C_UnitAuras",
     "C_ChatInfo", "C_Map", "C_QuestLog", "C_CVar", "C_Seasons", "C_EventUtils",

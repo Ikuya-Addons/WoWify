@@ -1,0 +1,519 @@
+local _, ns = ...
+
+-- Listen Along, bound to the game: creates the one live Together session with
+-- real dependencies (the addon-message API, the clock, the ignore list, the
+-- player's own state and controls, the saved variables) and everything around
+-- it that is not the session's own logic: the invite prompt, the chat lines,
+-- the lock on a listener's player and the /wowify commands.
+--
+-- Costs nothing while idle: the session ticks twice a second only while there
+-- is a session or an invite waiting, and the one event frame sees only addon
+-- messages of the two prefixes.
+--
+-- NAMES. The game hands names with a realm when the player is from another
+-- realm and without one for the same realm, and it is not documented what
+-- Forever does (its UnitName second return is a surname, not a realm, so it is
+-- not used). Every name from outside and our own are therefore brought to the
+-- one form "Name-Realm" with the normalised realm of this character
+-- (GetNormalizedRealmName), so the host's comparison of "who sent this" and a
+-- whisper target mean the same player however the game spelled the name.
+
+ns.Link = ns.Link or {}
+local TogetherWire = {}
+ns.Link.TogetherWire = TogetherWire
+
+local TICK_SECONDS = 0.5
+
+local PROMPT_WIDTH, PROMPT_HEIGHT = 300, 120
+local PROMPT_TOP = 160
+local PROMPT_BUTTON_WIDTH, PROMPT_BUTTON_HEIGHT = 104, 24
+
+local session       -- the live Together session, nil before Start
+local ticker        -- the half-second tick, only while there is something to tick
+local eventFrame
+local reporter
+local playerState   -- what the player UI reads, nil unless listening
+local playerKey = ""
+local promptFrame, promptText, promptShownFor, promptHiding
+
+local function Together() return ns.Link.Together end
+
+-- ---------------------------------------------------------------------------
+-- Names.
+
+local realmCache
+
+local function Realm()
+    if realmCache then return realmCache end
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if type(realm) ~= "string" or realm == "" then
+        realm = GetRealmName and GetRealmName()
+        if type(realm) == "string" then realm = (realm:gsub("[%s%-]", "")) end
+    end
+    if type(realm) == "string" and realm ~= "" then
+        realmCache = realm
+        return realm
+    end
+    return nil
+end
+
+-- "Name" becomes "Name-Realm" (this character's realm); a name that already has
+-- a realm stays as it is.
+function TogetherWire.NormalizeName(name)
+    if type(name) ~= "string" or name == "" then return "" end
+    if name:find("-", 1, true) then return name end
+    local realm = Realm()
+    return realm and (name .. "-" .. realm) or name
+end
+
+local function Me()
+    return TogetherWire.NormalizeName(UnitName and UnitName("player") or "")
+end
+
+-- ---------------------------------------------------------------------------
+-- The game, as the session wants it.
+
+-- The send result is an Enum.SendAddonMessageResult (0 = Success); older
+-- clients returned a boolean.
+function TogetherWire.IsSendSuccess(result)
+    if result == true then return true end
+    local codes = Enum and Enum.SendAddonMessageResult
+    return result == (codes and codes.Success or 0)
+end
+
+local function Send(prefix, text, chatType, target)
+    local api = C_ChatInfo and C_ChatInfo.SendAddonMessage
+    if not api then return false end
+    -- The session says RAID for the group; the game falls back to PARTY outside a
+    -- raid. An instance group (a queue, a battleground) is reached by INSTANCE_CHAT.
+    if chatType == "RAID" and IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE or 2) then
+        chatType = "INSTANCE_CHAT"
+    end
+    local ok, result = pcall(api, prefix, text, chatType, target)
+    return ok and TogetherWire.IsSendSuccess(result)
+end
+
+local function IsIgnored(name)
+    if not (C_FriendList and C_FriendList.IsIgnored) then return false end
+    local ok, ignored = pcall(C_FriendList.IsIgnored, name)
+    return ok and ignored == true
+end
+
+local function Plain(s)
+    if type(s) ~= "string" then return s end
+    return (s:gsub("||", "|")) -- State holds display text, with the escape character doubled
+end
+
+-- The player's own music as the session reads it. Pure.
+function TogetherWire.PlayerSnapshot(state, position)
+    if type(state) ~= "table" or state.connected ~= true then return {} end
+    return {
+        trackId = state.trackId, title = Plain(state.title), artist = Plain(state.artist),
+        duration = state.duration, position = position or state.position or 0,
+        playing = state.playing == true, canPlayTrack = state.canPlayTrack == true,
+    }
+end
+
+local function Player()
+    return TogetherWire.PlayerSnapshot(ns.State.Get(), ns.State.EffectivePosition())
+end
+
+-- The host's next songs, as the session wants them. Pure.
+function TogetherWire.QueueSnapshot(rows)
+    local out = {}
+    for i, row in ipairs(rows or {}) do
+        out[i] = { title = Plain(row.title), artist = Plain(row.artist) }
+    end
+    return out
+end
+
+local function Queue()
+    return TogetherWire.QueueSnapshot(ns.State.Get().queue)
+end
+
+-- What the session asks of the player's own music, by its command names.
+local COMMANDS = {
+    playTrack = function(c, a, b) return c.PlayTrack(a, b) end,
+    queueTrack = function(c, a) return c.QueueTrack(a) end,
+    pause = function(c) return c.Pause() end,
+    resume = function(c) return c.Play() end,
+    next = function(c) return c.Next() end,
+    previous = function(c) return c.Prev() end,
+    seek = function(c, a) return c.Seek(a) end,
+}
+
+function TogetherWire.Command(name, a, b)
+    local controls = ns.Link.Controls
+    local run = COMMANDS[name]
+    if not (controls and run) then return false end
+    return run(controls, a, b)
+end
+
+-- ---------------------------------------------------------------------------
+-- What to say in the chat frame. Pure: Update(view) returns the new lines.
+
+local END_REASON = {
+    left = "WOWIFY_TOGETHER_END_LEFT", ended = "WOWIFY_TOGETHER_END_ENDED",
+    removed = "WOWIFY_TOGETHER_END_REMOVED", full = "WOWIFY_TOGETHER_END_FULL",
+    timeout = "WOWIFY_TOGETHER_END_TIMEOUT",
+}
+
+function TogetherWire.NewReporter()
+    local r = { role = "none", lastChat = 0 }
+
+    local function Forget()
+        r.known, r.seeded, r.waiting, r.unavailable = {}, false, false, false
+    end
+    Forget()
+
+    function r:Update(view)
+        local L = ns.L
+        local out = {}
+        if view.role ~= self.role then
+            if view.role == "host" then
+                out[#out + 1] = L.WOWIFY_TOGETHER_HOSTING
+            elseif view.role == "listener" then
+                out[#out + 1] = L.WOWIFY_TOGETHER_LISTENING:format(view.host or "")
+            elseif self.role == "host" then
+                out[#out + 1] = L.WOWIFY_TOGETHER_ENDED_HOST
+            else
+                out[#out + 1] = L[END_REASON[view.endReason] or "WOWIFY_TOGETHER_END_ENDED"]:format(self.host or "")
+            end
+            self.role, self.host = view.role, view.host
+            Forget()
+        end
+        for _, line in ipairs(view.chat) do
+            if line.id > self.lastChat then
+                self.lastChat = line.id
+                out[#out + 1] = L.WOWIFY_TOGETHER_CHAT:format(line.from, line.text)
+            end
+        end
+        if view.role == "none" then return out end
+        -- People coming and going. The list a newcomer first receives is taken in
+        -- silently: it is not forty people arriving.
+        if #view.people > 0 then
+            local now = {}
+            for _, person in ipairs(view.people) do
+                if person.role ~= "host" then
+                    now[person.name] = true
+                    if self.seeded and not self.known[person.name] then
+                        out[#out + 1] = L.WOWIFY_TOGETHER_JOINED:format(person.name)
+                    end
+                end
+            end
+            if self.seeded then
+                for name in pairs(self.known) do
+                    if not now[name] then out[#out + 1] = L.WOWIFY_TOGETHER_LEFT:format(name) end
+                end
+            end
+            self.known, self.seeded = now, true
+        end
+        if view.waiting ~= self.waiting then
+            self.waiting = view.waiting
+            out[#out + 1] = (view.waiting and L.WOWIFY_TOGETHER_WAITING or L.WOWIFY_TOGETHER_BACK)
+                :format(view.host or "")
+        end
+        local unavailable = view.song ~= nil and view.song.unavailable == true
+        if unavailable and not self.unavailable then out[#out + 1] = L.WOWIFY_TOGETHER_UNAVAILABLE end
+        self.unavailable = unavailable
+        return out
+    end
+
+    return r
+end
+
+-- The lines /wowify together prints. Pure.
+function TogetherWire.Describe(view)
+    local L = ns.L
+    if view.role == "none" then return { L.WOWIFY_TOGETHER_STATUS_IDLE } end
+    local out = {}
+    if view.role == "host" then
+        out[#out + 1] = L.WOWIFY_TOGETHER_STATUS_HOST
+    else
+        out[#out + 1] = L.WOWIFY_TOGETHER_LISTENING:format(view.host or "")
+    end
+    out[#out + 1] = view.controlOn and L.WOWIFY_TOGETHER_STATUS_CONTROL_ON or L.WOWIFY_TOGETHER_STATUS_CONTROL_OFF
+    if view.song and (view.song.title ~= "" or view.song.artist ~= "") then
+        out[#out + 1] = L.WOWIFY_TOGETHER_STATUS_SONG:format(view.song.title, view.song.artist)
+    end
+    local names = {}
+    for i, person in ipairs(view.people) do
+        local note = {}
+        if person.role == "host" then note[#note + 1] = L.WOWIFY_TOGETHER_ROLE_HOST end
+        if person.role == "helper" then note[#note + 1] = L.WOWIFY_TOGETHER_ROLE_HELPER end
+        if not person.hears then note[#note + 1] = L.WOWIFY_TOGETHER_NO_SOUND end
+        names[i] = #note > 0 and ("%s (%s)"):format(person.name, table.concat(note, ", ")) or person.name
+    end
+    out[#out + 1] = L.WOWIFY_TOGETHER_STATUS_PEOPLE:format(#names, table.concat(names, ", "))
+    return out
+end
+
+local function Say(text)
+    print(ns.L.WOWIFY_TOGETHER_LINE:format(text))
+end
+
+-- ---------------------------------------------------------------------------
+-- The player's lock.
+
+-- What the player UI reads while listening, or nil. Pure.
+function TogetherWire.PlayerStateOf(view)
+    if view.role ~= "listener" then return nil end
+    return { listening = true, locked = view.locked == true, canControl = view.canControl == true, host = view.host }
+end
+
+function TogetherWire.PlayerState() return playerState end
+
+-- ---------------------------------------------------------------------------
+-- The invite prompt: a small window of the addon's own, not a StaticPopup (that
+-- table is the game's, and writing to it is a global write).
+
+local function DeclineFromClose()
+    if promptHiding then return end
+    -- Closing the prompt with its X answers it.
+    if session and session:View().invite then session:Decline() end
+end
+
+local function BuildPrompt()
+    local L, W = ns.L, ns.Widgets
+    promptFrame = W.CreatePanel(UIParent, { width = PROMPT_WIDTH, height = PROMPT_HEIGHT })
+    promptFrame:Hide() -- build every child while it is not on screen, as the player does
+    promptFrame:SetFrameStrata("DIALOG")
+    promptFrame:SetPoint("TOP", UIParent, "TOP", 0, -PROMPT_TOP)
+    promptFrame:SetClampedToScreen(true)
+    promptFrame:EnableMouse(true)
+    W.CreateHeader(promptFrame, L.WOWIFY_TOGETHER_PROMPT_TITLE)
+    -- The panel keeps its own theme handling; the layout below has a frame of its own.
+    local body = CreateFrame("Frame", nil, promptFrame)
+    body:SetAllPoints(promptFrame.Content)
+    promptText = W.CreateLabel(body, "body")
+    local accept = W.CreateIconButton(body, {
+        icon = { glyph = L.WOWIFY_TOGETHER_ACCEPT }, tooltip = L.WOWIFY_TOGETHER_ACCEPT_TIP,
+        onClick = function() if session then session:Accept() end end,
+    })
+    local decline = W.CreateIconButton(body, {
+        icon = { glyph = L.WOWIFY_TOGETHER_DECLINE }, tooltip = L.WOWIFY_TOGETHER_DECLINE_TIP,
+        onClick = function() if session then session:Decline() end end,
+    })
+    accept:SetSize(PROMPT_BUTTON_WIDTH, PROMPT_BUTTON_HEIGHT)
+    decline:SetSize(PROMPT_BUTTON_WIDTH, PROMPT_BUTTON_HEIGHT)
+    -- Placed under the header, inside the panel's content area, again on a theme
+    -- change since the header height, spacing and insets are theme tokens.
+    promptFrame:HookScript("OnHide", DeclineFromClose)
+    W.AttachThemeAutoRestyle(body, function(theme)
+        local top = -(W.HeaderHeight(theme) + 2 * theme.spacing)
+        promptText:ClearAllPoints()
+        promptText:SetPoint("TOPLEFT", promptFrame.Content, "TOPLEFT", theme.spacing, top)
+        promptText:SetPoint("TOPRIGHT", promptFrame.Content, "TOPRIGHT", -theme.spacing, top)
+        promptText:SetHeight(PROMPT_BUTTON_HEIGHT)
+        accept:ClearAllPoints()
+        accept:SetPoint("BOTTOMRIGHT", promptFrame.Content, "BOTTOM", -theme.spacing, theme.spacing)
+        decline:ClearAllPoints()
+        decline:SetPoint("BOTTOMLEFT", promptFrame.Content, "BOTTOM", theme.spacing, theme.spacing)
+    end)
+end
+
+local function ShowPrompt(invite)
+    if not promptFrame then
+        if not (CreateFrame and ns.Widgets and ns.Widgets.CreatePanel and UIParent) then return end
+        BuildPrompt()
+    end
+    if promptShownFor ~= invite.host then
+        promptShownFor = invite.host
+        promptText:SetTextTruncated(ns.L.WOWIFY_TOGETHER_PROMPT_TEXT:format(invite.host))
+    end
+    promptFrame:Show()
+end
+
+local function HidePrompt()
+    promptShownFor = nil
+    if promptFrame and promptFrame:IsShown() then
+        promptHiding = true
+        promptFrame:Hide()
+        promptHiding = false
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Keeping everything in step with the session.
+
+local function Refresh(view)
+    local active = view.role ~= "none" or view.invite ~= nil
+    if active and not ticker then
+        ticker = C_Timer.NewTicker(TICK_SECONDS, function()
+            if session then session:Tick() end
+        end)
+    elseif not active and ticker then
+        ticker:Cancel()
+        ticker = nil
+    end
+
+    for _, line in ipairs(reporter:Update(view)) do Say(line) end
+
+    if view.invite then ShowPrompt(view.invite) else HidePrompt() end
+
+    playerState = TogetherWire.PlayerStateOf(view)
+    local key = playerState
+        and ("%s|%s|%s"):format(tostring(playerState.locked), tostring(playerState.canControl),
+            tostring(playerState.host)) or ""
+    if key ~= playerKey then
+        playerKey = key
+        if ns.Player and ns.Player.Refresh then ns.Player.Refresh() end
+    end
+
+    if ns.Together and ns.Together.Refresh then ns.Together.Refresh(view) end
+end
+
+local function OnChanged()
+    if session then Refresh(session:View()) end
+end
+
+local function SavedRecord()
+    return type(ns.db) == "table" and ns.db.together or nil
+end
+
+local function Save(record)
+    if type(ns.db) == "table" then ns.db.together = record end
+end
+
+local handlers = {}
+
+function handlers.CHAT_MSG_ADDON(prefix, text, channel, sender)
+    local T = Together()
+    if (prefix ~= T.PREFIX_SYNC and prefix ~= T.PREFIX_CHAT) or not session then return end
+    session:OnMessage(prefix, text, channel, TogetherWire.NormalizeName(sender))
+end
+
+-- Starts the session (once), resuming a saved one from a recent reload.
+function TogetherWire.Start()
+    if session then return session end
+    local T = Together()
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        pcall(C_ChatInfo.RegisterAddonMessagePrefix, T.PREFIX_SYNC)
+        pcall(C_ChatInfo.RegisterAddonMessagePrefix, T.PREFIX_CHAT)
+    end
+    if not eventFrame then
+        eventFrame = CreateFrame("Frame")
+        eventFrame:SetScript("OnEvent", function(_, event, ...)
+            local handler = handlers[event]
+            if handler then handler(...) end
+        end)
+        ns.RegisterEvents(eventFrame, handlers)
+    end
+    reporter = TogetherWire.NewReporter()
+    playerState, playerKey = nil, ""
+    local created = T.New({
+        send = Send,
+        now = GetTime,
+        serverTime = GetServerTime,
+        me = Me,
+        isIgnored = IsIgnored,
+        player = Player,
+        queue = Queue,
+        command = TogetherWire.Command,
+        changed = OnChanged,
+        save = Save,
+        invitesEnabled = function() return type(ns.db) ~= "table" or ns.db.togetherInvites ~= false end,
+    }, SavedRecord())
+    session = created
+    OnChanged() -- the session's own first report came before `session` was set
+    return session
+end
+
+function TogetherWire.Stop()
+    if ticker then ticker:Cancel() end
+    ticker, session, playerState, playerKey = nil, nil, nil, ""
+    HidePrompt()
+end
+
+-- The one live session, or nil before Start.
+function TogetherWire.Session() return session end
+
+-- ---------------------------------------------------------------------------
+-- /wowify host | invite | end | leave | say | control | together | accept | decline
+
+local WHY = {
+    busy = "WOWIFY_TOGETHER_WHY_BUSY", notHost = "WOWIFY_TOGETHER_WHY_NOT_HOST",
+    invalid = "WOWIFY_TOGETHER_WHY_INVALID", unknown = "WOWIFY_TOGETHER_WHY_UNKNOWN",
+    noInvite = "WOWIFY_TOGETHER_WHY_NO_INVITE", notListening = "WOWIFY_TOGETHER_WHY_NOT_LISTENING",
+    notInSession = "WOWIFY_TOGETHER_WHY_NOT_IN_SESSION", empty = "WOWIFY_TOGETHER_WHY_EMPTY",
+    notAllowed = "WOWIFY_TOGETHER_WHY_NOT_ALLOWED", locked = "WOWIFY_TOGETHER_WHY_LOCKED",
+    cannotPlay = "WOWIFY_TOGETHER_WHY_CANNOT_PLAY", ignored = "WOWIFY_TOGETHER_WHY_IGNORED",
+    rate = "WOWIFY_TOGETHER_WHY_RATE",
+}
+
+-- The sentence for a reason key the session returned.
+function TogetherWire.ReasonText(why)
+    local key = WHY[why]
+    return key and ns.L[key] or ns.L.WOWIFY_TOGETHER_WHY_INVALID
+end
+
+local function Report(ok, why)
+    if not ok then Say(TogetherWire.ReasonText(why)) end
+end
+
+local COMMAND_NAMES = {
+    host = true, invite = true, ["end"] = true, leave = true, say = true, control = true,
+    together = true, accept = true, decline = true,
+}
+
+-- Handles a /wowify subcommand; false when it is not one of ours.
+function TogetherWire.HandleSlash(command, rest)
+    if not COMMAND_NAMES[command] then return false end
+    local L = ns.L
+    if not session then
+        Say(L.WOWIFY_TOGETHER_NOT_RUNNING)
+        return true
+    end
+    rest = rest or ""
+    if command == "host" then
+        Report(session:Host())
+    elseif command == "invite" then
+        local target = rest:lower()
+        if rest == "" then
+            Say(L.WOWIFY_TOGETHER_INVITE_USAGE)
+        elseif target == "group" then
+            if IsInGroup and not IsInGroup() then
+                Say(L.WOWIFY_TOGETHER_NOT_IN_GROUP)
+            else
+                local ok, why = session:Invite("group")
+                if ok then Say(L.WOWIFY_TOGETHER_INVITED_GROUP) else Report(ok, why) end
+            end
+        elseif target == "guild" then
+            if IsInGuild and not IsInGuild() then
+                Say(L.WOWIFY_TOGETHER_NOT_IN_GUILD)
+            else
+                local ok, why = session:Invite("guild")
+                if ok then Say(L.WOWIFY_TOGETHER_INVITED_GUILD) else Report(ok, why) end
+            end
+        else
+            local name = TogetherWire.NormalizeName(rest)
+            local ok, why = session:Invite("player", name)
+            if ok then Say(L.WOWIFY_TOGETHER_INVITED_PLAYER:format(name)) else Report(ok, why) end
+        end
+    elseif command == "end" then
+        Report(session:End())
+    elseif command == "leave" then
+        Report(session:Leave())
+    elseif command == "say" then
+        if rest == "" then Say(L.WOWIFY_TOGETHER_SAY_USAGE) else Report(session:Say(rest)) end
+    elseif command == "control" then
+        local word = rest:lower()
+        if word ~= "on" and word ~= "off" then
+            Say(L.WOWIFY_TOGETHER_CONTROL_USAGE)
+        else
+            local ok, why = session:SetControl(word == "on")
+            if ok then
+                Say(word == "on" and L.WOWIFY_TOGETHER_CONTROL_ON or L.WOWIFY_TOGETHER_CONTROL_OFF)
+            else
+                Report(ok, why)
+            end
+        end
+    elseif command == "together" then
+        for _, line in ipairs(TogetherWire.Describe(session:View())) do Say(line) end
+    elseif command == "accept" then
+        Report(session:Accept())
+    elseif command == "decline" then
+        Report(session:Decline())
+    end
+    return true
+end

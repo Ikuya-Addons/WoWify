@@ -606,7 +606,8 @@ end
 
 local function AddChat(self, from, text)
     local lines = self.chat
-    lines[#lines + 1] = { from = Esc(from), text = Esc(text) }
+    self.chatSeq = self.chatSeq + 1
+    lines[#lines + 1] = { id = self.chatSeq, from = Esc(from), text = Esc(text) }
     if #lines > MAX_CHAT_LINES then table.remove(lines, 1) end
     Mark(self)
 end
@@ -1213,7 +1214,7 @@ function Session:View()
             unavailable = role == "listener" and self.unavailable ~= nil and self.unavailable == song.trackId }
     end
 
-    for i, line in ipairs(self.chat) do v.chat[i] = { from = line.from, text = line.text } end
+    for i, line in ipairs(self.chat) do v.chat[i] = { id = line.id, from = line.from, text = line.text } end
     return v
 end
 
@@ -1263,7 +1264,7 @@ function Together.New(deps, saved)
         bucket = { [PREFIX_SYNC] = { tokens = BUDGET_BURST, at = deps.now() },
             [PREFIX_CHAT] = { tokens = BUDGET_BURST, at = deps.now() } },
         counter = 0, seq = 0, dirty = false, pumping = false, whispers = {},
-        pending = nil, declined = {}, muted = {}, chat = {}, endReason = nil,
+        pending = nil, declined = {}, muted = {}, chat = {}, chatSeq = 0, endReason = nil,
     }, Session)
     Reset(self)
     if saved ~= nil then

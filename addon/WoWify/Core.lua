@@ -97,6 +97,10 @@ function handlers.PLAYER_LOGIN()
     if ns.Link and ns.Link.Session then
         ns.Link.Session.Start()
     end
+    -- After the link, so a resumed session can command the player at once.
+    if ns.Link and ns.Link.TogetherWire then
+        ns.Link.TogetherWire.Start()
+    end
 end
 
 -- Only a login or a reload starts the "companion not detected" clock; the
@@ -224,8 +228,12 @@ local function HandleSlashCommand(msg)
                 print("WoWify: the player is not missing -- it is behind the options panel.")
             end
         end
+    elseif ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.HandleSlash(command, rest) then
+        -- Listen Along: host, invite, end, leave, say, control, together, accept, decline.
+        return
     else
         print(ns.L.WOWIFY_CMD_USAGE)
+        print(ns.L.WOWIFY_TOGETHER_USAGE)
     end
 end
 
