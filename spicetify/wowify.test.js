@@ -261,13 +261,14 @@ test("constants", () => {
   assert.strictEqual(h.PROTO, 1);
 });
 
-test("the file has no dynamic code and no URL but ws://127.0.0.1", () => {
+test("the file has no dynamic code and no URL but the companion's and Spotify's two image servers", () => {
   const src = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
-  for (const bad of ["eval(", "new Function", "innerHTML", "http://", "https://", "import("]) {
+  for (const bad of ["eval(", "new Function", "innerHTML", "http://", "import("]) {
     assert.ok(!src.includes(bad), "wowify.js must not contain " + bad);
   }
+  const allowed = ["ws://127.0.0.1", "https://i.scdn.co/image/", "https://mosaic.scdn.co/300/"];
   for (const m of src.matchAll(/\b[a-z]+:\/\/[^"'\s]*/g)) {
-    assert.ok(m[0].startsWith("ws://127.0.0.1"), "unexpected URL " + m[0]);
+    assert.ok(allowed.some((a) => m[0].startsWith(a)), "unexpected URL " + m[0]);
   }
 });
 
