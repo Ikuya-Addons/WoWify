@@ -564,3 +564,104 @@ test("preload waits out a loading answer for half a second", function()
     assertEqual(Preload(ns, L, GetTime() + 0.4), nil, "too soon")
     assertEqual(Preload(ns, L, GetTime() + 0.5).kind, P.LIST_INDEX, "then again")
 end)
+
+-- ---------------------------------------------------------------------------
+-- Hovering: the list under the pointer is fetched ahead
+-- ---------------------------------------------------------------------------
+
+-- A fully loaded index of `count` playlists that all have their cover, so
+-- neither a page nor a covers request is due.
+local function Settled(ns, count)
+    local rows = {}
+    for i = 1, count do
+        rows[i] = { kind = P.ROW_PLAYLIST, name = "P" .. i, sub = "", count = 9, art = 5 }
+    end
+    ns.State.Set({ library = { rev = 3, total = count, rows = rows } })
+end
+
+local function NextWith(ns, L, now, preload)
+    return L.NextRequest(now, ns.State.Get(), true, false, preload)
+end
+
+test("the list under the pointer is fetched once the pointer has rested, with preload on", function()
+    local ns, L = Fresh()
+    Settled(ns, 4)
+    assertEqual(NextWith(ns, L, 100, true), nil, "nothing hovered")
+    L.Hover(2)
+    assertEqual(NextWith(ns, L, 100.2, true), nil, "not rested yet")
+    assertEqual(NextWith(ns, L, 100.4, false), nil, "preload off: never")
+    local req = NextWith(ns, L, 100.4, true)
+    assertEqual(req.kind, P.LIST_TRACKS, "a songs page")
+    assertEqual(req.item, 2, "of the hovered row")
+    assertEqual(req.offset, 0, "from the top")
+    L.Hover(nil)
+    assertEqual(NextWith(ns, L, 200, true), nil, "the pointer left")
+end)
+
+test("opening a list fetched ahead shows its songs at once, and it is not fetched twice", function()
+    local ns, L = Fresh()
+    Settled(ns, 4)
+    L.Hover(1)
+    WowStub.SetTime(101)
+    local req = NextWith(ns, L, 101, true)
+    L.MarkAsked(101, req)
+    local songs = { { title = "A", artist = "X", duration = 1 }, { title = "B", artist = "Y", duration = 2 } }
+    assertEqual(L.Apply(TrackList(3, 1, 0, 2, songs)), true, "kept")
+    assertEqual(ns.State.Get().openList, nil, "nothing is opened by a hover")
+    assertEqual(NextWith(ns, L, 102, true), nil, "not asked again")
+    L.Open(1)
+    local open = ns.State.Get().openList
+    assertEqual(open.status, "ok", "ready")
+    assertEqual(#open.rows, 2, "with its songs")
+    assertEqual(open.total, 2, "and its total")
+    assertEqual(L.View(ns.State.Get()).loading, false, "nothing more expected")
+end)
+
+test("a hovered list opened before its page arrives takes the page as its first", function()
+    local ns, L = Fresh()
+    Settled(ns, 4)
+    L.Hover(1)
+    local req = NextWith(ns, L, 101, true)
+    L.MarkAsked(101, req)
+    L.Open(1)
+    assertEqual(L.Apply(TrackList(3, 1, 0, 1, { { title = "A", artist = "X", duration = 1 } })), true, "applied")
+    assertEqual(#ns.State.Get().openList.rows, 1, "the open list has the page")
+end)
+
+test("a hover page that is loading is tried again shortly, a failed one is left alone", function()
+    local ns, L = Fresh()
+    Settled(ns, 4)
+    L.Hover(1)
+    WowStub.SetTime(101)
+    L.MarkAsked(101, NextWith(ns, L, 101, true))
+    L.Apply(TrackList(3, 1, 0, 0, nil, P.LIST_LOADING))
+    assertEqual(NextWith(ns, L, 101.2, true), nil, "not at once")
+    local again = NextWith(ns, L, 101.6, true)
+    assertEqual(again and again.item, 1, "tried again")
+    L.MarkAsked(101.6, again)
+    L.Apply(TrackList(3, 1, 0, 0, nil, P.LIST_FAILED))
+    assertEqual(NextWith(ns, L, 200, true), nil, "a failed hover is not repeated")
+    L.Open(1)
+    assertEqual(ns.State.Get().openList.status, "loading", "a click still tries for real")
+end)
+
+test("only the last eight hovered lists are kept, and a library change forgets them all", function()
+    local ns, L = Fresh()
+    Settled(ns, 12)
+    for item = 0, 8 do
+        L.Hover(item)
+        local now = 110 + item
+        WowStub.SetTime(now)
+        L.MarkAsked(now, NextWith(ns, L, now, true))
+        L.Apply(TrackList(3, item, 0, 1, { { title = "T" .. item, artist = "", duration = 1 } }))
+    end
+    L.Open(0)
+    assertEqual(ns.State.Get().openList.status, "loading", "the oldest was dropped")
+    L.Back()
+    L.Open(8)
+    assertEqual(ns.State.Get().openList.status, "ok", "the newest is kept")
+    L.Reset()
+    Settled(ns, 12)
+    L.Open(8)
+    assertEqual(ns.State.Get().openList.status, "loading", "forgotten with the library")
+end)

@@ -353,6 +353,13 @@ local function OnRowClick(data)
     end
 end
 
+-- Tells the library which list the pointer rests on, so its songs can be
+-- fetched before the click; nil for any other row and when the pointer leaves.
+local function OnRowHover(data)
+    local item = data and data.type == "index" and IsRowClickable(data) and data.item or nil
+    ns.Link.Library.Hover(item)
+end
+
 -- Passes the last library row on screen to the library, which decides whether
 -- another page is wanted.
 local function OnLastVisible(index, data)
@@ -762,6 +769,7 @@ local function EnsureBuilt()
         isClickable = IsRowClickable,
         getViewKey = GetViewKey,
         onLastVisible = OnLastVisible,
+        onHover = OnRowHover,
         getEmptyText = GetEmptyText,
         emptyText = ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY,
         header = {

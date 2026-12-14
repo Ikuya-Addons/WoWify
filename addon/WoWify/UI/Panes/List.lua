@@ -272,10 +272,13 @@ local function SyncRowHover(button)
     end
     if over then
         ShowRowTooltip(button)
+        if button.onHover then button.onHover(button) end
     end
 end
 
 -- Create(parent, opts) -- opts:
+--   onHover(data) optional; the row the pointer rests on, or nil when it
+--                leaves a row.
 --   rowHeight    fixed row height in px (default 20).
 --   getData()    -> array. Called on every Refresh(); never cached across
 --                calls, so a caller whose underlying data changed (e.g. a
@@ -319,6 +322,7 @@ function List.Create(parent, opts)
     local isClickable = opts.isClickable
     local getViewKey = opts.getViewKey
     local onLastVisible = opts.onLastVisible
+    local onHover = opts.onHover
     local header = opts.header
 
     local frame = CreateFrame("Frame", nil, parent)
@@ -390,8 +394,10 @@ function List.Create(parent, opts)
                         self.Hover:Show()
                     end
                     ShowRowTooltip(self)
+                    if self.onHover then self.onHover(self) end
                 end)
                 button:SetScript("OnLeave", function(self)
+                    if onHover then onHover(nil) end
                     self.Hover:Hide()
                     self.Pressed:Hide()
                     if GameTooltip:GetOwner() == self then
@@ -425,6 +431,12 @@ function List.Create(parent, opts)
         end
 
         button.hoverEnabled = (not isClickable) or isClickable(elementData.data) or false
+        -- The row under the pointer is reported with the data it shows now,
+        -- read at that moment: a pooled row is rebound as the list scrolls.
+        button.onHover = onHover and function(self)
+            local bound = self:GetElementData()
+            onHover(bound and bound.data)
+        end or nil
         button.tooltipText = nil -- the renderer sets it when its text is cut
 
         local theme = ns.Themes.Current()

@@ -48,7 +48,20 @@ local LOOK_AHEAD = 40
 local COVER_ASK_SECONDS = 1
 local COVER_LOOK_AHEAD = 6 -- rows past the last visible one that are worth a cover
 
-local asked          -- the request last shown: { kind, rev, item, offset, at }
+-- Hovering: the first page of the list the pointer rests on is fetched before
+-- any click, so opening it shows its songs at once. Only with the preload
+-- setting on, only from the index, after every page and cover that is due,
+-- and only once the pointer has rested HOVER_SECONDS. The last WARM_MAX such
+-- pages are kept until the library changes.
+local HOVER_SECONDS = 0.3
+local WARM_MAX = 8
+
+local hoverItem, hoverAt -- the library row under the pointer and since when
+local warm = {}          -- item -> { rows, total } fetched ahead, or { failed = true }
+local warmOrder = {}     -- items in `warm`, oldest first
+local warmRetryAt        -- do not ask for a hovered list before this time
+
+local asked          -- the request last shown: { kind, rev, item, offset, at, hover }
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not asked yet
 local lastVisible = 0
@@ -62,6 +75,7 @@ local function Protocol() return ns.Link.Protocol end
 local function Drop()
     asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
     coverAskedAt, lastWasCover = nil, false
+    hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     local state = ns.State.Get()
     if state.library ~= nil or state.openList ~= nil then
         ns.State.Set({ library = ns.State.CLEAR, openList = ns.State.CLEAR })
@@ -155,14 +169,41 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     if page and cover then
         return lastWasCover and page or cover
     end
-    return page or cover
+    if page or cover then return page or cover end
+    -- Nothing else is due: the list under the pointer, if it has rested there.
+    if preload and hoverItem and not warm[hoverItem] and now - hoverAt >= HOVER_SECONDS
+        and not (warmRetryAt and now < warmRetryAt) and library.rows[hoverItem + 1] then
+        return { kind = P.LIST_TRACKS, rev = rev, item = hoverItem, offset = 0, hover = true }
+    end
+    return nil
+end
+
+-- The library row (0-based) the pointer rests on, or nil when it rests on
+-- none. The same row again keeps its time.
+function Library.Hover(item)
+    item = tonumber(item)
+    if item ~= hoverItem then
+        hoverItem, hoverAt = item, GetTime()
+    end
+end
+
+-- Keeps a page fetched ahead (or that fetching it failed), dropping the oldest
+-- when there are more than WARM_MAX.
+local function KeepWarm(item, entry)
+    if not warm[item] then
+        warmOrder[#warmOrder + 1] = item
+        if #warmOrder > WARM_MAX then
+            warm[table.remove(warmOrder, 1)] = nil
+        end
+    end
+    warm[item] = entry
 end
 
 -- The request is on the strip: remember exactly what was asked, so an answer
 -- is matched against it and a repeat carries the same parameters.
 function Library.MarkAsked(now, request)
     asked = { kind = request.kind, rev = request.rev, item = request.item,
-        offset = request.offset, at = now }
+        offset = request.offset, at = now, hover = request.hover }
     retryAt = nil
     lastWasCover = request.kind == Protocol().LIST_COVERS
     if lastWasCover then coverAskedAt = now end
@@ -230,6 +271,20 @@ function Library.Apply(list)
         end
         return true
     end
+    -- A page fetched for the row under the pointer is kept aside. If that row
+    -- was opened in the meantime, it is an ordinary first page instead.
+    if a.hover and not (open and open.item == list.item) then
+        if list.status == P.LIST_LOADING then
+            warmRetryAt = GetTime() + RETRY_SECONDS
+        elseif list.status == P.LIST_FAILED or #list.rows == 0 and list.total > 0 then
+            KeepWarm(list.item, { failed = true })
+        elseif list.rev ~= state.libraryRev then
+            Drop()
+        else
+            KeepWarm(list.item, { rows = list.rows, total = list.total })
+        end
+        return true
+    end
     if not isIndex and not (open and open.item == list.item) then
         return false, "list no longer open"
     end
@@ -288,6 +343,12 @@ function Library.Open(item)
     local open = state.openList
     if open and open.item == item then
         if open.status == "failed" then PatchOpen({ status = "loading" }) end
+        return true
+    end
+    local ahead = warm[item]
+    if ahead and ahead.rows then
+        ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind,
+            total = ahead.total, rows = ahead.rows, status = "ok" } })
         return true
     end
     ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind,
