@@ -403,44 +403,157 @@ test("validateTrackArg", () => {
   assert.strictEqual(h.validateTrackArg("queueTrack", { uri: "nope" }).ok, false);
 });
 
+const URI2 = "spotify:track:" + "b".repeat(22);
+const RELINKED = "spotify:track:" + "c".repeat(22);
+const trackId = (i) => "spotify:track:" + String(i).padStart(22, "0");
+
+// A fake player with a virtual clock. opts: cur (item before play), lag (ms
+// until the played track shows), never (play shows a non-track item), relink
+// (address shown instead of the asked one), reject, paused, pos (progress in
+// ms), onSleep(t) (runs after every virtual sleep).
 function fakePlayer(opts) {
   const log = [];
   let t = 0;
-  let cur = "";
+  let cur = opts.cur || "";
+  let pending = null;
+  const state = { paused: !!opts.paused };
   const deps = {
-    play: async (uri) => { log.push("play " + uri); if (opts.reject) throw new Error("no"); cur = opts.never ? "spotify:track:other" + "0".repeat(10) : uri; if (opts.lag) cur = ""; },
-    current: () => { if (opts.lag && t >= opts.lag) cur = URI; return cur; },
+    play: async (uri) => {
+      log.push("play " + uri);
+      if (opts.reject) throw new Error("no");
+      pending = opts.never ? "spotify:track:other" + "0".repeat(10) : opts.relink || uri;
+      if (!opts.lag) cur = pending;
+    },
+    current: () => { if (opts.lag && pending && t >= opts.lag) cur = pending; return cur; },
+    position: () => opts.pos || 0,
+    paused: () => state.paused,
+    resume: () => { log.push("resume"); state.paused = false; },
     seek: (ms) => log.push("seek " + ms),
-    sleep: async (ms) => { t += ms; },
+    sleep: async (ms) => { t += ms; if (opts.onSleep) opts.onSleep(t); },
     now: () => t,
   };
   return { deps, log };
 }
 
-test("startTrack plays, then seeks past 1500 ms", async () => {
+async function run(f, v) {
+  const s = h.createStarter(f.deps);
+  await s.start(v);
+  return s;
+}
+
+test("a track is played, then seeked past 1500 ms", async () => {
   const f = fakePlayer({});
-  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 9000 }), null);
+  await run(f, { uri: URI, positionMs: 9000 });
   assert.deepStrictEqual(f.log, ["play " + URI, "seek 9000"]);
 });
 
-test("startTrack does not seek near the top", async () => {
+test("a start near the top is not seeked", async () => {
   const f = fakePlayer({});
-  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 1500 }), null);
+  await run(f, { uri: URI, positionMs: 1500 });
   assert.deepStrictEqual(f.log, ["play " + URI]);
 });
 
-test("startTrack waits for the player to report the track", async () => {
+test("the sequence waits for the player to report the track", async () => {
   const f = fakePlayer({ lag: 700 });
-  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 4000 }), null);
+  await run(f, { uri: URI, positionMs: 4000 });
   assert.deepStrictEqual(f.log, ["play " + URI, "seek 4000"]);
 });
 
-test("startTrack gives up after 3 s when the track never plays", async () => {
+test("the sequence gives up after 3 s when the track never plays", async () => {
   const f = fakePlayer({ never: true });
-  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 4000 }), "not playing");
+  await run(f, { uri: URI, positionMs: 4000 });
   assert.deepStrictEqual(f.log, ["play " + URI]);
 });
 
-test("startTrack passes a rejected play through", async () => {
-  await assert.rejects(h.startTrack(fakePlayer({ reject: true }).deps, { uri: URI, positionMs: 0 }), /no/);
+test("a rejected play is swallowed", async () => {
+  const f = fakePlayer({ reject: true });
+  await run(f, { uri: URI, positionMs: 4000 });
+  assert.deepStrictEqual(f.log, ["play " + URI]);
+});
+
+test("a newer start supersedes an older one: its late seek never fires", async () => {
+  const f = fakePlayer({ lag: 500 });
+  const s = h.createStarter(f.deps);
+  const first = s.start({ uri: URI, positionMs: 4000 });
+  const second = s.start({ uri: URI2, positionMs: 7000 });
+  await Promise.all([first, second]);
+  assert.ok(!f.log.includes("seek 4000"), f.log.join(","));
+  assert.ok(f.log.includes("seek 7000"), f.log.join(","));
+});
+
+test("a superseded sequence stops after a poll step", async () => {
+  let s;
+  const f = fakePlayer({ lag: 700, onSleep: (t) => { if (t === 300) s.start({ uri: URI2, positionMs: 0 }); } });
+  s = h.createStarter(f.deps);
+  await s.start({ uri: URI, positionMs: 4000 });
+  assert.ok(!f.log.includes("seek 4000"), f.log.join(","));
+});
+
+test("the current track is not played again: seek, no play", async () => {
+  const f = fakePlayer({ cur: URI, pos: 100 });
+  await run(f, { uri: URI, positionMs: 9000 });
+  assert.deepStrictEqual(f.log, ["seek 9000"]);
+});
+
+test("the current track resumes when paused", async () => {
+  const f = fakePlayer({ cur: URI, pos: 100, paused: true });
+  await run(f, { uri: URI, positionMs: 9000 });
+  assert.deepStrictEqual(f.log, ["seek 9000", "resume"]);
+});
+
+test("the current track near the top is left alone unless far ahead", async () => {
+  let f = fakePlayer({ cur: URI, pos: 2000 });
+  await run(f, { uri: URI, positionMs: 0 });
+  assert.deepStrictEqual(f.log, []);
+  f = fakePlayer({ cur: URI, pos: 3001 });
+  await run(f, { uri: URI, positionMs: 0 });
+  assert.deepStrictEqual(f.log, ["seek 0"]);
+});
+
+test("a relinked track is taken for the asked one and reported under its address", async () => {
+  const f = fakePlayer({ cur: URI2, relink: RELINKED });
+  const s = await run(f, { uri: URI, positionMs: 5000 });
+  assert.deepStrictEqual(f.log, ["play " + URI, "seek 5000"]);
+  assert.strictEqual(s.reported(RELINKED), URI);
+  assert.strictEqual(s.reported(URI2), URI2);
+});
+
+test("a relinked track already playing is not played again", async () => {
+  const f = fakePlayer({ cur: URI2, relink: RELINKED });
+  const s = await run(f, { uri: URI, positionMs: 5000 });
+  f.deps.current = () => RELINKED;
+  f.log.length = 0;
+  await s.start({ uri: URI, positionMs: 6000 });
+  assert.deepStrictEqual(f.log, ["seek 6000"]);
+});
+
+test("only the last 20 relinked pairs are kept", async () => {
+  let n = 0;
+  let cur = URI2;
+  const deps = Object.assign({}, fakePlayer({}).deps, {
+    play: async () => { n++; cur = trackId(1000 + n); },
+    current: () => cur,
+  });
+  const st = h.createStarter(deps);
+  for (let i = 0; i < 21; i++) { cur = URI2; await st.start({ uri: trackId(i), positionMs: 0 }); }
+  assert.strictEqual(st.reported(trackId(1001)), trackId(1001)); // the oldest pair is gone
+  assert.strictEqual(st.reported(trackId(1002)), trackId(1));
+  assert.strictEqual(st.reported(trackId(1021)), trackId(20));
+});
+
+test("a row's title and artist are clipped to 120 characters, whole code points", () => {
+  const raw = { name: "\u{1D11E}".repeat(130), artists: [{ name: "a".repeat(500) }], duration: { milliseconds: 1 } };
+  const row = h.mapTrack(raw);
+  assert.strictEqual(Array.from(row.title).length, 120);
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(row.title));
+  assert.strictEqual(row.artist.length, 120);
+});
+
+test("a 40-row page of 1000-character names stays inside the message limits", () => {
+  for (const ch of ["\u{1D11E}", "x", "€"]) {
+    const items = Array.from({ length: 40 }, (_, i) => ({ name: ch.repeat(1000), artists: [{ name: ch.repeat(1000) }], uri: trackId(i), duration: { milliseconds: 1 } }));
+    const page = h.parsePage({ items, totalLength: 40 });
+    const bytes = h.byteLen(JSON.stringify({ type: "tracks", id: 1, total: 40, offset: 0, tracks: page.tracks }));
+    assert.ok(bytes < 60000, String(bytes));
+  }
 });

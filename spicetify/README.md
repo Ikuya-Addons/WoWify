@@ -33,7 +33,8 @@ whether a playlist has a cover; the picture's address is never sent to the compa
 The companion can ask it for exactly thirteen things: play, pause, next, previous, seek, shuffle,
 repeat, like, read a page of songs of a listed playlist or album, start a listed playlist or
 album (from the top or from a chosen song), `cover` (the small picture of a listed
-playlist), and `playTrack` and `queueTrack` (start one track, or add it to the queue). The
+playlist), and `playTrack` and `queueTrack` (start one track and move into it, or add it to the queue). `playTrack` is answered at
+once and finished in the background; a newer one replaces an older one still running. The
 companion asks for those two only in a Listen Along session you joined or are hosting. Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
 `wowify.js`.
 
