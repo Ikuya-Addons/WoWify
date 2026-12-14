@@ -14,6 +14,7 @@ Core.lua
 State.lua
 Fixture.lua
 Link\Protocol.lua
+Link\Library.lua
 Link\Probe.lua
 Link\Reader.lua
 Link\Ingest.lua
