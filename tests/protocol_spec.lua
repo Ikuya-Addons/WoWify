@@ -547,6 +547,33 @@ test("golden list: DecodeList reads the index body", function()
     assertEqual(#l.rows[1].name, 39, "clipped on a rune boundary under 40 bytes")
 end)
 
+test("golden list: covers constants and request agree with the Go side", function()
+    local P = FreshProtocol()
+    assertEqual(P.LIST_COVERS, 2, "covers kind")
+    assertEqual(P.MAX_COVER_ROWS, 30, "max cover rows")
+    local r = golden.list.coversRequest
+    assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), "tail")
+end)
+
+test("golden list: DecodeList reads the covers body as an array of numbers", function()
+    local P = FreshProtocol()
+    local g = golden.list.covers
+    local l, err = P.DecodeList(g.bytes)
+    assert(l, err)
+    assertEqual(l.kind, 2, "kind")
+    assertEqual(l.status, 0, "status")
+    assertEqual(l.rev, g.rev, "rev")
+    assertEqual(l.item, 0, "item")
+    assertEqual(l.offset, g.offset, "offset")
+    assertEqual(l.total, g.total, "total")
+    assertEqual(#l.rows, #g.covers, "row count")
+    for i, want in ipairs(g.covers) do assertEqual(l.rows[i], want, "cover " .. i) end
+    local capped, err2 = P.DecodeList(g.cappedBytes)
+    assert(capped, err2)
+    assertEqual(#capped.rows, 30, "thirty covers")
+    assertEqual(capped.rows[30], 30, "last cover")
+end)
+
 test("golden list: DecodeList reads the tracks body", function()
     local P = FreshProtocol()
     local g = golden.list.tracks
@@ -583,7 +610,7 @@ end)
 
 test("DecodeList rejects every truncation of the golden bodies", function()
     local P = FreshProtocol()
-    for _, bytes in ipairs({ golden.list.index.bytes, golden.list.tracks.bytes }) do
+    for _, bytes in ipairs({ golden.list.index.bytes, golden.list.tracks.bytes, golden.list.covers.bytes }) do
         for n = 0, #bytes - 1 do
             local l, err = P.DecodeList(Slice(bytes, 1, n))
             assertEqual(l, nil, "length " .. n .. " rejected")
@@ -601,7 +628,11 @@ test("DecodeList rejects trailing bytes, bad fields and rows without an ok statu
     end
     local idx, trk = golden.list.index.bytes, golden.list.tracks.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
-    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 2 end)), nil, "bad kind")
+    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 3 end)), nil, "bad kind")
+    local cov = golden.list.covers.bytes
+    assertEqual(P.DecodeList(with(cov, function(b) b[#b + 1] = 0 end)), nil, "covers trailing byte")
+    assertEqual(P.DecodeList(with(cov, function(b) b[2] = 1 end)), nil, "covers with a loading status")
+    assertEqual(P.DecodeList(with(cov, function(b) b[10] = 31 end)), nil, "thirty-one covers")
     assertEqual(P.DecodeList(with(idx, function(b) b[2] = 5 end)), nil, "bad status")
     assertEqual(P.DecodeList(with(idx, function(b) b[2] = 1 end)), nil, "rows with a loading status")
     assertEqual(P.DecodeList(with(idx, function(b) b[10] = 11 end)), nil, "eleven rows")

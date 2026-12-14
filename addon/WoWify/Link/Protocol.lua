@@ -151,6 +151,7 @@ end
 -- Library lists (companion/internal/protocol/list.go).
 Protocol.LIST_INDEX = 0
 Protocol.LIST_TRACKS = 1
+Protocol.LIST_COVERS = 2
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1
 Protocol.LIST_STALE = 2
@@ -161,6 +162,7 @@ Protocol.ROW_LIKED = 2
 Protocol.ROW_PLAYLIST = 3
 Protocol.ROW_ALBUM = 4
 Protocol.MAX_LIST_ROWS = 10
+Protocol.MAX_COVER_ROWS = 30
 
 local function u16(v)
     v = math.max(0, math.min(math.floor(v or 0), 65535))
@@ -168,7 +170,8 @@ local function u16(v)
 end
 
 -- ListRequestTail returns the 6 bytes of a MSG_LIST_REQUEST payload that
--- follow the 4-byte slot: kind, rev, item (u16 BE), offset (u16 BE).
+-- follow the 4-byte slot: kind, rev, item (u16 BE), offset (u16 BE). A
+-- LIST_COVERS request sends item 0 and the first library row as the offset.
 function Protocol.ListRequestTail(kind, rev, item, offset)
     local ih, il = u16(item)
     local oh, ol = u16(offset)
@@ -187,8 +190,11 @@ end
 -- offset(u16) total(u16) count(1), then count rows. An index row is
 -- rowKind(1) name(str) sub(str) count(u16); a track row is title(str)
 -- artist(str) durationMs(u32), as in the queue. A status other than LIST_OK
--- carries no rows. Returns { kind, status, rev, item, offset, total, rows }
--- (index rows { kind, name, sub, count }, track rows as DecodeQueue's), or nil
+-- carries no rows. A LIST_COVERS body has rows of one byte each, the cover file
+-- number (0 for none), and its total is how many rows are still being fetched.
+-- Returns { kind, status, rev, item, offset, total, rows }
+-- (index rows { kind, name, sub, count }, track rows as DecodeQueue's, cover rows
+-- plain numbers), or nil
 -- and a reason. Strings are returned raw, like DecodeQueue's.
 function Protocol.DecodeList(payload)
     if type(payload) ~= "table" then return nil, "not a table" end
@@ -204,9 +210,10 @@ function Protocol.DecodeList(payload)
         total = payload[8] * 256 + payload[9], rows = {},
     }
     local count = payload[10]
-    if list.kind > Protocol.LIST_TRACKS then return nil, "bad kind" end
+    if list.kind > Protocol.LIST_COVERS then return nil, "bad kind" end
     if list.status > Protocol.LIST_NONE then return nil, "bad status" end
-    if count > Protocol.MAX_LIST_ROWS then return nil, "too many rows" end
+    local maxRows = list.kind == Protocol.LIST_COVERS and Protocol.MAX_COVER_ROWS or Protocol.MAX_LIST_ROWS
+    if count > maxRows then return nil, "too many rows" end
     if list.status ~= Protocol.LIST_OK and count ~= 0 then return nil, "rows without ok" end
     local i = 11
     local function str()
@@ -222,7 +229,11 @@ function Protocol.DecodeList(payload)
         return s
     end
     for _ = 1, count do
-        if list.kind == Protocol.LIST_INDEX then
+        if list.kind == Protocol.LIST_COVERS then
+            if i > n then return nil, "truncated list" end
+            list.rows[#list.rows + 1] = payload[i]
+            i = i + 1
+        elseif list.kind == Protocol.LIST_INDEX then
             local rowKind = payload[i]
             if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > Protocol.ROW_ALBUM then
                 return nil, "bad row kind"
