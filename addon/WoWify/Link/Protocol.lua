@@ -57,6 +57,44 @@ Protocol.CMD_LIKE = 0x08
 -- play-list = [id, rev u8, item u16 BE, track u16 BE]; track 0xFFFF = from the top.
 Protocol.CMD_PLAY_LIST = 0x09
 Protocol.PLAY_FROM_TOP = 0xFFFF
+-- play-track = [id, trackId str, positionMs u32 BE]; queue-track = [id, trackId
+-- str]; str is a u16 BE length and the bytes. A track id is exactly 22 ASCII
+-- letters or digits.
+Protocol.CMD_PLAY_TRACK = 0x0A
+Protocol.CMD_QUEUE_TRACK = 0x0B
+Protocol.TRACK_ID_BYTES = 22
+
+-- IsTrackID reports whether s is a well-formed track id.
+function Protocol.IsTrackID(s)
+    return type(s) == "string" and #s == Protocol.TRACK_ID_BYTES and not s:find("[^%w]")
+end
+
+local function trackIdBytes(bytes, trackId)
+    bytes[#bytes + 1] = 0
+    bytes[#bytes + 1] = Protocol.TRACK_ID_BYTES
+    for k = 1, #trackId do bytes[#bytes + 1] = trackId:byte(k) end
+    return bytes
+end
+
+-- EncodePlayTrack returns the payload bytes of a CMD_PLAY_TRACK command, or
+-- nil when trackId is not a track id. positionMs nil means 0.
+function Protocol.EncodePlayTrack(trackId, positionMs)
+    if not Protocol.IsTrackID(trackId) then return nil end
+    local ms = math.max(0, math.min(math.floor(positionMs or 0), 4294967295))
+    local bytes = trackIdBytes({ Protocol.CMD_PLAY_TRACK }, trackId)
+    bytes[#bytes + 1] = math.floor(ms / 16777216) % 256
+    bytes[#bytes + 1] = math.floor(ms / 65536) % 256
+    bytes[#bytes + 1] = math.floor(ms / 256) % 256
+    bytes[#bytes + 1] = ms % 256
+    return bytes
+end
+
+-- EncodeQueueTrack returns the payload bytes of a CMD_QUEUE_TRACK command, or
+-- nil when trackId is not a track id.
+function Protocol.EncodeQueueTrack(trackId)
+    if not Protocol.IsTrackID(trackId) then return nil end
+    return trackIdBytes({ Protocol.CMD_QUEUE_TRACK }, trackId)
+end
 
 -- EncodeCommand builds a command payload as a byte array. arg is ignored for
 -- commands that carry none.
@@ -152,6 +190,9 @@ end
 Protocol.LIST_INDEX = 0
 Protocol.LIST_TRACKS = 1
 Protocol.LIST_COVERS = 2
+-- LIST_TRACK_ID asks for the id of one song: item is the library row, offset the
+-- song's index in it. The answer has count 0 or 1, the row a trackId str.
+Protocol.LIST_TRACK_ID = 3
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1
 Protocol.LIST_STALE = 2
@@ -197,6 +238,7 @@ end
 -- artist(str) durationMs(u32), as in the queue. A status other than LIST_OK
 -- carries no rows. A LIST_COVERS body has rows of one byte each, the cover file
 -- number (0 for none), and its total is how many rows are still being fetched.
+-- A LIST_TRACK_ID body has no rows or one, a track id as a plain string.
 -- Returns { kind, status, rev, item, offset, total, rows }
 -- (index rows { kind, name, sub, count, art }, track rows as DecodeQueue's, cover rows
 -- plain numbers), or nil
@@ -215,9 +257,14 @@ function Protocol.DecodeList(payload)
         total = payload[8] * 256 + payload[9], rows = {},
     }
     local count = payload[10]
-    if list.kind > Protocol.LIST_COVERS then return nil, "bad kind" end
+    if list.kind > Protocol.LIST_TRACK_ID then return nil, "bad kind" end
     if list.status > Protocol.LIST_NONE then return nil, "bad status" end
-    local maxRows = list.kind == Protocol.LIST_COVERS and Protocol.MAX_COVER_ROWS or Protocol.MAX_LIST_ROWS
+    local maxRows = Protocol.MAX_LIST_ROWS
+    if list.kind == Protocol.LIST_COVERS then
+        maxRows = Protocol.MAX_COVER_ROWS
+    elseif list.kind == Protocol.LIST_TRACK_ID then
+        maxRows = 1
+    end
     if count > maxRows then return nil, "too many rows" end
     if list.status ~= Protocol.LIST_OK and count ~= 0 then return nil, "rows without ok" end
     local i = 11
@@ -238,6 +285,11 @@ function Protocol.DecodeList(payload)
             if i > n then return nil, "truncated list" end
             list.rows[#list.rows + 1] = payload[i]
             i = i + 1
+        elseif list.kind == Protocol.LIST_TRACK_ID then
+            local id = str()
+            if not id then return nil, "truncated list" end
+            if not Protocol.IsTrackID(id) then return nil, "bad track id" end
+            list.rows[#list.rows + 1] = id
         elseif list.kind == Protocol.LIST_INDEX then
             local rowKind = payload[i]
             if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > Protocol.ROW_ALBUM then

@@ -36,6 +36,8 @@ local _, ns = ...
 --   0x11 canShuffle bool      0x12 canRepeat bool
 --   0x13 queueRev u8: changes whenever the upcoming-track list may have changed
 --   0x14 libraryRev u8: revision of the browsable library, 0 = none (sent only when non-zero)
+--   0x15 trackId str: the playing track's 22-character id (sent only when there is one)
+--   0x16 canPlayTrack bool: the player can start a track by id (sent only when true)
 -- A tag appearing twice, an unknown tag, a truncated value, an out-of-range
 -- value, invalid UTF-8 or trailing bytes rejects the WHOLE message; State is
 -- then untouched. A received message implies connected = true.
@@ -111,6 +113,8 @@ local FIELDS = {
     [0x12] = { "canRepeat", BOOL },
     [0x13] = { "queueRev", U8 },
     [0x14] = { "libraryRev", U8 },
+    [0x15] = { "trackId", STR },
+    [0x16] = { "canPlayTrack", BOOL },
 }
 local REPEAT_MODES = { [0] = "off", "all", "one" }
 
@@ -228,6 +232,12 @@ function Ingest.Apply(bytes, askedAt)
             ns.Link.Library.Reset()
         end
     end
+    -- Both tags are left out when there is nothing to say, so their absence
+    -- clears them rather than keeping an earlier track's.
+    if patch.trackId == nil or not ns.Link.Protocol.IsTrackID(patch.trackId) then
+        patch.trackId = ns.State.CLEAR
+    end
+    if patch.canPlayTrack == nil then patch.canPlayTrack = false end
     -- ours, never the payload's: when the request was shown, bounded to the
     -- last 5 s and never in the future.
     local now = GetTime()

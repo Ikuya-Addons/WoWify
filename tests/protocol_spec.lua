@@ -630,7 +630,7 @@ test("DecodeList rejects trailing bytes, bad fields and rows without an ok statu
     end
     local idx, trk = golden.list.index.bytes, golden.list.tracks.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
-    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 3 end)), nil, "bad kind")
+    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 4 end)), nil, "bad kind")
     local cov = golden.list.covers.bytes
     assertEqual(P.DecodeList(with(cov, function(b) b[#b + 1] = 0 end)), nil, "covers trailing byte")
     assertEqual(P.DecodeList(with(cov, function(b) b[2] = 1 end)), nil, "covers with a loading status")
@@ -655,4 +655,104 @@ test("golden list: the state vector with libraryRev applies", function()
     assertEqual(ok, true, "applies: " .. tostring(reason))
     assertEqual(ns.State.Get().libraryRev, v.libraryRev, "libraryRev")
     assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
+end)
+
+-- Listen along: a track id on the link.
+test("golden listen: constants and IsTrackID agree with the file", function()
+    local P = FreshProtocol()
+    local g = golden.listen
+    assertEqual(P.CMD_PLAY_TRACK, 10, "play track")
+    assertEqual(P.CMD_QUEUE_TRACK, 11, "queue track")
+    assertEqual(P.LIST_TRACK_ID, 3, "track id list kind")
+    assertEqual(P.IsTrackID(g.trackId), true, "valid id")
+    assert(#g.invalidTrackIds >= 6, "too few invalid ids")
+    for _, s in ipairs(g.invalidTrackIds) do
+        assertEqual(P.IsTrackID(s), false, "invalid id '" .. s .. "'")
+    end
+    assertEqual(P.IsTrackID(nil), false, "nil")
+    assertEqual(P.IsTrackID(22), false, "number")
+end)
+
+test("golden listen: EncodePlayTrack and EncodeQueueTrack agree with the file", function()
+    local P = FreshProtocol()
+    for _, c in ipairs(golden.listen.commands) do
+        local bytes
+        if c.id == P.CMD_PLAY_TRACK then
+            bytes = P.EncodePlayTrack(c.trackId, c.positionMs)
+        else
+            bytes = P.EncodeQueueTrack(c.trackId)
+        end
+        assertEqual(BytesToHex(bytes), c.hex, c.name)
+    end
+    assertEqual(BytesToHex(P.EncodePlayTrack(golden.listen.trackId)), golden.listen.commands[2].hex,
+        "nil position is 0")
+    assertEqual(P.EncodePlayTrack("short", 0), nil, "bad id is not encoded")
+    assertEqual(P.EncodeQueueTrack("4uLU6hMCjMI75M1A2tKUQ-"), nil, "bad character is not encoded")
+end)
+
+test("golden listen: the request tail and the answers", function()
+    local P = FreshProtocol()
+    local r = golden.listen.request
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_TRACK_ID, r.rev, r.item, r.offset)), r.hex:sub(9), "tail")
+    local a = golden.listen.answer
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.kind, 3, "kind")
+    assertEqual(l.status, 0, "status")
+    assertEqual(l.rev, a.rev, "rev")
+    assertEqual(l.item, a.item, "item")
+    assertEqual(l.offset, a.offset, "offset")
+    assertEqual(l.total, a.total, "total")
+    assertEqual(#l.rows, 1, "one row")
+    assertEqual(l.rows[1], a.trackId, "the id")
+    local none = golden.listen.answerNone
+    l, err = P.DecodeList(none.bytes)
+    assert(l, err)
+    assertEqual(#l.rows, 0, "no rows")
+    assertEqual(l.offset, none.offset, "offset")
+    l, err = P.DecodeList(golden.listen.answerLoading.bytes)
+    assert(l, err)
+    assertEqual(l.status, 1, "loading")
+    assertEqual(#l.rows, 0, "loading has no rows")
+end)
+
+test("golden listen: DecodeList rejects broken track id answers", function()
+    local P = FreshProtocol()
+    local bytes = golden.listen.answer.bytes
+    for n = 0, #bytes - 1 do
+        assertEqual(P.DecodeList(Slice(bytes, 1, n)), nil, "length " .. n .. " rejected")
+    end
+    local function with(b, f)
+        local c = {}
+        for i, v in ipairs(b) do c[i] = v end
+        f(c)
+        return c
+    end
+    assertEqual(P.DecodeList(with(bytes, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[10] = 2 end)), nil, "two rows")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[#b] = 0x2d end)), nil, "bad character")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[12] = 21; b[#b] = nil end)), nil, "short id")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 4 end)), nil, "kind 4")
+end)
+
+test("golden listen: the state vector with both tags applies", function()
+    local ns = FreshIngest()
+    local g = golden.listen
+    assertEqual(g.stateBytes[#g.stateBytes - 1], 0x16, "tag 0x16 last")
+    assertEqual(ns.State.Get().trackId, nil, "starts without one")
+    local ok, reason = ns.Link.Ingest.Apply(g.stateBytes)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().trackId, g.trackId, "trackId")
+    assertEqual(ns.State.Get().canPlayTrack, true, "canPlayTrack")
+    assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
+    -- A state without the tags says there is no track id: it does not keep the old one.
+    ok, reason = ns.Link.Ingest.Apply(golden.state.bytes)
+    assertEqual(ok, true, "plain applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().trackId, nil, "trackId cleared")
+    assertEqual(ns.State.Get().canPlayTrack, false, "canPlayTrack cleared")
+    -- A tag may not repeat, and the id is a string.
+    local twice = {}
+    for i, v in ipairs(g.stateBytes) do twice[i] = v end
+    for _, v in ipairs({ 0x16, 1 }) do twice[#twice + 1] = v end
+    assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
 end)
