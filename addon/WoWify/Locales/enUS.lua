@@ -114,6 +114,9 @@ L.WOWIFY_SETTINGS_GENERAL_SHOW_DISCONNECTED_TOOLTIP = "When off, WoWify hides it
 L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION = "Tell me at login when the companion is not running"
 L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION_TOOLTIP = "Prints one chat line after logging in or "
     .. "reloading if the companion app has not connected."
+L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE = "Scroll long titles in the compact layout"
+L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE_TOOLTIP = "When on, a song title too long for the compact "
+    .. "player scrolls so you can read all of it. When off, it is cut short."
 
 -- Link/Presence.lua: the one-time chat line and the status shown in settings.
 L.WOWIFY_PRESENCE_ALERT_WAITING = "WoWify: the companion app is not running. Start it to control your "

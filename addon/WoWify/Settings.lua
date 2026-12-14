@@ -762,6 +762,24 @@ local function RegisterGeneralSection(category)
         ns.L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION, true, getAlertNoCompanion, setAlertNoCompanion)
     Settings.CreateCheckbox(category, alertSetting, ns.L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION_TOOLTIP)
 
+    -- Scrolling title in the compact layout -- read by UI/Player.lua when it
+    -- draws the title. Off unless the user turns it on.
+    local function getCompactScrollTitle()
+        return ns.db ~= nil and ns.db.compactScrollTitle == true
+    end
+    local function setCompactScrollTitle(value)
+        if ns.db then
+            ns.db.compactScrollTitle = value and true or nil
+        end
+        if ns.Player and ns.Player.Refresh then
+            ns.Player.Refresh()
+        end
+    end
+    local scrollTitleSetting = Settings.RegisterProxySetting(
+        category, "WOWIFY_COMPACT_SCROLL_TITLE", Settings.VarType.Boolean,
+        ns.L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE, false, getCompactScrollTitle, setCompactScrollTitle)
+    Settings.CreateCheckbox(category, scrollTitleSetting, ns.L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE_TOOLTIP)
+
     -- Read-only status line: a section-header row whose `name` is looked up each
     -- time the row is initialised, so it is current whenever the panel is opened.
     -- UNVERIFIED: that "SettingsListSectionHeaderTemplate" exists on Forever and
@@ -857,6 +875,7 @@ local function RegisterAdvancedSection(subcategory)
                 if ns.db then
                     ns.db.showWhenDisconnected = nil
                     ns.db.alertNoCompanion = nil
+                    ns.db.compactScrollTitle = nil
                     ns.db.lyricsEnabled = nil
                 end
             end,

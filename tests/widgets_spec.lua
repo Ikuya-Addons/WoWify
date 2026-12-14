@@ -351,3 +351,50 @@ test("SetHairline sizes a line from its own scale and RefreshHairlines follows a
     _G.GetPhysicalScreenSize = real
     assert(ok, tostring(err))
 end)
+
+-- ============================================================================
+-- Scrolling labels
+-- ============================================================================
+
+test("MarqueeOffset rests, slides to the end, rests, and starts again", function()
+    local Widgets = FreshWidgets()
+    -- 50 units of overflow at 25 units a second: 2 s rest, 2 s slide, 2 s rest.
+    assertEqual(Widgets.MarqueeOffset(0, 50), 0)
+    assertEqual(Widgets.MarqueeOffset(2, 50), 0)
+    assertEqual(Widgets.MarqueeOffset(3, 50), 25)
+    assertEqual(Widgets.MarqueeOffset(4, 50), 50)
+    assertEqual(Widgets.MarqueeOffset(5.9, 50), 50)
+    assertEqual(Widgets.MarqueeOffset(6.5, 50), 0, "a new cycle starts at rest")
+    assertEqual(Widgets.MarqueeOffset(9, 50), 25)
+    assertEqual(Widgets.MarqueeOffset(3, 0), 0, "text that fits never moves")
+    assertEqual(Widgets.MarqueeOffset(3, -10), 0)
+    assertEqual(Widgets.MarqueeOffset(nil, nil), 0)
+end)
+
+test("a label scrolls only text that does not fit, and stops when told to cut it", function()
+    local Widgets = FreshThemesAndWidgets()
+    local label = Widgets.CreateLabel(CreateFrame("Frame"), "title")
+    label.GetWidth = function() return 100 end -- the stub measures 10 units a byte
+    -- A label that is not cut asks the tooltip whether it is its owner.
+    rawset(_G, "GameTooltip", { GetOwner = function() end, Hide = function() end })
+
+    label:SetTextScrolling("short")
+    assertEqual(label.scrollMode, false, "text that fits is not scrolled")
+    assertEqual(label.scripts.OnUpdate, nil)
+
+    label:SetTextScrolling("a title far too long for it")
+    assertEqual(label.scrollMode, true)
+    assertEqual(label.wasTruncated, true, "the tooltip still offers the whole text")
+    assertEqual(label.scrollOverflow, 170)
+    assert(label.scripts.OnUpdate, "scrolling runs from OnUpdate")
+
+    label.scripts.OnUpdate(label, 3)
+    assertEqual(label.scrollOffset, 25)
+    label:SetTextScrolling("a title far too long for it")
+    assertEqual(label.scrollOffset, 25, "the same text again does not restart the scroll")
+
+    label:SetTextTruncated("a title far too long for it")
+    assertEqual(label.scrollMode, false)
+    assertEqual(label.scripts.OnUpdate, nil)
+    rawset(_G, "GameTooltip", nil)
+end)

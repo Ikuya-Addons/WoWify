@@ -253,6 +253,12 @@ end
 -- CreateLabel truncation), checked in the simulator/in-game, not here.
 local REPEAT_ONE_BADGE = "1"
 
+-- Whether the title scrolls instead of being cut: only in the compact layout,
+-- and only when the user turned it on.
+function Player.ShouldScrollTitle(layoutName, db)
+    return layoutName == "compact" and db ~= nil and db.compactScrollTitle == true
+end
+
 function Player.ComputeControlState(snapshot)
     snapshot = snapshot or {}
     local connected = snapshot.connected == true
@@ -836,7 +842,11 @@ local function RenderSnapshot(snapshot)
     local connected = snapshot.connected == true
 
     if connected then
-        titleLabel:SetTextTruncated(snapshot.title or ns.L.WOWIFY_UI_UNKNOWN_TRACK)
+        if Player.ShouldScrollTitle(currentLayout, ns.db) then
+            titleLabel:SetTextScrolling(snapshot.title or ns.L.WOWIFY_UI_UNKNOWN_TRACK)
+        else
+            titleLabel:SetTextTruncated(snapshot.title or ns.L.WOWIFY_UI_UNKNOWN_TRACK)
+        end
         artistLabel:SetTextTruncated(snapshot.artist or "")
         -- Compact has no album row at all (ApplyLayout never anchors
         -- albumLabel for it) -- gate on currentLayout too, or a connected
@@ -1468,6 +1478,14 @@ function Player.SetLayout(layoutName)
     end
 
     return true
+end
+
+-- Redraws the player from the current state, for a setting that changes how
+-- the same state is shown.
+function Player.Refresh()
+    if panel then
+        RenderSnapshot(ns.State.Get())
+    end
 end
 
 function Player.GetLayout()

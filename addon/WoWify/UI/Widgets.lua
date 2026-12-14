@@ -1532,6 +1532,29 @@ local LABEL_ROLE_TOKENS = {
 -- caller sets via :SetWidth() or a two-point anchor) using
 -- ns.Widgets.Truncate, and attaches a tooltip carrying the full string only
 -- when truncation actually happened.
+-- A label too long for its width can scroll instead of being cut: it rests at
+-- its start, slides left until its end shows, rests there, then starts again.
+local MARQUEE_PAUSE_SECONDS = 2
+local MARQUEE_SPEED = 25 -- UI units per second
+
+-- MarqueeOffset(elapsed, overflow) returns how far left the text is shifted
+-- `elapsed` seconds into scrolling, where `overflow` is how much wider the
+-- text is than its label. Whole units, so the text never sits between pixels.
+function Widgets.MarqueeOffset(elapsed, overflow)
+    if not overflow or overflow <= 0 then
+        return 0
+    end
+    local travel = overflow / MARQUEE_SPEED
+    local t = (elapsed or 0) % (MARQUEE_PAUSE_SECONDS + travel + MARQUEE_PAUSE_SECONDS)
+    if t <= MARQUEE_PAUSE_SECONDS then
+        return 0
+    end
+    if t >= MARQUEE_PAUSE_SECONDS + travel then
+        return math.floor(overflow + 0.5)
+    end
+    return math.floor((t - MARQUEE_PAUSE_SECONDS) * MARQUEE_SPEED + 0.5)
+end
+
 function Widgets.CreateLabel(parent, role)
     local spec = LABEL_ROLE_TOKENS[role] or LABEL_ROLE_TOKENS.body
 
@@ -1559,6 +1582,34 @@ function Widgets.CreateLabel(parent, role)
     label.fullText = nil
     label.wasTruncated = false
     label.truncateMode = false
+    label.scrollMode = false
+
+    -- Ends scrolling and puts the text back where a still label has it.
+    local function StopScrolling()
+        if not label.scrollMode then
+            return
+        end
+        label.scrollMode = false
+        label:SetScript("OnUpdate", nil)
+        if label.SetClipsChildren then
+            label:SetClipsChildren(false)
+        end
+        label.Text:ClearAllPoints()
+        label.Text:SetPoint("LEFT", label, "LEFT", 0, 0)
+        label.Text:SetPoint("RIGHT", label, "RIGHT", 0, 0)
+    end
+
+    -- OnUpdate rather than a C_Timer ticker: it only runs while the label is
+    -- on screen, and it moves the text only when the whole-unit offset
+    -- changes, so a resting title costs one comparison a frame.
+    local function OnScrollUpdate(self, elapsed)
+        self.scrollElapsed = self.scrollElapsed + elapsed
+        local offset = Widgets.MarqueeOffset(self.scrollElapsed, self.scrollOverflow)
+        if offset ~= self.scrollOffset then
+            self.scrollOffset = offset
+            self.Text:SetPoint("LEFT", self, "LEFT", -offset, 0)
+        end
+    end
 
     function label:RefreshTooltip()
         if self.wasTruncated and self.fullText then
@@ -1590,6 +1641,7 @@ function Widgets.CreateLabel(parent, role)
     end
 
     function label:SetText(text)
+        StopScrolling()
         self.truncateMode = false
         self.fullText = text
         self.wasTruncated = false
@@ -1624,6 +1676,7 @@ function Widgets.CreateLabel(parent, role)
             return
         end
 
+        StopScrolling()
         self.truncateMode = true
         self.fullText = text
         self.lastTruncateWidth = width
@@ -1633,6 +1686,55 @@ function Widgets.CreateLabel(parent, role)
         local truncated, wasTruncated = Widgets.Truncate(text, width, self.Text)
         self.Text:SetText(truncated)
         self.wasTruncated = wasTruncated
+        self:RefreshTooltip()
+    end
+
+    -- Shows the whole text: as it is when it fits, otherwise scrolling inside
+    -- the label's width. The tooltip still gives the full text at once.
+    function label:SetTextScrolling(text)
+        local width = self:GetWidth()
+        local theme = ns.Themes.Current()
+        local fontFace = theme.fontFace
+        local fontSize = theme[spec.size]
+
+        -- Same reasoning as SetTextTruncated: called every state tick, so
+        -- unchanged inputs must not restart the scroll.
+        if self.scrollMode
+            and self.fullText == text
+            and self.lastTruncateWidth == width
+            and self.lastTruncateFontFace == fontFace
+            and self.lastTruncateFontSize == fontSize
+        then
+            return
+        end
+
+        StopScrolling()
+        self.Text:SetText(text or "")
+        local overflow = (self.Text:GetStringWidth() or 0) - width
+        if overflow <= 0 then
+            self:SetTextTruncated(text) -- it fits: nothing to scroll
+            return
+        end
+
+        self.scrollMode = true
+        self.truncateMode = false
+        self.fullText = text
+        self.lastTruncateWidth = width
+        self.lastTruncateFontFace = fontFace
+        self.lastTruncateFontSize = fontSize
+        self.wasTruncated = true
+        self.scrollElapsed, self.scrollOverflow, self.scrollOffset = 0, overflow, 0
+
+        -- UNVERIFIED: that Frame:SetClipsChildren exists on Forever and also
+        -- clips the frame's own font strings, not only child frames.
+        if self.SetClipsChildren then
+            self:SetClipsChildren(true)
+        end
+        -- One anchor and no width: the font string takes its text's full
+        -- width, and the anchor's x offset is what scrolls it.
+        self.Text:ClearAllPoints()
+        self.Text:SetPoint("LEFT", self, "LEFT", 0, 0)
+        self:SetScript("OnUpdate", OnScrollUpdate)
         self:RefreshTooltip()
     end
 
@@ -1660,6 +1762,8 @@ function Widgets.CreateLabel(parent, role)
         -- leaving a stale cut (or a now-too-long un-cut string) in place.
         if label.truncateMode and label.fullText ~= nil then
             label:SetTextTruncated(label.fullText)
+        elseif label.scrollMode then
+            label:SetTextScrolling(label.fullText)
         end
     end
 

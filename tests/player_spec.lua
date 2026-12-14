@@ -396,6 +396,16 @@ test("ComputeControlState marks repeat one with a badge, and only repeat one", f
     assertEqual(Repeat("one").badge, "1")
 end)
 
+test("ShouldScrollTitle is on only in the compact layout with the setting turned on", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.ShouldScrollTitle("compact", { compactScrollTitle = true }), true)
+    assertEqual(Player.ShouldScrollTitle("compact", {}), false, "cut short is the default")
+    assertEqual(Player.ShouldScrollTitle("compact", { compactScrollTitle = false }), false)
+    assertEqual(Player.ShouldScrollTitle("compact", nil), false)
+    assertEqual(Player.ShouldScrollTitle("standard", { compactScrollTitle = true }), false)
+    assertEqual(Player.ShouldScrollTitle("expanded", { compactScrollTitle = true }), false)
+end)
+
 test("ComputeControlState keeps like disabled with its reason when canLike is false", function()
     local Player = FreshPlayer()
     local ns = {}
