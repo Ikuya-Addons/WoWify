@@ -45,5 +45,27 @@ if ($specs.Count -eq 0) {
 
 $luaArgs = @($runner, $repoRoot) + ($specs | ForEach-Object { $_.FullName })
 
-& $lua @luaArgs
-exit $LASTEXITCODE
+# The run is watched: a spec that loops for ever, or keeps allocating, is
+# stopped instead of being left to fill the machine's memory. Both limits can
+# be raised with an environment variable for a slow machine.
+$limitSeconds = if ($env:WOWIFY_TEST_SECONDS) { [int]$env:WOWIFY_TEST_SECONDS } else { 120 }
+$limitMB = if ($env:WOWIFY_TEST_MB) { [int]$env:WOWIFY_TEST_MB } else { 512 }
+
+$info = New-Object System.Diagnostics.ProcessStartInfo
+$info.FileName = $lua
+$info.UseShellExecute = $false
+$info.Arguments = ($luaArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
+$proc = [System.Diagnostics.Process]::Start($info)
+$deadline = (Get-Date).AddSeconds($limitSeconds)
+$stopped = $null
+while (-not $proc.WaitForExit(200)) {
+    $proc.Refresh()
+    if ($proc.WorkingSet64 -gt $limitMB * 1MB) { $stopped = "used more than $limitMB MB of memory" }
+    elseif ((Get-Date) -gt $deadline) { $stopped = "ran longer than $limitSeconds seconds" }
+    if ($stopped) {
+        try { $proc.Kill() } catch { }
+        Write-Output "STOPPED: the test run $stopped (a spec is probably looping)."
+        exit 3
+    }
+}
+exit $proc.ExitCode
