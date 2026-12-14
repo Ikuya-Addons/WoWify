@@ -471,3 +471,31 @@ test("LoadedRowsUpTo counts library rows, not headers or status rows", function(
     assertEqual(List.LoadedRowsUpTo(display, 0), 0)
 end)
 
+
+-- ---------------------------------------------------------------------------
+-- The row look: what a row's pressed state is made from, and which regions the
+-- ownership wipe leaves alone.
+-- ---------------------------------------------------------------------------
+
+test("the pressed look is the hover colour at twice its alpha, capped at 1", function()
+    local List = FreshList()
+    local pressed = List.PressedColor({ r = 0.1, g = 0.2, b = 0.3, a = 0.09 })
+    assertEqual(pressed.r, 0.1)
+    assertEqual(pressed.g, 0.2)
+    assertEqual(pressed.b, 0.3)
+    assertEqual(math.abs(pressed.a - 0.18) < 1e-9, true, "alpha doubled")
+    assertEqual(List.PressedColor({ r = 0, g = 0, b = 0, a = 0.8 }).a, 1, "capped at 1")
+end)
+
+test("BindButtonToList leaves the pressed look and the divider alone when a pane claims the button", function()
+    local List = FreshList()
+    local button = FakeButton()
+    button.Pressed, button.Divider = FakeRegion(), FakeRegion()
+    function button:GetRegions()
+        return self.Hover, self.Pressed, self.Divider, self.foreignField
+    end
+    List.BindButtonToList(button, {})
+    assertEqual(button.Pressed.shown, true, "Pressed is managed by the list, not wiped")
+    assertEqual(button.Divider.shown, true, "Divider is managed by the list, not wiped")
+    assertEqual(button.foreignField.shown, false, "a renderer's own region is still hidden")
+end)

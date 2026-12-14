@@ -1,7 +1,7 @@
 -- tests/settings_spec.lua -- spec for addon/WoWify/Settings.lua, run by
 -- tests/run.lua under tools/test.ps1. Pins down the one
 -- headlessly-testable contract: the pure mapping between UI/Themes.lua's
--- 29-token schema and the Blizzard Settings control list Settings.lua
+-- 31-token schema and the Blizzard Settings control list Settings.lua
 -- builds from it (ns.Settings.BuildThemeControlSpecs()). Everything else
 -- in Settings.lua (Register/Open, every Settings.* call, the colour-swatch
 -- hex encode/decode, MenuUtil, the addon compartment) touches real WoW
@@ -53,11 +53,11 @@ local function assertEqual(actual, expected, message)
 end
 
 -- Every "color"-kind token in UI/Themes.lua's SCHEMA -- retyped from that
--- file's own token list (13 entries: every token whose kind is "color").
+-- file's own token list (15 entries: every token whose kind is "color").
 local COLOR_TOKENS = {
     "panelBorder", "headerBorder", "textTitle", "textBody", "textMuted", "textAccent",
     "buttonIcon", "buttonIconDim", "buttonIconOn", "buttonBorder", "barBg", "barBorder",
-    "artBorder",
+    "artBorder", "rowHover", "rowDivider",
 }
 
 -- Every "gradient"-kind token (4 entries) -- each is two colours (a top
@@ -90,7 +90,7 @@ local SIZE_TOKENS = {
 -- They stay reachable through the theme import/export string instead.
 local EXCLUDED_TOKENS = { "fontFace", "barTexture" }
 
--- 13 + 4 + 4 + 6 + 2 = 29, matching the 29-token schema and
+-- 15 + 4 + 4 + 6 + 2 = 31, matching the 31-token schema and
 -- tests/themes_spec.lua's own TOKENS table size -- a cheap cross-check
 -- that this file's retyped breakdown didn't drop or double-count a token.
 local function AllSchemaTokenCount()
@@ -107,8 +107,8 @@ local function CountMatching(specs, predicate)
     return n
 end
 
-test("sanity check: this spec's retyped token breakdown covers all 29 schema tokens", function()
-    assertEqual(AllSchemaTokenCount(), 29, "retyped token counts should sum to the 29-token schema")
+test("sanity check: this spec's retyped token breakdown covers all 31 schema tokens", function()
+    assertEqual(AllSchemaTokenCount(), 31, "retyped token counts should sum to the 31-token schema")
 end)
 
 test("every colour token in the schema gets exactly one swatch spec", function()
@@ -241,7 +241,7 @@ test("DetectPresetName returns nil (no false claim) after a one-off token edit",
 end)
 
 -- ============================================================================
--- The 29-token schema is retyped three
+-- The 31-token schema is retyped three
 -- times, so a test must check that they agree. UI/Themes.lua's SCHEMA is the real
 -- source of truth; this file's own TOKEN_KINDS (above) retypes it by
 -- hand; this spec's own COLOR_TOKENS/GRADIENT_TOKENS/ENUM_TOKENS/

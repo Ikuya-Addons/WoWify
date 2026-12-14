@@ -193,6 +193,8 @@ local SCHEMA = {
     barBg         = { kind = "color" },
     barBorder     = { kind = "color" },
     artBorder     = { kind = "color" },
+    rowHover      = { kind = "color" },
+    rowDivider    = { kind = "color" },
     dividerStyle  = { kind = "enum", values = ENUM_DIVIDER_STYLE },
     spacing       = { kind = "size" },
     padding       = { kind = "size" },
@@ -299,6 +301,10 @@ do
         barBorder = Color("#6f5a2a"), -- same as buttonBorder; no separate value given.
 
         artBorder = Color("#7a6436"),
+        -- List rows: the accent at a low alpha lifts a row under the cursor off
+        -- the dark panel, and the panel's gold rim, thinned, divides the rows.
+        rowHover = Color("#ffd100", 0.09),
+        rowDivider = Color("#8f7640", 0.35),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,
@@ -362,6 +368,9 @@ do
         barBorder = Color("#6f5222"),
 
         artBorder = Color("#6f5222"),
+        -- Dark red accent on paper: light tints would vanish on the parchment.
+        rowHover = Color("#6b1f0e", 0.10),
+        rowDivider = Color("#6f5222", 0.35),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,
@@ -423,6 +432,10 @@ do
         barBorder = Color("#000000"),
 
         artBorder = Color("#000000"),
+        -- Minimal's panel border is black on near-black, so white at a low
+        -- alpha does both jobs here.
+        rowHover = Color("#ffffff", 0.08),
+        rowDivider = Color("#ffffff", 0.10),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,

@@ -208,12 +208,20 @@ function List.BindButtonToList(button, listFrame)
     if isFirstBind then
         button.ownerList = listFrame
         for _, region in ipairs({ button:GetRegions() }) do
-            if region ~= button.Hover then
+            -- The three regions this file manages itself are shared by every
+            -- pane; everything else belongs to a renderer.
+            if region ~= button.Hover and region ~= button.Pressed and region ~= button.Divider then
                 region:Hide()
             end
         end
     end
     return isFirstBind
+end
+
+-- The pressed look of a row: the hover colour with twice its alpha (capped at
+-- 1), so it follows whatever the theme's row hover is.
+function List.PressedColor(color)
+    return { r = color.r, g = color.g, b = color.b, a = math.min(1, (color.a or 1) * 2) }
 end
 
 -- ============================================================================
@@ -224,6 +232,47 @@ end
 local ROW_HEIGHT_DEFAULT = 20
 local SCROLLBAR_GUTTER = 18 -- reserves room for MinimalScrollBar so rows never sit under it.
 local ROW_HOVER_INSET = 0
+local ROW_DIVIDER_UNITS = 1
+
+-- Whether the cursor is over `frame`. UNVERIFIED: Frame:IsMouseOver() on
+-- Forever; falls back to the global MouseIsOver (also UNVERIFIED), and to
+-- false when neither is there or the call fails.
+local function CursorOver(frame)
+    local probe = frame.IsMouseOver
+    if type(probe) ~= "function" then
+        probe = _G.MouseIsOver
+    end
+    if type(probe) ~= "function" then
+        return false
+    end
+    local ok, over = pcall(probe, frame)
+    return ok and over == true
+end
+
+-- Shows the row's cut-text tooltip, if its renderer set one.
+local function ShowRowTooltip(button)
+    local text = button.tooltipText
+    if text and text ~= "" then
+        GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+        GameTooltip:SetText(text, 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end
+end
+
+-- Puts a row's hover, pressed and tooltip state right for what is under the
+-- cursor now. A pooled row is rebound to other data while the cursor stays
+-- put, and no leave event follows, so every bind starts from here.
+local function SyncRowHover(button)
+    button.Pressed:Hide()
+    local over = CursorOver(button)
+    button.Hover:SetShown(over and button.hoverEnabled == true)
+    if GameTooltip:GetOwner() == button then
+        GameTooltip:Hide()
+    end
+    if over then
+        ShowRowTooltip(button)
+    end
+end
 
 -- Create(parent, opts) -- opts:
 --   rowHeight    fixed row height in px (default 20).
@@ -323,13 +372,38 @@ function List.Create(parent, opts)
                 button.Hover:SetPoint("TOPLEFT", ROW_HOVER_INSET, -ROW_HOVER_INSET)
                 button.Hover:SetPoint("BOTTOMRIGHT", -ROW_HOVER_INSET, ROW_HOVER_INSET)
                 button.Hover:Hide()
+
+                -- The pressed look sits just above the hover.
+                button.Pressed = button:CreateTexture(nil, "BACKGROUND", nil, 1)
+                button.Pressed:SetAllPoints(button.Hover)
+                button.Pressed:Hide()
+
+                -- A one-pixel line along the row's bottom edge.
+                button.Divider = button:CreateTexture(nil, "BORDER")
+                ns.Widgets.SetHairline(button.Divider, "h", ROW_DIVIDER_UNITS)
+                button.Divider:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
+                button.Divider:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
+
                 button:SetScript("OnEnter", function(self)
                     if self.hoverEnabled ~= false then
                         self.Hover:Show()
                     end
+                    ShowRowTooltip(self)
                 end)
                 button:SetScript("OnLeave", function(self)
                     self.Hover:Hide()
+                    self.Pressed:Hide()
+                    if GameTooltip:GetOwner() == self then
+                        GameTooltip:Hide()
+                    end
+                end)
+                button:SetScript("OnMouseDown", function(self)
+                    if self.hoverEnabled ~= false then
+                        self.Pressed:Show()
+                    end
+                end)
+                button:SetScript("OnMouseUp", function(self)
+                    self.Pressed:Hide()
                 end)
             end
 
@@ -350,13 +424,16 @@ function List.Create(parent, opts)
         end
 
         button.hoverEnabled = (not isClickable) or isClickable(elementData.data) or false
-        if not button.hoverEnabled then
-            button.Hover:Hide()
-        end
+        button.tooltipText = nil -- the renderer sets it when its text is cut
 
         local theme = ns.Themes.Current()
-        button.Hover:SetColorTexture(
-            theme.buttonBg.from.r, theme.buttonBg.from.g, theme.buttonBg.from.b, theme.buttonBg.from.a)
+        local hover = theme.rowHover
+        local pressed = List.PressedColor(hover)
+        button.Hover:SetColorTexture(hover.r, hover.g, hover.b, hover.a)
+        button.Pressed:SetColorTexture(pressed.r, pressed.g, pressed.b, pressed.a)
+        local divider = theme.rowDivider
+        button.Divider:SetColorTexture(divider.r, divider.g, divider.b, divider.a)
+        button.Divider:SetShown(theme.dividerStyle ~= "none")
 
         if renderRow then
             -- 4th argument (beyond the plain
@@ -366,6 +443,17 @@ function List.Create(parent, opts)
             -- fields correctly instead of relying on a same-named flag
             -- convention this file cannot enforce across renderers.
             renderRow(button, elementData.data, elementData.index, isFirstBind)
+        end
+
+        SyncRowHover(button)
+        -- The row may not be placed yet at this point, so the cursor test is
+        -- repeated once it is -- only while the cursor is over the list.
+        if C_Timer and C_Timer.After and CursorOver(frame.ScrollBox) then
+            C_Timer.After(0, function()
+                if button.ownerList == frame and button:IsShown() then
+                    SyncRowHover(button)
+                end
+            end)
         end
     end)
 

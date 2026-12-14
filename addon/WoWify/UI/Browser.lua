@@ -21,14 +21,16 @@ ns.Browser = Browser
 -- Window and row sizes, in UI units (the player's own scale).
 local WINDOW_WIDTH = 380
 local WINDOW_HEIGHT = 460
-local ROW_HEIGHT = 36
+local ROW_HEIGHT = 40
 local ROW_PADDING = 6
-local ROW_PADDING_Y = 4
+local ROW_LINE_GAP = 4 -- between a row's two lines, which sit centred as a block
+local HEADING_LIFT = 5 -- a heading's text rides this far above the row's divider
 local ROW_TEXT_GAP = 10 -- between a row's text and its right-hand text
 
 -- The opened list's header strip: back button, the list's name, Play button.
 local HEADER_STRIP_HEIGHT = 28
-local PLAY_BUTTON_WIDTH = 52
+local PLAY_BUTTON_MIN_WIDTH = 52
+local PLAY_BUTTON_PADDING = 12 -- on each side of the Play text
 local SCROLLBAR_GUTTER = 18 -- matches the list pane, so Play clears the scroll bar
 local HEADER_STRIP_GAP = 6
 
@@ -138,6 +140,37 @@ function Browser.RowTexts(data)
         bottom = "", right = "" }
 end
 
+-- Browser.PlayButtonWidth(textWidth) -> width for the Play button: the text
+-- plus padding on both sides, never narrower than the minimum, so a longer
+-- translation still fits.
+function Browser.PlayButtonWidth(textWidth)
+    textWidth = type(textWidth) == "number" and textWidth or 0
+    return math.max(PLAY_BUTTON_MIN_WIDTH, math.ceil(textWidth) + 2 * PLAY_BUTTON_PADDING)
+end
+
+-- Browser.CutTooltip(texts, topWidth, bottomWidth, boxWidth) -> string | nil
+--
+-- The text a row's tooltip carries when either of its lines is wider than the
+-- box it has to fit (so it is shown cut): "top / bottom", or the top line alone
+-- when there is no second. nil when everything fits or the box is unknown.
+-- `texts` is Browser.RowTexts(data).
+function Browser.CutTooltip(texts, topWidth, bottomWidth, boxWidth)
+    if type(boxWidth) ~= "number" or boxWidth <= 0 then
+        return nil
+    end
+    local cut = (topWidth or 0) > boxWidth
+    if texts.layout == "two" and (bottomWidth or 0) > boxWidth then
+        cut = true
+    end
+    if not cut then
+        return nil
+    end
+    if texts.layout == "two" and texts.bottom ~= "" then
+        return texts.top .. " / " .. texts.bottom
+    end
+    return texts.top
+end
+
 local function IsRowClickable(data)
     return data ~= nil and (data.type == "index" or data.type == "track")
 end
@@ -224,11 +257,13 @@ end
 local function BuildHeaderStrip(strip)
     strip.Back = ns.Widgets.CreateIconButton(strip, {
         icon = { glyph = "<" },
+        tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_BACK_TIP,
         onClick = function() ns.Link.Library.Back() end,
     })
     strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
     strip.Play = ns.Widgets.CreateIconButton(strip, {
         icon = { glyph = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY },
+        tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP,
         onClick = function()
             local open = ns.State.Get().openList
             if open then
@@ -236,7 +271,7 @@ local function BuildHeaderStrip(strip)
             end
         end,
     })
-    strip.Play:SetWidth(PLAY_BUTTON_WIDTH)
+    strip.Play:SetWidth(Browser.PlayButtonWidth(0)) -- sized from its text in UpdateHeaderStrip
     strip.Play:SetPoint("RIGHT", strip, "RIGHT", -SCROLLBAR_GUTTER, 0)
     strip.Name = ns.Widgets.CreateLabel(strip, "body")
     strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", HEADER_STRIP_GAP, 0)
@@ -244,10 +279,37 @@ local function BuildHeaderStrip(strip)
     strip.Name:SetHeight(HEADER_STRIP_HEIGHT)
 end
 
+-- Sizes the Play button from its text. Measured again only when the text or
+-- the font changes, not on every refresh.
+local function FitPlayButton(strip)
+    local theme = ns.Themes.Current()
+    local text = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY
+    local key = text .. ":" .. theme.fontFace .. ":" .. theme.fontSizeBody
+    if strip.playKey == key then
+        return
+    end
+    strip.playKey = key
+    local glyph = strip.Play.Glyph
+    glyph:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    glyph:SetText(text)
+    strip.Play:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
+end
+
 local function UpdateHeaderStrip(strip)
+    FitPlayButton(strip)
     local open = ns.State.Get().openList
     local name = open and open.name or ""
-    if strip.shownName ~= name then
+    -- Cut to the label's width, with the full name in its tooltip. The width is
+    -- part of the key (a theme change moves it); an unknown width shows the
+    -- plain name and is tried again on the next refresh.
+    local width = strip.Name:GetWidth()
+    if type(width) == "number" and width > 0 then
+        local key = name .. ":" .. width
+        if strip.shownName ~= key then
+            strip.shownName = key
+            strip.Name:SetTextTruncated(name)
+        end
+    elseif strip.shownName ~= name then
         strip.shownName = name
         strip.Name:SetText(name)
     end
@@ -286,8 +348,8 @@ end
 -- the right clear for the right-hand text. Two anchors on the same edge give
 -- the text the row's width whatever it is, and a one-line font string cuts
 -- what does not fit with an ellipsis.
-local function AnchorTexts(button, layout, reserve)
-    local key = layout .. ":" .. reserve
+local function AnchorTexts(button, layout, reserve, heading)
+    local key = layout .. ":" .. reserve .. ":" .. (heading and "h" or "")
     if button.browserAnchorKey == key then
         return
     end
@@ -296,15 +358,46 @@ local function AnchorTexts(button, layout, reserve)
     top:ClearAllPoints()
     bottom:ClearAllPoints()
     if layout == "single" then
-        top:SetPoint("LEFT", button, "LEFT", ROW_PADDING, 0)
-        top:SetPoint("RIGHT", button, "RIGHT", -ROW_PADDING, 0)
+        if heading then
+            -- Sits just above the row's divider, which then reads as the
+            -- heading's rule.
+            top:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", ROW_PADDING, HEADING_LIFT)
+            top:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -ROW_PADDING, HEADING_LIFT)
+        else
+            top:SetPoint("LEFT", button, "LEFT", ROW_PADDING, 0)
+            top:SetPoint("RIGHT", button, "RIGHT", -ROW_PADDING, 0)
+        end
         return
     end
+    -- The two lines hang either side of the row's middle, a gap apart, so the
+    -- block of both is centred whatever the font sizes are.
     local rightInset = -(ROW_PADDING + reserve)
-    top:SetPoint("TOPLEFT", button, "TOPLEFT", ROW_PADDING, -ROW_PADDING_Y)
-    top:SetPoint("TOPRIGHT", button, "TOPRIGHT", rightInset, -ROW_PADDING_Y)
-    bottom:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", ROW_PADDING, ROW_PADDING_Y)
-    bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", rightInset, ROW_PADDING_Y)
+    local half = ROW_LINE_GAP / 2
+    top:SetPoint("BOTTOMLEFT", button, "LEFT", ROW_PADDING, half)
+    top:SetPoint("BOTTOMRIGHT", button, "RIGHT", rightInset, half)
+    bottom:SetPoint("TOPLEFT", button, "LEFT", ROW_PADDING, -half)
+    bottom:SetPoint("TOPRIGHT", button, "RIGHT", rightInset, -half)
+end
+
+-- The width the row's left-hand texts have: the row, less both paddings and
+-- what the right-hand text keeps. The button's own width when it is placed,
+-- else the list's, else what the window's size and theme imply.
+local function RowBoxWidth(button, reserve)
+    local width = button:GetWidth()
+    if type(width) ~= "number" or width <= 0 then
+        local list = button.ownerList
+        width = list and list.ScrollBox and list.ScrollBox:GetWidth()
+    end
+    if type(width) ~= "number" or width <= 0 then
+        width = WINDOW_WIDTH - 2 * ns.Themes.Current().panelInset - SCROLLBAR_GUTTER
+    end
+    return width - 2 * ROW_PADDING - reserve
+end
+
+local function StringWidth(fontString)
+    local measure = fontString.GetUnboundedStringWidth or fontString.GetStringWidth
+    local width = measure(fontString)
+    return type(width) == "number" and width or 0
 end
 
 local function RenderRow(button, data)
@@ -345,7 +438,12 @@ local function RenderRow(button, data)
         bottom:Hide()
         right:Hide()
     end
-    AnchorTexts(button, texts.layout, reserve)
+    AnchorTexts(button, texts.layout, reserve, texts.role == "heading")
+
+    -- Measured here, once per bind, never per frame: a line wider than its box
+    -- is shown cut, and the hover tooltip then carries the whole of it.
+    button.tooltipText = Browser.CutTooltip(texts, StringWidth(top),
+        texts.layout == "two" and StringWidth(bottom) or 0, RowBoxWidth(button, reserve))
 end
 
 -- ============================================================================
@@ -353,20 +451,22 @@ end
 -- ============================================================================
 
 local window, body, list
-local side = "RIGHT"
+local side, edge = "RIGHT", "TOP" -- where the window sits now, kept for re-anchoring
 
 local function Host()
     return ns.Player and ns.Player.GetFrame and ns.Player.GetFrame() or nil
 end
 
--- Puts the window on `side` of the player, a theme-spacing gap away.
-local function Anchor(which, edge)
+-- Puts the window on `which` side of the player, a theme-spacing gap away,
+-- lined up with the player's `whichEdge` (TOP or BOTTOM). Both are remembered,
+-- so a re-anchor that only knows the theme changed keeps them.
+local function Anchor(which, whichEdge)
     local host = Host()
     if not (window and host) then
         return
     end
     side = which
-    edge = edge or "TOP"
+    edge = whichEdge or edge
     local gap = ns.Themes.Current().spacing
     window:ClearAllPoints()
     if which == "LEFT" then
@@ -424,7 +524,7 @@ local function EnsureBuilt()
         body:ClearAllPoints()
         body:SetPoint("TOPLEFT", window.Content, "TOPLEFT", 0, -(ns.Widgets.HeaderHeight(theme) + theme.spacing))
         body:SetPoint("BOTTOMRIGHT", window.Content, "BOTTOMRIGHT", 0, 0)
-        Anchor(side)
+        Anchor(side, edge)
     end)
 
     list = ns.Panes.List.Create(body, {

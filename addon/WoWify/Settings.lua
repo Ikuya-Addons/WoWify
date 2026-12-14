@@ -52,7 +52,7 @@ ns.Settings = Settings_
 -- this whole file standalone under the headless Lua 5.1 harness.
 -- ============================================================================
 
--- Every token in UI/Themes.lua's 29-token SCHEMA, by kind. "string" tokens
+-- Every token in UI/Themes.lua's 31-token SCHEMA, by kind. "string" tokens
 -- (fontFace, barTexture) are listed for completeness but deliberately
 -- produce no control -- see this file's header comment.
 local TOKEN_KINDS = {
@@ -82,6 +82,8 @@ local TOKEN_KINDS = {
     barBg         = "color",
     barBorder     = "color",
     artBorder     = "color",
+    rowHover      = "color",
+    rowDivider    = "color",
     dividerStyle  = "enum",
     spacing       = "size",
     padding       = "size",

@@ -758,11 +758,8 @@ end
 -- -- instead of to the header. No bare "X" icon atlas was confirmed for
 -- Forever in either source (see this function's own prior note, still
 -- true), so the icon button's own glyph slot carries ns.L.WOWIFY_UI_CLOSE_GLYPH,
--- same as before. CreateIconButton's own disabled-only tooltip is
--- overridden right after construction with an always-shown "Close"
--- tooltip -- this button is never disabled, but the override keeps that
--- contract explicit rather than relying on "disabledReason happens to stay
--- nil forever."
+-- same as before. The "Close" tooltip is the button's own `tooltip` option
+-- (this button is never disabled).
 --
 -- Doubles as the drag handle regardless of headerStyle, including "none" --
 -- a header-less theme (Parchment, Minimal: their original
@@ -839,16 +836,10 @@ function Widgets.CreateHeader(panel, titleText)
     header.CloseButton = Widgets.CreateIconButton(header, {
         size = HEADER_CLOSE_SIZE,
         icon = { glyph = ns.L.WOWIFY_UI_CLOSE_GLYPH },
+        tooltip = ns.L.WOWIFY_UI_CLOSE,
+        tooltipAnchor = "ANCHOR_LEFT",
         onClick = function() panel:Hide() end,
     })
-    header.CloseButton:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText(ns.L.WOWIFY_UI_CLOSE, 1, 1, 1)
-        GameTooltip:Show()
-    end)
-    header.CloseButton:SetScript("OnLeave", function()
-        GameTooltip:Hide()
-    end)
 
     local function ApplyStyle(theme)
         header:SetHeight(HeaderBandHeight(theme))
@@ -947,6 +938,10 @@ local ICON_BUTTON_DEFAULT_SIZE = 26
 local ICON_BUTTON_ICON_PADDING = 8
 local ICON_BUTTON_FLAT_BORDER_THICKNESS = 1
 local ICON_BUTTON_BADGE_INSET = 2
+local ICON_BUTTON_FEEDBACK_LEVEL = 5 -- above the native skin child
+local ICON_BUTTON_HOVER_ALPHA = 0.14 -- tint strength, of the icon colour
+local ICON_BUTTON_PRESSED_ALPHA = 0.26
+local ICON_BUTTON_PRESSED_OFFSET = 1
 
 -- CreateIconButton(parent, opts) -- opts:
 --   size           pixel width/height (default 26; the "main"
@@ -967,7 +962,14 @@ local ICON_BUTTON_BADGE_INSET = 2
 --                  control is
 --                  visibly disabled (buttonIconDim) with a reason in its
 --                  tooltip, never hidden.
+--   tooltip        text shown on hover while enabled (optional);
+--                  button:SetTooltip(text) changes it. tooltipAnchor picks
+--                  the GameTooltip anchor (default "ANCHOR_RIGHT").
 --   onClick        function(self), called only while enabled.
+--
+-- Hovering tints the button with its icon colour and pressing deepens the
+-- tint and moves the icon down a unit, for both buttonStyle values; a
+-- disabled button shows neither.
 --
 -- button:SetBadge(text) shows a short text in the button's bottom-right
 -- corner, in the icon's own colour, or hides it for nil. The repeat button
@@ -1055,15 +1057,70 @@ function Widgets.CreateIconButton(parent, opts)
         end
     end
 
-    button:SetScript("OnEnter", function(self)
-        if self.disabledReason then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(self.disabledReason, 1, 1, 1, 1, true)
+    -- Hover and pressed feedback sits on a frame of its own above the native
+    -- skin child (which would otherwise paint over anything on `button`),
+    -- with the mouse off so `button` keeps every click. The tint is the
+    -- button's own icon colour, so it reads on a dark and a light theme alike.
+    button.Feedback = CreateFrame("Frame", nil, button)
+    button.Feedback:SetAllPoints(button)
+    button.Feedback:SetFrameLevel(button:GetFrameLevel() + ICON_BUTTON_FEEDBACK_LEVEL)
+    button.Feedback:EnableMouse(false)
+    button.Tint = button.Feedback:CreateTexture(nil, "OVERLAY")
+    button.Tint:SetAllPoints(button.Feedback)
+    button.Tint:Hide()
+
+    button.tooltipText = opts.tooltip
+    local tooltipAnchor = opts.tooltipAnchor or "ANCHOR_RIGHT"
+    local hovered, pressed = false, false
+
+    -- The icon and glyph step down one unit while pressed.
+    local function ApplyFeedback()
+        local live = button:IsEnabled() and true or false
+        local theme = ns.Themes.Current()
+        local c = theme.buttonIcon
+        if live and (hovered or pressed) then
+            button.Tint:SetColorTexture(c.r, c.g, c.b,
+                pressed and ICON_BUTTON_PRESSED_ALPHA or ICON_BUTTON_HOVER_ALPHA)
+            button.Tint:Show()
+        else
+            button.Tint:Hide()
+        end
+        local dy = (live and pressed) and -ICON_BUTTON_PRESSED_OFFSET or 0
+        button.Icon:ClearAllPoints()
+        button.Icon:SetPoint("CENTER", button, "CENTER", 0, dy)
+        button.Glyph:ClearAllPoints()
+        button.Glyph:SetPoint("CENTER", button, "CENTER", 0, dy)
+    end
+
+    local function ShowTooltip(self)
+        local text = self.disabledReason
+        if not text and self:IsEnabled() then
+            text = self.tooltipText
+        end
+        if text and text ~= "" then
+            GameTooltip:SetOwner(self, tooltipAnchor)
+            GameTooltip:SetText(text, 1, 1, 1, 1, true)
             GameTooltip:Show()
         end
+    end
+
+    button:SetScript("OnEnter", function(self)
+        hovered = true
+        ApplyFeedback()
+        ShowTooltip(self)
     end)
     button:SetScript("OnLeave", function()
+        hovered, pressed = false, false
+        ApplyFeedback()
         GameTooltip:Hide()
+    end)
+    button:SetScript("OnMouseDown", function()
+        pressed = true
+        ApplyFeedback()
+    end)
+    button:SetScript("OnMouseUp", function()
+        pressed = false
+        ApplyFeedback()
     end)
 
     if opts.onClick then
@@ -1107,6 +1164,7 @@ function Widgets.CreateIconButton(parent, opts)
         button.Glyph:SetTextColor(color.r, color.g, color.b, color.a)
         button.Badge:SetFont(theme.fontFace, theme.fontSizeSmall, "OUTLINE")
         button.Badge:SetTextColor(color.r, color.g, color.b, color.a)
+        ApplyFeedback()
     end
 
     local enabled = opts.enabled
@@ -1135,6 +1193,16 @@ function Widgets.CreateIconButton(parent, opts)
         self:SetEnabled(isEnabled)
         self.disabledReason = (not isEnabled) and disabledReason or nil
         ApplyStyle(ns.Themes.Current())
+    end
+
+    -- Text shown on hover while the button is enabled (nil for none). The
+    -- disabled reason still wins while the button is disabled.
+    function button:SetTooltip(text)
+        self.tooltipText = text
+        if hovered then
+            GameTooltip:Hide()
+            ShowTooltip(self)
+        end
     end
 
     return button

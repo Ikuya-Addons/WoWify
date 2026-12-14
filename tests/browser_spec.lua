@@ -128,3 +128,41 @@ test("section headings and status rows are one line", function()
     assertEqual(Browser.RowTexts({ type = "failed" }).top, "Could not load this list.")
     assertEqual(Browser.RowTexts({ type = "failed" }).bottom, "")
 end)
+
+-- ============================================================================
+-- Play button width and the cut-text tooltip
+-- ============================================================================
+
+test("the Play button grows with its text and never drops below the minimum", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.PlayButtonWidth(0), 52)
+    assertEqual(Browser.PlayButtonWidth(20), 52, "a short word keeps the minimum")
+    assertEqual(Browser.PlayButtonWidth(50), 74, "50 of text plus 12 either side")
+    assertEqual(Browser.PlayButtonWidth(50.2), 75, "rounded up so the text is never squeezed")
+    assertEqual(Browser.PlayButtonWidth(nil), 52, "an unknown width keeps the minimum")
+end)
+
+test("a row whose text fits has no tooltip", function()
+    local Browser = FreshBrowser()
+    local texts = { layout = "two", role = "name", top = "Song", bottom = "Artist", right = "" }
+    assertEqual(Browser.CutTooltip(texts, 100, 80, 200), nil)
+    assertEqual(Browser.CutTooltip(texts, 200, 200, 200), nil, "exactly fitting counts as fitting")
+end)
+
+test("a cut top or bottom line gives the whole row as the tooltip", function()
+    local Browser = FreshBrowser()
+    local texts = { layout = "two", role = "name", top = "A very long song title", bottom = "Artist", right = "" }
+    assertEqual(Browser.CutTooltip(texts, 300, 40, 200), "A very long song title / Artist")
+    assertEqual(Browser.CutTooltip(texts, 100, 260, 200), "A very long song title / Artist")
+end)
+
+test("a cut line without a second line gives just the first, and an unknown box gives nothing", function()
+    local Browser = FreshBrowser()
+    local lone = { layout = "two", role = "name", top = "Long name", bottom = "", right = "" }
+    assertEqual(Browser.CutTooltip(lone, 300, 0, 200), "Long name")
+    local single = { layout = "single", role = "status", top = "Loading...", bottom = "", right = "" }
+    assertEqual(Browser.CutTooltip(single, 300, 999, 200), "Loading...", "a single-line row ignores the bottom width")
+    assertEqual(Browser.CutTooltip(single, 100, 999, 200), nil)
+    assertEqual(Browser.CutTooltip(lone, 300, 0, nil), nil)
+    assertEqual(Browser.CutTooltip(lone, 300, 0, 0), nil)
+end)

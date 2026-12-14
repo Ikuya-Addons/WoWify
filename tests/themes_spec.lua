@@ -21,7 +21,8 @@ local TOKENS = {
     buttonStyle = "enum", buttonIcon = "color", buttonIconDim = "color", buttonIconOn = "color",
     buttonBg = "gradient", buttonBorder = "color",
     barTexture = "string", barFill = "gradient", barBg = "color", barBorder = "color",
-    artBorder = "color", dividerStyle = "enum", spacing = "size", padding = "size",
+    artBorder = "color", rowHover = "color", rowDivider = "color",
+    dividerStyle = "enum", spacing = "size", padding = "size",
 }
 
 local PRESET_NAMES = { "azeroth", "parchment", "minimal" }
@@ -253,6 +254,47 @@ test("Deserialize ignores unknown token keys rather than erroring", function()
     assertEqual(ok, true, "an unknown extra key should not fail the whole import")
     assertSameTheme(result, Themes.Current(), "the returned theme should match what got applied")
     assertSameTheme(Themes.Current(), Themes.presets.azeroth, "known tokens should still have applied correctly")
+end)
+
+test("every preset gives list rows a calm but visible hover and divider", function()
+    local Themes = FreshThemes()
+    for _, presetName in ipairs(PRESET_NAMES) do
+        local preset = Themes.presets[presetName]
+        for _, token in ipairs({ "rowHover", "rowDivider" }) do
+            local color = preset[token]
+            assert(color.a >= 0.05 and color.a <= 0.4,
+                ("preset %s: %s alpha %s is not visible-but-calm"):format(presetName, token, tostring(color.a)))
+        end
+    end
+end)
+
+test("a saved theme string written before the row tokens existed loads with the preset's row colours", function()
+    local Themes = FreshThemes()
+    Themes.Apply("parchment")
+
+    local str = Themes.Serialize()
+    local payload = Themes._internal.Base64Decode(str:sub(#Themes._internal.PREFIX + 1))
+    local kv = payload:match("^(.*)|%x+$")
+    assert(kv, "test setup: could not split the real serialized payload")
+    local kept = {}
+    for entry in (kv .. ";"):gmatch("([^;]*);") do
+        if entry ~= "" and not entry:match("^rowHover=") and not entry:match("^rowDivider=") then
+            kept[#kept + 1] = entry
+        end
+    end
+    local oldKV = table.concat(kept, ";")
+    assert(not oldKV:find("rowHover", 1, true) and not oldKV:find("rowDivider", 1, true),
+        "test setup: the old-format payload must not carry the row tokens")
+    local old = Themes._internal.PREFIX
+        .. Themes._internal.Base64Encode(oldKV .. "|" .. Themes._internal.Checksum(oldKV))
+
+    Themes.Apply("minimal") -- the restore must work on top of a different base
+    Themes.Apply("parchment")
+    local ok = Themes.Deserialize(old)
+
+    assertEqual(ok, true, "a string without the newer tokens should still load")
+    assertTokensEqual("color", Themes.Current().rowHover, Themes.presets.parchment.rowHover, "rowHover default")
+    assertTokensEqual("color", Themes.Current().rowDivider, Themes.presets.parchment.rowDivider, "rowDivider default")
 end)
 
 test("Deserialize rejects a colour outside 0..1 or a non-numeric size", function()
