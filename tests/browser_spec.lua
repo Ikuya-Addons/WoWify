@@ -238,3 +238,36 @@ test("a cut line without a second line gives just the first, and an unknown box 
     assertEqual(Browser.CutTooltip(lone, 300, 0, nil), nil)
     assertEqual(Browser.CutTooltip(lone, 300, 0, 0), nil)
 end)
+
+-- ============================================================================
+-- Index row covers
+-- ============================================================================
+
+test("an index row shows its cover file; no number, 0 and other rows show none", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    assertEqual(Browser.CoverPath({ type = "index", kind = P.ROW_PLAYLIST, art = 9 }),
+        "Interface\\AddOns\\WoWify\\art\\a009", "a cover")
+    assertEqual(Browser.CoverPath({ type = "index", kind = P.ROW_PLAYLIST }), nil, "no answer yet")
+    assertEqual(Browser.CoverPath({ type = "index", kind = P.ROW_PLAYLIST, art = 0 }), nil, "final none")
+    assertEqual(Browser.CoverPath({ type = "track", art = 9 }), nil, "a song row")
+    assertEqual(Browser.CoverPath({ name = "Demo" }), nil, "a demo row")
+    assertEqual(Browser.CoverPath(nil), nil, "nothing")
+end)
+
+test("the cover square is the row height less the inset on both sides", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.CoverSize(40, 4), 32)
+    assertEqual(Browser.CoverSize(40, 0), 40)
+    assertEqual(Browser.CoverSize(6, 4), 0, "never negative")
+    assertEqual(Browser.CoverSize(nil, nil), 0)
+end)
+
+test("every index row's text starts after the cover square, other rows keep the padding", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.TextLeft({ type = "index" }, 6, 32, 8), 46, "an index row, cover or not")
+    assertEqual(Browser.TextLeft({ type = "index", art = 4 }, 6, 32, 8), 46, "same with a cover")
+    assertEqual(Browser.TextLeft({ type = "track" }, 6, 32, 8), 6, "a song row")
+    assertEqual(Browser.TextLeft({ type = "header" }, 6, 32, 8), 6, "a heading")
+    assertEqual(Browser.TextLeft({ name = "Demo" }, 6, 32, 8), 6, "a demo row")
+end)

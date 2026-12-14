@@ -202,6 +202,33 @@ function Browser.RowTexts(data)
         bottom = "", right = "" }
 end
 
+-- Browser.CoverSize(rowHeight, inset) -> the side of an index row's cover
+-- square: the row's height less the inset above and below.
+function Browser.CoverSize(rowHeight, inset)
+    return math.max(0, (rowHeight or 0) - 2 * (inset or 0))
+end
+
+-- Browser.CoverPath(data) -> texture path | nil
+--
+-- The art pool file an index row shows as its cover; nil for every other row
+-- and for an index row with no cover (the square then stays empty).
+function Browser.CoverPath(data)
+    if type(data) ~= "table" or data.type ~= "index" then
+        return nil
+    end
+    return ns.Player.ArtFilePath(data.art)
+end
+
+-- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's
+-- text. Every index row reserves the cover square (so names line up whether or
+-- not a cover is there); other rows start at the padding.
+function Browser.TextLeft(data, padding, coverSize, gap)
+    if type(data) == "table" and data.type == "index" then
+        return padding + coverSize + gap
+    end
+    return padding
+end
+
 -- Browser.PlayButtonWidth(textWidth) -> width for the Play button: the text
 -- plus padding on both sides, never narrower than the minimum, so a longer
 -- translation still fits.
@@ -400,6 +427,9 @@ local function EnsureRowTexts(button)
     button.BrowserBottom = Make("LEFT")
     button.BrowserRight = Make("RIGHT")
     button.BrowserRight:SetPoint("RIGHT", button, "RIGHT", -ROW_PADDING, 0)
+    -- An index row's cover: a plain texture, set again on every bind.
+    button.BrowserCover = button:CreateTexture(nil, "ARTWORK")
+    button.BrowserCover:SetPoint("LEFT", button, "LEFT", ROW_PADDING, 0)
 end
 
 local function SetColor(text, color)
@@ -410,8 +440,8 @@ end
 -- the right clear for the right-hand text. Two anchors on the same edge give
 -- the text the row's width whatever it is, and a one-line font string cuts
 -- what does not fit with an ellipsis.
-local function AnchorTexts(button, layout, reserve, heading)
-    local key = layout .. ":" .. reserve .. ":" .. (heading and "h" or "")
+local function AnchorTexts(button, layout, reserve, heading, left)
+    local key = layout .. ":" .. reserve .. ":" .. (heading and "h" or "") .. ":" .. left
     if button.browserAnchorKey == key then
         return
     end
@@ -435,16 +465,16 @@ local function AnchorTexts(button, layout, reserve, heading)
     -- block of both is centred whatever the font sizes are.
     local rightInset = -(ROW_PADDING + reserve)
     local half = ROW_LINE_GAP / 2
-    top:SetPoint("BOTTOMLEFT", button, "LEFT", ROW_PADDING, half)
+    top:SetPoint("BOTTOMLEFT", button, "LEFT", left, half)
     top:SetPoint("BOTTOMRIGHT", button, "RIGHT", rightInset, half)
-    bottom:SetPoint("TOPLEFT", button, "LEFT", ROW_PADDING, -half)
+    bottom:SetPoint("TOPLEFT", button, "LEFT", left, -half)
     bottom:SetPoint("TOPRIGHT", button, "RIGHT", rightInset, -half)
 end
 
 -- The width the row's left-hand texts have: the row, less both paddings and
 -- what the right-hand text keeps. The button's own width when it is placed,
 -- else the list's, else what the window's size and theme imply.
-local function RowBoxWidth(button, reserve)
+local function RowBoxWidth(button, reserve, left)
     local width = button:GetWidth()
     if type(width) ~= "number" or width <= 0 then
         local list = button.ownerList
@@ -453,7 +483,7 @@ local function RowBoxWidth(button, reserve)
     if type(width) ~= "number" or width <= 0 then
         width = WINDOW_WIDTH - 2 * ns.Themes.Current().panelInset - SCROLLBAR_GUTTER
     end
-    return width - 2 * ROW_PADDING - reserve
+    return width - left - ROW_PADDING - reserve
 end
 
 local function StringWidth(fontString)
@@ -500,12 +530,26 @@ local function RenderRow(button, data)
         bottom:Hide()
         right:Hide()
     end
-    AnchorTexts(button, texts.layout, reserve, texts.role == "heading")
+    -- The cover square of an index row: sized from the row height less a
+    -- theme-spacing inset; it is set on every bind because rows are reused.
+    local coverSize = Browser.CoverSize(ROW_HEIGHT, math.floor(theme.spacing / 2))
+    local left = Browser.TextLeft(data, ROW_PADDING, coverSize, theme.spacing)
+    local cover = button.BrowserCover
+    local path = Browser.CoverPath(data)
+    if path then
+        cover:SetSize(coverSize, coverSize)
+        cover:SetTexture(path)
+        cover:Show()
+    else
+        cover:SetTexture(nil)
+        cover:Hide()
+    end
+    AnchorTexts(button, texts.layout, reserve, texts.role == "heading", left)
 
     -- Measured here, once per bind, never per frame: a line wider than its box
     -- is shown cut, and the hover tooltip then carries the whole of it.
     button.tooltipText = Browser.CutTooltip(texts, StringWidth(top),
-        texts.layout == "two" and StringWidth(bottom) or 0, RowBoxWidth(button, reserve))
+        texts.layout == "two" and StringWidth(bottom) or 0, RowBoxWidth(button, reserve, left))
 end
 
 -- ============================================================================

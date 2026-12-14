@@ -261,7 +261,8 @@ function Ingest.ApplyList(bytes)
     local list, reason = ns.Link.Protocol.DecodeList(bytes)
     if not list then return false, reason end
     local P = ns.Link.Protocol
-    for i, row in ipairs(list.rows) do
+    -- A covers answer is plain file numbers: nothing to make display-safe.
+    for i, row in ipairs(list.kind == P.LIST_COVERS and {} or list.rows) do
         if list.kind == P.LIST_INDEX then
             list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
                 sub = EscapeDisplay(row.sub), count = row.count }

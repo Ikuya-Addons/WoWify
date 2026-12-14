@@ -499,3 +499,16 @@ test("BindButtonToList leaves the pressed look and the divider alone when a pane
     assertEqual(button.Divider.shown, true, "Divider is managed by the list, not wiped")
     assertEqual(button.foreignField.shown, false, "a renderer's own region is still hidden")
 end)
+
+test("an index display row carries its cover file number", function()
+    local List = FreshList()
+    local rows = { { kind = P.ROW_PLAYLIST, name = "Mix", sub = "", count = 1, art = 12 },
+        { kind = P.ROW_LIKED, name = "Liked Songs", sub = "", count = 1 } }
+    local out = List.BuildLibraryRows({ mode = "index", rows = rows, total = 2, loading = false, failed = false }, P)
+    local found = {}
+    for _, row in ipairs(out) do
+        if row.type == "index" then found[row.name] = row.art end
+    end
+    assertEqual(found["Mix"], 12, "cover kept")
+    assertEqual(found["Liked Songs"], nil, "none stays none")
+end)

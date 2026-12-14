@@ -27,10 +27,21 @@ local RETRY_SECONDS = 1
 -- runs well ahead of the reader instead of starting when they reach the end.
 local LOOK_AHEAD = 40
 
+-- Covers: a playlist or recent row carries `art`, the number of the art pool
+-- file that holds its cover (0 = final "none"), or nil while it has no answer.
+-- While the index is shown, the rows up to a little past the last visible one
+-- are asked about, at most one covers request per COVER_ASK_SECONDS, taking
+-- turns with the index pages. A 0 answered while the companion is still
+-- fetching (the answer's total is not 0) is not final and is asked again.
+local COVER_ASK_SECONDS = 2
+local COVER_LOOK_AHEAD = 6 -- rows past the last visible one that are worth a cover
+
 local asked          -- the request last shown: { kind, rev, item, offset, at }
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not asked yet
 local lastVisible = 0
+local coverAskedAt   -- when a covers request was last shown
+local lastWasCover = false -- was the request last shown a covers request?
 
 local function Protocol() return ns.Link.Protocol end
 
@@ -38,6 +49,7 @@ local function Protocol() return ns.Link.Protocol end
 -- revision. The next NextRequest starts again from the index.
 local function Drop()
     asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
+    coverAskedAt, lastWasCover = nil, false
     local state = ns.State.Get()
     if state.library ~= nil or state.openList ~= nil then
         ns.State.Set({ library = ns.State.CLEAR, openList = ns.State.CLEAR })
@@ -70,6 +82,29 @@ local function WantsMore(loaded, total)
     return loaded < total and lastVisible >= loaded - LOOK_AHEAD
 end
 
+-- Only playlists and recents can have a cover; liked songs and albums never do.
+local function CanHaveCover(row)
+    local P = Protocol()
+    return row.kind == P.ROW_PLAYLIST or row.kind == P.ROW_RECENT
+end
+
+-- The covers request that is due now, or nil: it starts at the first row
+-- without an answer among the (at most MAX_COVER_ROWS) rows that end a little
+-- past the last visible one.
+local function CoverRequest(now, rev, library)
+    if coverAskedAt and now - coverAskedAt < COVER_ASK_SECONDS then return nil end
+    local P, rows = Protocol(), library.rows
+    local last = math.min(#rows, lastVisible + COVER_LOOK_AHEAD)
+    local first = math.max(1, last - P.MAX_COVER_ROWS + 1)
+    for i = first, last do
+        local row = rows[i]
+        if CanHaveCover(row) and row.art == nil then
+            return { kind = P.LIST_COVERS, rev = rev, item = 0, offset = i - 1 }
+        end
+    end
+    return nil
+end
+
 -- What to ask for next, or nil. `tabVisible` is whether the Playlists tab is
 -- on screen; `busy` is true while another request is queued or being read.
 function Library.NextRequest(now, state, tabVisible, busy)
@@ -91,10 +126,16 @@ function Library.NextRequest(now, state, tabVisible, busy)
     if not library then
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
     end
+    local page
     if WantsMore(#library.rows, library.total) then
-        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
+        page = { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
     end
-    return nil
+    local cover = CoverRequest(now, rev, library)
+    -- Both due: they take turns, so neither starves the other.
+    if page and cover then
+        return lastWasCover and page or cover
+    end
+    return page or cover
 end
 
 -- The request is on the strip: remember exactly what was asked, so an answer
@@ -103,6 +144,33 @@ function Library.MarkAsked(now, request)
     asked = { kind = request.kind, rev = request.rev, item = request.item,
         offset = request.offset, at = now }
     retryAt = nil
+    lastWasCover = request.kind == Protocol().LIST_COVERS
+    if lastWasCover then coverAskedAt = now end
+end
+
+-- Folds a covers answer (status ok, revision already checked) into the index:
+-- a non-zero number is final, a 0 is final only when nothing in the asked range
+-- is still being fetched. The rows table is replaced when any row changes.
+local function ApplyCovers(list, library)
+    local rows, out = library.rows, nil
+    for j = 1, #list.rows do
+        local art = list.rows[j]
+        local i = list.offset + j
+        local row = rows[i]
+        if row and row.art == nil and CanHaveCover(row) and (art > 0 or list.total == 0) then
+            if not out then
+                out = {}
+                for k = 1, #rows do out[k] = rows[k] end
+            end
+            local copy = {}
+            for k, v in pairs(row) do copy[k] = v end
+            copy.art = art
+            out[i] = copy
+        end
+    end
+    if out then
+        ns.State.Set({ library = { rev = library.rev, total = library.total, rows = out } })
+    end
 end
 
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
@@ -114,6 +182,12 @@ function Library.Apply(list)
         return false, "not the list asked for"
     end
     asked = nil
+    -- A covers answer that carries no covers never blanks the index: the same
+    -- rows are asked about again after COVER_ASK_SECONDS. Only stale (below)
+    -- means the library moved on.
+    if list.kind == P.LIST_COVERS and list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then
+        return true
+    end
     if list.status == P.LIST_STALE or list.status == P.LIST_NONE then
         Drop()
         -- A stale answer names the revision to ask with next; waiting for the
@@ -126,6 +200,16 @@ function Library.Apply(list)
     local state = ns.State.Get()
     local isIndex = list.kind == P.LIST_INDEX
     local open = state.openList
+    if list.kind == P.LIST_COVERS then
+        local library = state.library
+        if not library then return false, "no index to put covers on" end
+        if list.rev ~= state.libraryRev or library.rev ~= list.rev then
+            Drop()
+        else
+            ApplyCovers(list, library)
+        end
+        return true
+    end
     if not isIndex and not (open and open.item == list.item) then
         return false, "list no longer open"
     end

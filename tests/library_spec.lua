@@ -24,9 +24,9 @@ local function Fresh(libraryRev)
     return ns, ns.Link.Library
 end
 
-local function IndexRows(from, to)
+local function IndexRows(from, to, kind)
     local rows = {}
-    for i = from, to do rows[#rows + 1] = { kind = P.ROW_PLAYLIST, name = "P" .. i, sub = "", count = i } end
+    for i = from, to do rows[#rows + 1] = { kind = kind or P.ROW_PLAYLIST, name = "P" .. i, sub = "", count = i } end
     return rows
 end
 
@@ -77,7 +77,7 @@ end)
 
 test("an index page is appended in a new rows table, and the next is wanted near the end", function()
     local ns, L = Fresh()
-    Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10)) end)
+    Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10, P.ROW_LIKED)) end)
     local first = ns.State.Get().library
     assertEqual(#first.rows, 10, "ten rows")
     assertEqual(first.total, 25, "total")
@@ -85,7 +85,7 @@ test("an index page is appended in a new rows table, and the next is wanted near
     local req = L.NextRequest(100, ns.State.Get(), true, false)
     assertEqual(req.offset, 10, "the page after the loaded rows")
     L.MarkAsked(100, req)
-    assertEqual(L.Apply(IndexList(3, 10, 25, IndexRows(11, 20))), true, "applied")
+    assertEqual(L.Apply(IndexList(3, 10, 25, IndexRows(11, 20, P.ROW_LIKED))), true, "applied")
     local second = ns.State.Get().library
     assertEqual(#second.rows, 20, "twenty rows")
     assertEqual(second.rows ~= first.rows, true, "a new rows table")
@@ -96,7 +96,7 @@ end)
 test("loading stops once it is far enough ahead of the last row on screen", function()
     local ns, L = Fresh()
     local function Page(offset)
-        return IndexList(3, offset, 200, IndexRows(offset + 1, offset + 10))
+        return IndexList(3, offset, 200, IndexRows(offset + 1, offset + 10, P.ROW_LIKED))
     end
     Ask(ns, L, function(r) return Page(r.offset) end)
     while true do
@@ -113,7 +113,7 @@ end)
 
 test("a full library is not asked for again", function()
     local ns, L = Fresh()
-    Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3)) end)
+    Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3, P.ROW_LIKED)) end)
     L.SetLastVisible(3)
     assertEqual(L.NextRequest(100, ns.State.Get(), true, false), nil, "loaded = total")
 end)
@@ -271,4 +271,204 @@ test("View: none without a library, index with rows, and Reset forgets", functio
     L.Reset()
     assertEqual(ns.State.Get().library, nil, "Reset empties State")
     assertEqual(L.NextRequest(GetTime(), ns.State.Get(), true, false).offset, 0, "and starts over")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Covers
+-- ---------------------------------------------------------------------------
+
+local function CoversList(rev, offset, total, rows, status)
+    return { kind = P.LIST_COVERS, status = status or P.LIST_OK, rev = rev, item = 0, offset = offset,
+        total = total, rows = rows or {} }
+end
+
+-- Puts `count` playlist rows into State as an index that is fully loaded
+-- (`total` = count unless given), so no page request competes.
+local function Loaded(ns, count, total)
+    ns.State.Set({ library = { rev = 3, total = total or count, rows = IndexRows(1, count) } })
+end
+
+local function Next(ns, L, now)
+    return L.NextRequest(now, ns.State.Get(), true, false)
+end
+
+test("covers are asked for once the index is loaded, from the first row", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Next(ns, L, 100)
+    assertEqual(req.kind, P.LIST_COVERS, "kind")
+    assertEqual(req.rev, 3, "revision")
+    assertEqual(req.item, 0, "item")
+    assertEqual(req.offset, 0, "offset")
+end)
+
+test("covers are asked for the rows up to a little past the last visible one", function()
+    local ns, L = Fresh()
+    Loaded(ns, 100)
+    L.SetLastVisible(50)
+    assertEqual(Next(ns, L, 100).offset, 26, "the 30 rows that end a little past row 50")
+    L.SetLastVisible(100)
+    assertEqual(Next(ns, L, 100).offset, 70, "clamped to the loaded rows")
+end)
+
+test("the first row without an answer starts the range, answered rows are skipped", function()
+    local ns, L = Fresh()
+    Loaded(ns, 20)
+    L.SetLastVisible(20)
+    local req = Ask(ns, L, function(r) return CoversList(3, r.offset, 0, { 4, 5, 6 }) end)
+    assertEqual(req.offset, 0, "first ask")
+    assertEqual(Next(ns, L, 102).offset, 3, "the next ask starts after the answered rows")
+end)
+
+test("covers are asked at most once every two seconds", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    L.MarkAsked(100, Next(ns, L, 100))
+    assertEqual(Next(ns, L, 101.9), nil, "too soon")
+    assertEqual(Next(ns, L, 102).kind, P.LIST_COVERS, "after two seconds")
+end)
+
+test("a non-zero number is final and a replaced rows table carries it", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local before = ns.State.Get().library
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 0, { 7, 8, 9 }) end)
+    local after = ns.State.Get().library
+    assertEqual(after ~= before, true, "library replaced")
+    assertEqual(after.rows ~= before.rows, true, "rows table replaced")
+    assertEqual(after.rows[1].art, 7, "first")
+    assertEqual(after.rows[3].art, 9, "third")
+    assertEqual(before.rows[1].art, nil, "the old table is untouched")
+    assertEqual(Next(ns, L, 200), nil, "every row answered: nothing more to ask")
+end)
+
+test("a 0 while rows are still being fetched is asked about again, 0 with nothing pending is final", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 2, { 5, 0, 0 }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 5, "answered")
+    assertEqual(rows[2].art, nil, "still unanswered")
+    assertEqual(Next(ns, L, 102).offset, 1, "asked again from the first unanswered row")
+    L.MarkAsked(102, Next(ns, L, 102))
+    assertEqual(L.Apply(CoversList(3, 1, 0, { 0, 6 })), true)
+    rows = ns.State.Get().library.rows
+    assertEqual(rows[2].art, 0, "final 0")
+    assertEqual(rows[3].art, 6, "answered")
+    assertEqual(Next(ns, L, 300), nil, "nothing left")
+end)
+
+test("an answer that changes nothing leaves the library table alone", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local before = ns.State.Get().library
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 3, { 0, 0, 0 }) end)
+    assertEqual(ns.State.Get().library, before, "same table")
+end)
+
+test("liked songs and albums never cause a covers ask", function()
+    local ns, L = Fresh()
+    ns.State.Set({ library = { rev = 3, total = 2, rows = {
+        { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 },
+        { kind = P.ROW_ALBUM, name = "Album", sub = "A", count = 5 } } } })
+    assertEqual(Next(ns, L, 100), nil, "nothing to ask")
+    ns.State.Set({ library = { rev = 3, total = 3, rows = {
+        { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 },
+        { kind = P.ROW_RECENT, name = "Recent", sub = "", count = 5 },
+        { kind = P.ROW_ALBUM, name = "Album", sub = "A", count = 5 } } } })
+    assertEqual(Next(ns, L, 100).offset, 1, "a recent row is asked about")
+end)
+
+test("a cover answer for a non-cover row is not stored", function()
+    local ns, L = Fresh()
+    ns.State.Set({ library = { rev = 3, total = 3, rows = {
+        { kind = P.ROW_PLAYLIST, name = "P", sub = "", count = 5 },
+        { kind = P.ROW_LIKED, name = "Liked", sub = "", count = 5 },
+        { kind = P.ROW_PLAYLIST, name = "Q", sub = "", count = 5 } } } })
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 0, { 5, 9, 8 }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 5, "playlist")
+    assertEqual(rows[2].art, nil, "liked")
+    assertEqual(rows[3].art, 8, "playlist")
+end)
+
+test("no covers are asked while a list is open, the tab is hidden, or the index failed", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    assertEqual(L.NextRequest(100, ns.State.Get(), false, false), nil, "tab hidden")
+    assertEqual(L.NextRequest(100, ns.State.Get(), true, true), nil, "busy")
+    L.Open(0)
+    assertEqual(Next(ns, L, 100).kind, P.LIST_TRACKS, "the list's songs, not covers")
+end)
+
+test("covers and pages take turns when both are due", function()
+    local ns, L = Fresh()
+    Loaded(ns, 10, 100)
+    L.SetLastVisible(10)
+    local first = Next(ns, L, 100)
+    assertEqual(first.kind, P.LIST_COVERS, "covers first")
+    L.MarkAsked(100, first)
+    assertEqual(Next(ns, L, 101).kind, P.LIST_INDEX, "only the page is due within two seconds")
+    assertEqual(Next(ns, L, 102).kind, P.LIST_INDEX, "both due: the page follows covers")
+    L.MarkAsked(102, Next(ns, L, 102))
+    assertEqual(Next(ns, L, 104).kind, P.LIST_COVERS, "both due: covers follow the page")
+    L.MarkAsked(104, Next(ns, L, 104))
+    assertEqual(Next(ns, L, 106).kind, P.LIST_INDEX, "and the page again")
+end)
+
+test("a none or failed covers answer keeps the index and is tried again after two seconds", function()
+    for _, status in ipairs({ P.LIST_NONE, P.LIST_FAILED, P.LIST_LOADING }) do
+        local ns, L = Fresh()
+        Loaded(ns, 3)
+        local library = ns.State.Get().library
+        L.MarkAsked(100, Next(ns, L, 100))
+        assertEqual(L.Apply(CoversList(3, 0, 0, nil, status)), true, "applied")
+        assertEqual(ns.State.Get().library, library, "index kept")
+        assertEqual(L.View(ns.State.Get()).mode, "index", "still the index")
+        assertEqual(Next(ns, L, 101), nil, "not before two seconds")
+        assertEqual(Next(ns, L, 102).kind, P.LIST_COVERS, "then again")
+    end
+end)
+
+test("a stale covers answer drops everything and takes the new revision", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    L.MarkAsked(100, Next(ns, L, 100))
+    assertEqual(L.Apply(CoversList(4, 0, 0, nil, P.LIST_STALE)), true, "applied")
+    assertEqual(ns.State.Get().library, nil, "dropped")
+    assertEqual(ns.State.Get().libraryRev, 4, "new revision")
+    assertEqual(Next(ns, L, 100).kind, P.LIST_INDEX, "the index again")
+end)
+
+test("a covers answer for another revision drops everything instead of being used", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    L.MarkAsked(100, Next(ns, L, 100))
+    assertEqual(L.Apply(CoversList(2, 0, 0, { 5, 5, 5 })), true)
+    assertEqual(ns.State.Get().library, nil, "dropped")
+end)
+
+test("a covers answer that is not the one asked for is ignored", function()
+    local ns, L = Fresh()
+    Loaded(ns, 5)
+    L.MarkAsked(100, Next(ns, L, 100))
+    assertEqual(L.Apply(CoversList(3, 2, 0, { 5 })), false, "wrong offset")
+    assertEqual(ns.State.Get().library.rows[3].art, nil, "nothing stored")
+end)
+
+test("a revision change and Reset forget the covers", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 0, { 5, 6, 7 }) end)
+    ns.State.Set({ libraryRev = 5 })
+    local req = Next(ns, L, 200)
+    assertEqual(ns.State.Get().library, nil, "covers went with the library")
+    assertEqual(req.kind, P.LIST_INDEX, "index again")
+    Loaded(ns, 3)
+    ns.State.Set({ libraryRev = 3 })
+    Loaded(ns, 3)
+    Ask(ns, L, function(r) return CoversList(3, r.offset, 0, { 5, 6, 7 }) end)
+    L.Reset()
+    assertEqual(ns.State.Get().library, nil, "Reset forgets")
+    assertEqual(Next(ns, L, 300).kind, P.LIST_INDEX, "and starts over from the index")
 end)

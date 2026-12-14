@@ -1651,8 +1651,14 @@ test("the visible Playlists tab asks for the index and pages it in as the answer
     assertEqual(requests[1].kind, 0, "the index first")
     assertEqual(requests[1].rev, 2, "the revision State announces")
     assertEqual(requests[1].offset, 0, "from the start")
-    assertEqual(requests[2].offset, 10, "then the next page")
-    assertEqual(#requests, 2, "and no more once everything is loaded")
+    -- Covers for the playlist rows take turns with the pages (a covers request
+    -- has kind 2), so the pages are counted on their own.
+    local pages = {}
+    for _, r in ipairs(requests) do
+        if r.kind == 0 then pages[#pages + 1] = r end
+    end
+    assertEqual(pages[2].offset, 10, "then the next page")
+    assertEqual(#pages, 2, "and no more once everything is loaded")
     assertEqual(#ns.State.Get().library.rows, 12, "rows loaded")
     assertEqual(ns.State.Get().library.rows[12].name, "L", "in order")
     ns.Link.Session.Stop()

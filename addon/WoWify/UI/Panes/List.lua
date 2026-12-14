@@ -86,8 +86,9 @@ end
 --
 -- Pure: turns a Library.View result into the rows the pane draws.
 --   { type = "header", kind }                         non-clickable section title
---   { type = "index", item, kind, name, sub, count }  one library row; `item` is
---                                                      its 0-based library number
+--   { type = "index", item, kind, name, sub, count, art }  one library row; `item`
+--                                                      is its 0-based library number,
+--                                                      `art` its cover's pool file (or nil)
 --   { type = "track", track, title, artist, duration } `track` is 0-based
 --   { type = "loading" } / { type = "failed" }        non-clickable status rows
 -- Headers sit before the first row of the recent, playlist and album kinds
@@ -116,7 +117,7 @@ function List.BuildLibraryRows(view, protocol)
                 out[#out + 1] = { type = "header", kind = kind }
             end
             out[#out + 1] = { type = "index", item = i - 1, kind = kind, name = r.name,
-                sub = r.sub, count = r.count }
+                sub = r.sub, count = r.count, art = r.art }
         end
     end
     if view.failed then

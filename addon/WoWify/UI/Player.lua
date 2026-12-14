@@ -225,6 +225,18 @@ local function ControlEntry(connected, capable, active, reasonKey)
     return { enabled = true, active = active, disabledReason = nil }
 end
 
+-- ns.Player.ArtFilePath(slot) -> string | nil
+--
+-- Pure: the texture path (no file extension) of art pool file `slot`, a whole
+-- number from 1 to 255, else nil. The playing cover and the Playlists window's
+-- row covers both name their file through this.
+function Player.ArtFilePath(slot)
+    if type(slot) ~= "number" or slot < 1 or slot > 255 or slot % 1 ~= 0 then
+        return nil
+    end
+    return "Interface\\AddOns\\WoWify\\art\\a" .. string.format("%03d", slot)
+end
+
 -- ns.Player.ArtTexture(snapshot) -> string | nil
 --
 -- Pure: the cover texture path (no file extension) for a connected snapshot
@@ -233,11 +245,7 @@ function Player.ArtTexture(snapshot)
     if type(snapshot) ~= "table" or snapshot.connected ~= true then
         return nil
     end
-    local slot = snapshot.artSlot
-    if type(slot) ~= "number" or slot < 1 or slot > 255 or slot % 1 ~= 0 then
-        return nil
-    end
-    return "Interface\\AddOns\\WoWify\\art\\a" .. string.format("%03d", slot)
+    return Player.ArtFilePath(snapshot.artSlot)
 end
 
 -- ns.Player.ComputeControlState(snapshot) -> table

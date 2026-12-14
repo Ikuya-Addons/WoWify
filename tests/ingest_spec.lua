@@ -500,6 +500,21 @@ test("a list answer reaches the library with its strings made display-safe", fun
     assertEqual(row.count, 5, "count")
 end)
 
+test("a covers answer reaches the library as plain numbers", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.State.Set({ libraryRev = 2, library = { rev = 2, total = 2, rows = {
+        { kind = P.ROW_PLAYLIST, name = "A", sub = "", count = 1 },
+        { kind = P.ROW_PLAYLIST, name = "B", sub = "", count = 1 } } } })
+    ns.Link.Library.MarkAsked(100, { kind = P.LIST_COVERS, rev = 2, item = 0, offset = 0 })
+    local body = { P.LIST_COVERS, 0, 2, 0, 0, 0, 0, 0, 0, 2, 5, 0 }
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, body)))
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 5, "a cover")
+    assertEqual(rows[2].art, 0, "none")
+    assertEqual(rows[1].name, "A", "the rest of the row is kept")
+end)
+
 test("a list answer nobody asked for changes nothing", function()
     local ns = Fresh()
     ns.State.Set({ libraryRev = 2 })
