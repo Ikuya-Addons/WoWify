@@ -75,8 +75,8 @@ repeat reliable.
 
 The Playlists tab opens a window of its own that you can drag anywhere by its title bar. Lists
 in it fill in a page at a time, about ten rows every few seconds, because the link between the
-companion and the game is slow by design. Playlist covers appear a few seconds after their rows;
-the game can show about 120 of them before a `/reload`.
+companion and the game is slow by design. Playlist and album covers appear a moment after their
+rows.
 
 Spicetify modifies the Spotify app, which Spotify's terms do not allow. Whether to use it is
 your decision; WoWify never requires it.

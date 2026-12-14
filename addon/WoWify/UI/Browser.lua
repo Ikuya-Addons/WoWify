@@ -228,6 +228,21 @@ function Browser.CoverPath(data)
     return ns.Player.ArtFilePath(data.art)
 end
 
+-- Browser.CoverCell(item, side) -> left, right, top, bottom
+--
+-- The part of a cover sheet that holds library row `item` (0-based), as
+-- texture coordinates: `side` covers along each edge, row `item` in cell
+-- item % (side * side), cells counted along the rows from the top left. The
+-- whole picture when there is no item or no sheet.
+function Browser.CoverCell(item, side)
+    if type(item) ~= "number" or type(side) ~= "number" or side < 1 then
+        return 0, 1, 0, 1
+    end
+    local cell = item % (side * side)
+    local column, row = cell % side, math.floor(cell / side)
+    return column / side, (column + 1) / side, row / side, (row + 1) / side
+end
+
 -- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's
 -- text. Every index row reserves the cover square (so names line up whether or
 -- not a cover is there); other rows start at the padding.
@@ -552,6 +567,11 @@ local function RenderRow(button, data)
         cover:ClearAllPoints()
         cover:SetPoint("CENTER", button, "LEFT", ROW_PADDING + coverSize / 2, 0)
         cover:SetTexture(path)
+        if isIcon then
+            cover:SetTexCoord(0, 1, 0, 1)
+        else
+            cover:SetTexCoord(Browser.CoverCell(data.item, ns.Link.Protocol.COVER_SHEET_SIDE))
+        end
         local tint = isIcon and theme.buttonIcon
         if tint then
             cover:SetVertexColor(tint.r, tint.g, tint.b, tint.a or 1)

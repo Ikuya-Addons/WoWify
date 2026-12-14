@@ -260,6 +260,17 @@ test("an index row shows its cover file; no number, 0 and other rows show none",
     assertEqual(coverIsIcon, nil, "a cover is not an icon")
 end)
 
+test("a row's cover is its cell of the sheet", function()
+    local Browser = FreshBrowser()
+    local function cell(item) return { Browser.CoverCell(item, 4) } end
+    assertEqual(table.concat(cell(0), " "), "0 0.25 0 0.25", "the first cell is the top left")
+    assertEqual(table.concat(cell(3), " "), "0.75 1 0 0.25", "the end of the first row")
+    assertEqual(table.concat(cell(4), " "), "0 0.25 0.25 0.5", "the second row")
+    assertEqual(table.concat(cell(15), " "), "0.75 1 0.75 1", "the last cell")
+    assertEqual(table.concat(cell(21), " "), "0.25 0.5 0.25 0.5", "row 21 is cell 5 of the next sheet")
+    assertEqual(table.concat({ Browser.CoverCell(nil, 4) }, " "), "0 1 0 1", "no item: the whole picture")
+end)
+
 test("the cover square is the row height less the inset on both sides", function()
     local Browser = FreshBrowser()
     assertEqual(Browser.CoverSize(40, 4), 32)

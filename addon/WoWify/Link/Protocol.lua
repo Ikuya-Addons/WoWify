@@ -162,6 +162,10 @@ Protocol.ROW_LIKED = 2
 Protocol.ROW_PLAYLIST = 3
 Protocol.ROW_ALBUM = 4
 Protocol.MAX_LIST_ROWS = 40
+-- A row's cover file is a sheet of COVER_SHEET_SIDE x COVER_SHEET_SIDE covers:
+-- library row n (0-based) is cell n % (side * side), cells counted along the
+-- rows from the top left. The companion's art.SheetSide is the same number.
+Protocol.COVER_SHEET_SIDE = 4
 Protocol.MAX_COVER_ROWS = 30
 
 local function u16(v)
