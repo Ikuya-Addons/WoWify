@@ -410,3 +410,50 @@ test("wire: slash commands drive the session and answer through ns.L", function(
     W.Stop()
     Cleanup()
 end)
+
+test("wire: the tick is wanted while there is a session, an invite or something still to send", function()
+    local _, W = Load()
+    assertEqual(W.WantsTicker({ role = "none" }, false), false)
+    assertEqual(W.WantsTicker({ role = "host" }, false), true)
+    assertEqual(W.WantsTicker({ role = "listener" }, false), true)
+    assertEqual(W.WantsTicker({ role = "none", invite = { host = "H" } }, false), true)
+    assertEqual(W.WantsTicker({ role = "none" }, true), true)
+    Cleanup()
+end)
+
+test("wire: the tick goes on after the session is over until the queue is empty", function()
+    local ns, W = Load()
+    W.Start()
+    Deliver(ns, "WoWifySync", Raw("invite", "sid12345", "Host-Realm", ""), "WHISPER", "Host-Realm")
+    env.result = 3 -- the game refuses every send
+    assertEqual(W.Session():Accept(), true)
+    assertEqual(W.Session():Leave(), true)
+    assertEqual(W.Session():View().role, "none")
+    assertEqual(W.Session():HasPending(), true)
+    local cancelled = env.cancelled
+    Step(2)
+    assertEqual(env.cancelled, cancelled, "the leave is still waiting, so the tick stays")
+    env.result = 0
+    Step(2)
+    assertEqual(W.Session():HasPending(), false)
+    assertEqual(env.cancelled, cancelled + 1, "sent, and the tick stops")
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: the reporter says once that it waits for the player to finish what it is playing", function()
+    local _, W = Load()
+    local r = W.NewReporter()
+    local function view(holding)
+        return { role = "listener", host = "H-Realm", people = {}, chat = {}, waiting = false,
+            song = { holding = holding, title = "", artist = "" } }
+    end
+    r:Update(view(false))
+    local lines = r:Update(view(true))
+    assertEqual(#lines, 1)
+    assertTrue(lines[1]:find("finish what it is playing", 1, true) ~= nil, lines[1])
+    assertEqual(#r:Update(view(true)), 0, "once")
+    assertEqual(#r:Update(view(false)), 0)
+    assertEqual(#r:Update(view(true)), 1, "again at the next hold")
+    Cleanup()
+end)

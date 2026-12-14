@@ -801,9 +801,11 @@ test("together: chat never exceeds the game's budget and sync goes out first", f
         h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", sid, "1"), "WHISPER", names[i])
     end
     w:Advance(40)
-    -- Twenty-five people each say one line, so the host has 25 lines to relay at once.
+    -- Twenty people each say one line, five a second (all the host relays) for four
+    -- seconds, which is more than the group's budget of ten and one regained a second.
     local from = #w.sent
-    for i = 1, 25 do
+    for i = 1, 20 do
+        if i > 1 and i % 5 == 1 then w.t = w.t + 1 end
         h.s:OnMessage(Together.PREFIX_CHAT, Raw("say", sid, "line " .. i), "WHISPER", names[i])
     end
     local function chatSince(index)
@@ -811,7 +813,7 @@ test("together: chat never exceeds the game's budget and sync goes out first", f
         for i = index + 1, #w.sent do if w.sent[i].prefix == Together.PREFIX_CHAT then n = n + 1 end end
         return n
     end
-    assertEqual(chatSince(from), 10, "chat is held to the burst of ten")
+    assertEqual(chatSince(from), 13, "chat is held to the burst of ten and what was regained since")
     -- A song change goes out at once on its own prefix, while chat is still queued.
     h.p.trackId, h.p.title = Id(2), "Next"
     local syncFrom = #w.sent
@@ -819,10 +821,10 @@ test("together: chat never exceeds the game's budget and sync goes out first", f
     local synced = false
     for i = syncFrom + 1, #w.sent do if w.sent[i].kind == "sync" then synced = true end end
     assertTrue(synced, "sync is not held up by chat")
-    assertEqual(chatSince(from), 10)
+    assertEqual(chatSince(from), 13)
     -- Then one more a second.
     w:Advance(4)
-    assertEqual(chatSince(from), 14)
+    assertEqual(chatSince(from), 17)
     w:Advance(60)
     assertTrue(chatSince(from) <= 10 + 10, "nothing beyond the budget, and what waited over 10 s is dropped")
 end)
@@ -1244,4 +1246,269 @@ test("together: every chat line carries a number that only goes up, even past th
     h.s:Host()
     h.s:Say("again")
     assertTrue(h.s:View().chat[1].id > last + 130, "a new session does not start over")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Sending: a refused destination does not stall the rest.
+
+test("together: a refused group send does not hold back the whispers queued behind it", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    local mode, log = "all", {}
+    h.deps.send = function(_, text, chatType, target)
+        if mode == "all" or (mode == "raid" and chatType == "RAID") then return false end
+        log[#log + 1] = { kind = Fields(text)[2], chatType = chatType, target = target }
+        return true
+    end
+    h.s:Host()
+    h.s:Invite("group")
+    h.s:Invite("player", "Aa-Realm")
+    h.s:Invite("player", "Bb-Realm")
+    assertTrue(h.s:HasPending(), "everything is refused and waits")
+    mode = "raid"
+    h.s:Tick()
+    assertEqual(#log, 2, "both whispers went out in the one pump")
+    assertEqual(log[1].target, "Aa-Realm")
+    assertEqual(log[2].target, "Bb-Realm")
+    assertTrue(h.s:HasPending(), "the group invite is still queued")
+    mode = "ok"
+    h.s:Tick()
+    assertEqual(#log, 3)
+    assertEqual(log[3].chatType, "RAID")
+    assertEqual(h.s:HasPending(), false)
+end)
+
+test("together: whispers to one person keep their order when an earlier one is refused", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    local refuse, log = true, {}
+    h.deps.send = function(_, text, _, target)
+        if refuse then return false end
+        log[#log + 1] = Fields(text)[2] .. ":" .. target
+        return true
+    end
+    h.s:Host()
+    h.s:Invite("player", "Aa-Realm")
+    h.s:Invite("player", "Aa-Realm")
+    refuse = false
+    h.s:Tick()
+    assertEqual(#log, 2)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Sending after the session is over.
+
+local function ByName(w, h, count)
+    for i = 1, count do
+        local name = ("Pal%03d-Realm"):format(i)
+        h.s.invited[#h.s.invited + 1] = name
+        h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", h.s.sid, "1"), "WHISPER", name)
+    end
+    w:Advance(30)
+end
+
+test("together: the ended messages beyond the whisper limit still go out after the session is over", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    ByName(w, h, 30)
+    w.t = w.t + 2
+    local base = #w.sent
+    assertTrue(h.s:End())
+    assertEqual(h.s:View().role, "none")
+    assertEqual(w:Count("ended", { from = base }), 20, "the whisper limit")
+    assertTrue(h.s:HasPending())
+    w.t = w.t + 1
+    h.s:Tick()
+    assertEqual(w:Count("ended", { from = base }), 30, "the rest follow on a tick without a session")
+    assertEqual(h.s:HasPending(), false)
+end)
+
+test("together: a queued ending that can never be sent is given up on", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    ByName(w, h, 3)
+    w.refuse = true
+    h.s:End()
+    assertTrue(h.s:HasPending())
+    w.t = w.t + 200
+    h.s:Tick()
+    assertEqual(h.s:HasPending(), false, "so the tick can stop")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Chat relay and the queue bound.
+
+local function Crowd(count)
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    local list = {}
+    for i = 1, count do
+        local e = w:Add(("Lis%02d-Realm"):format(i))
+        assertTrue(h.s:Invite("player", e.name))
+        list[i] = e
+    end
+    w:Settle()
+    for _, e in ipairs(list) do assertTrue(e.s:Accept()) end
+    w:Settle()
+    w:Advance(30)
+    return w, h, list
+end
+
+test("together: the host relays at most five chat lines a second in all", function()
+    Load()
+    local w, h, list = Crowd(8)
+    local base = #w.sent
+    for _, e in ipairs(list) do assertTrue(e.s:Say("hello " .. e.name)) end
+    w:Settle()
+    assertEqual(#h.s:View().chat, 5, "five lines shown and relayed, the rest dropped")
+    w:Advance(4)
+    assertEqual(w:Count("chat", { from = base }), 5 * 8, "five lines to each of the eight, no more")
+    assertTrue(list[1].s:Say("again"))
+    w:Settle()
+    assertEqual(#h.s:View().chat, 6, "the next second has room again")
+end)
+
+test("together: a send queue is bounded and sync still goes out first under a flood", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    w.group["Host-Realm"] = true
+    h.s:Host()
+    h.s:Invite("group")
+    w.refuse = true
+    for i = 1, 700 do h.s:Invite("player", ("Flood%03d-Realm"):format(i)) end
+    local q = h.s.q[Together.PREFIX_SYNC]
+    assertEqual(#q, 600, "bounded")
+    assertEqual(q[1].target, "Flood101-Realm", "the oldest went first")
+    h.s:SetControl(true)
+    h.s:Tick()
+    assertEqual(#h.s.q[Together.PREFIX_SYNC], 600, "still bounded")
+    local hasSync = false
+    for _, e in ipairs(h.s.q[Together.PREFIX_SYNC]) do if e.kind == "sync" then hasSync = true end end
+    assertTrue(hasSync, "a sync displaces an older, lower class entry")
+    w.refuse = false
+    local base = #w.sent
+    h.s:Tick()
+    assertEqual(w.sent[base + 1].kind, "sync", "sync first")
+end)
+
+-- ---------------------------------------------------------------------------
+-- The listener's own player.
+
+test("together: a refused command is not an attempt and never ends in unavailable", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), title = "S", artist = "A", playing = true, position = 10 })
+    local l = w:Add("Lis-Realm")
+    local refuse = true
+    local apply = l.deps.command
+    l.deps.command = function(cmd, a, b)
+        if refuse then
+            l.cmds[#l.cmds + 1] = { cmd, a, b, at = w.t }
+            return false
+        end
+        return apply(cmd, a, b)
+    end
+    w.group["Host-Realm"], w.group["Lis-Realm"] = true, true
+    h.s:Host(); h.s:Invite("group"); w:Settle()
+    l.s:Accept(); w:Settle()
+    w:Advance(15)
+    assertEqual(l.s:View().song.unavailable, false, "never attempted, so never unavailable")
+    assertTrue(#l.cmds >= 4, "it keeps trying at the normal pace")
+    refuse = false
+    w:Advance(4)
+    assertEqual(l.p.trackId, Id(1), "and the song starts once the command is accepted")
+    assertEqual(l.s:View().song.unavailable, false)
+end)
+
+test("together: a player with no track id that is playing is waited for, then the normal rule resumes", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), title = "S", artist = "A", playing = true, position = 10 })
+    local l = w:Add("Lis-Realm", { apply = false, playing = true })
+    w.group["Host-Realm"], w.group["Lis-Realm"] = true, true
+    h.s:Host(); h.s:Invite("group"); w:Settle()
+    l.s:Accept(); w:Settle()
+    w:Advance(30)
+    assertEqual(#l.cmds, 0, "nothing is sent to a player that is busy with something else")
+    assertEqual(l.s:View().song.unavailable, false)
+    assertEqual(l.s:View().song.holding, true)
+    w:Advance(35)
+    assertEqual(l.s:View().song.holding, false)
+    assertEqual(l.cmds[1] and l.cmds[1][1], "playTrack", "after a minute it tries as usual")
+    w:Advance(12)
+    assertEqual(l.s:View().song.unavailable, true)
+end)
+
+test("together: a player on another song is still tried and marked unavailable as before", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), title = "S", artist = "A", playing = true, position = 10 })
+    local l = w:Add("Lis-Realm", { apply = false, playing = true, trackId = Id(9) })
+    w.group["Host-Realm"], w.group["Lis-Realm"] = true, true
+    h.s:Host(); h.s:Invite("group"); w:Settle()
+    l.s:Accept(); w:Settle()
+    assertEqual(l.s:View().song.holding, false)
+    w:Advance(12)
+    assertEqual(l.s:View().song.unavailable, true)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Remembered names are bounded.
+
+test("together: the lists of remote names hold at most 200 names, oldest dropped first", function()
+    Load()
+    local w = NewWorld()
+    local h = w:Add("Host-Realm", { trackId = Id(1), playing = true })
+    h.s:Host()
+    for i = 1, 250 do h.s:Invite("player", ("Inv%03d-Realm"):format(i)) end
+    assertEqual(#h.s.invited, 200)
+    assertEqual(h.s.invited[1], "Inv051-Realm")
+    for i = 1, 250 do
+        local name = ("Ban%03d-Realm"):format(i)
+        h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", h.s.sid, "1"), "WHISPER", name)
+        assertTrue(h.s:Remove(name))
+    end
+    assertEqual(#h.s.banned, 200)
+    assertEqual(h.s.banned[1], "Ban051-Realm")
+    for i = 1, 250 do h.s:Mute(("Mut%03d-Realm"):format(i), true) end
+    local muted = 0
+    for _ in pairs(h.s.muted) do muted = muted + 1 end
+    assertEqual(muted, 200)
+    assertEqual(h.s.muted["mut001-realm"], nil)
+    assertTrue(h.s.muted["mut250-realm"] ~= nil)
+
+    local l = w:Add("Lis-Realm")
+    for i = 1, 250 do
+        local host = ("Hst%03d-Realm"):format(i)
+        l.s:OnMessage(Together.PREFIX_SYNC, Raw("invite", "sid12345", host, ""), "WHISPER", host)
+        assertTrue(l.s:Decline())
+        w.t = w.t + 1
+    end
+    local declined = 0
+    for _ in pairs(l.s.declined) do declined = declined + 1 end
+    assertEqual(declined, 200)
+    assertEqual(l.s.declined["hst001-realm"], nil)
+    assertTrue(l.s.declined["hst250-realm"] ~= nil)
+end)
+
+-- ---------------------------------------------------------------------------
+-- A spammed join.
+
+test("together: a repeated join brings the full state at most once in five seconds", function()
+    Load()
+    local w, h = Party()
+    local base = #w.sent
+    for _ = 1, 10 do h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", h.s.sid, "1"), "WHISPER", "Ann-Realm") end
+    assertEqual(w:Count("song", { from = base, target = "Ann-Realm" }), 1, "one answer to the first")
+    w.t = w.t + 5
+    h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", h.s.sid, "1"), "WHISPER", "Ann-Realm")
+    assertEqual(w:Count("song", { from = base, target = "Ann-Realm" }), 2, "and one again later")
 end)

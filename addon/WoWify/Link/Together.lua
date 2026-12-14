@@ -43,9 +43,11 @@ local _, ns = ...
 -- SENDING. One queue per prefix with the game's budget (burst 10, one regained a
 -- second). Whispers do not use that budget (the game does not throttle them outside
 -- instances); at most 20 whispers go out in any second instead. Lower number first: sync, then song/people/queue,
--- then chat. A refused send stays queued; anything older than 10 s is dropped
--- except `ended` and `removed`; a newer sync/song/people/queue replaces an unsent
--- older one for the same target.
+-- then chat. A refused send stays queued and the rest of the queue goes on to other
+-- destinations; anything older than 10 s is dropped except `ended` and `removed`
+-- (which wait up to two minutes); a newer sync/song/people/queue replaces an unsent
+-- older one for the same target. A queue holds at most 600 entries, the oldest of
+-- the lowest class going first, and the host relays at most five chat lines a second.
 --
 -- Text that came from other players reaches the view with the game's escape
 -- character doubled, so it can never become a link or a colour.
@@ -90,6 +92,12 @@ local KEEPALIVE_EVERY = 60       -- a listener tells the host it is still there
 local LISTENER_SILENCE = 150     -- the host forgets a listener it has not heard from
 local WHISPER_LIMIT = 20         -- whispers sent in any one second
 local CHAT_BURST = 4
+local RELAY_PER_SECOND = 5       -- chat lines the host relays in all, in any second
+local MAX_QUEUED = 600           -- entries in one send queue
+local KEEP_LIMIT = 120           -- an ended/removed that cannot be sent for this long is given up
+local MAX_REMEMBERED = 200       -- names kept in each table keyed by remote names
+local RESEND_EVERY = 5           -- a spammed join brings the full state this often at most
+local HOLD_FOR = 60              -- seconds to wait for a player busy with something else
 
 local SYNC_KINDS = {
     invite = true, song = true, sync = true, people = true, queue = true, removed = true, ended = true,
@@ -249,11 +257,12 @@ local function Reset(self)
     self.peopleSig, self.queueSig, self.queueAt, self.queueSeen = nil, "", nil, ""
     self.forceSync = false
     self.lost = {}
-    self.rate, self.rx = {}, {}
+    self.rate, self.rx, self.relays = {}, {}, {}
     self.song, self.sync = nil, nil
     self.peopleView, self.queueView = {}, {}
     self.lastHostMsg, self.waiting = nil, false
     self.unavailable, self.tried, self.lastCmd, self.lastSeq = nil, nil, nil, -1
+    self.holding, self.holdSince = false, nil
     self.savedAt = 0
     self.joinedAt = nil
 end
@@ -294,6 +303,26 @@ local function ExpirePending(self)
     end
 end
 
+-- A list of remote names that keeps the newest MAX_REMEMBERED.
+local function AppendBounded(list, name)
+    list[#list + 1] = name
+    if #list > MAX_REMEMBERED then table.remove(list, 1) end
+end
+
+-- A table keyed by remote names, with the same bound; `self.order` says which is oldest.
+local function Remember(self, field, key, value)
+    local map, order = self[field], self.order[field]
+    self.counter = self.counter + 1
+    map[key], order[key] = value, self.counter
+    local count, oldest, oldestAt = 0, nil, nil
+    for k in pairs(map) do
+        count = count + 1
+        local at = order[k] or 0
+        if not oldestAt or at < oldestAt then oldest, oldestAt = k, at end
+    end
+    if count > MAX_REMEMBERED then map[oldest], order[oldest] = nil, nil end
+end
+
 local function IsBanned(self, name)
     for _, banned in ipairs(self.banned) do if Same(banned, name) then return true end end
     return false
@@ -331,6 +360,19 @@ local function Enqueue(self, prefix, kind, text, chatType, target)
     local q = self.q[prefix]
     q[#q + 1] = { prefix = prefix, kind = kind, text = text, chatType = chatType, target = target,
         prio = PRIORITY[kind] or 2, at = self.deps.now(), n = self.counter }
+    if #q > MAX_QUEUED then
+        -- Full: the oldest entry of the lowest class goes (chat, then lists, then sync).
+        local victim, worst = 1, 0
+        for i, e in ipairs(q) do
+            if e.prio > worst then victim, worst = i, e.prio end
+        end
+        self.lost[q[victim].kind] = true
+        table.remove(q, victim)
+    end
+end
+
+function Session:HasPending()
+    return #self.q[PREFIX_SYNC] > 0 or #self.q[PREFIX_CHAT] > 0
 end
 
 local function DropQueued(self, prefix, kind, chatType, target)
@@ -376,6 +418,11 @@ local function ToHost(self, kind, text)
     if text then QueueTo(self, kind, { text }, "WHISPER", self.host) end
 end
 
+local function ByPriority(a, b)
+    if a.prio ~= b.prio then return a.prio < b.prio end
+    return a.n < b.n
+end
+
 local function Pump(self)
     if self.pumping then return end
     self.pumping = true
@@ -389,32 +436,48 @@ local function Pump(self)
         if elapsed > 0 then bucket.tokens = math.min(BUDGET_BURST, bucket.tokens + elapsed) end
         bucket.at = t
         for i = #q, 1, -1 do
-            if t - q[i].at > STALE_AFTER and not KEEP_WHEN_STALE[q[i].kind] then
+            local e = q[i]
+            local age = t - e.at
+            if KEEP_WHEN_STALE[e.kind] then
+                if age > KEEP_LIMIT then table.remove(q, i) end
+            elseif age > STALE_AFTER then
                 -- A list or song that never went out is announced again by the host's next tick.
-                self.lost[q[i].kind] = true
+                self.lost[e.kind] = true
                 table.remove(q, i)
             end
         end
-        while #q > 0 do
-            local best
-            for _, e in ipairs(q) do
+        if #q > 0 then
+            -- One pass over the queue in sending order. An entry that is refused, or has no
+            -- budget, stays queued and shuts its destination for the rest of the pass, so the
+            -- order within one destination is kept and the other destinations go on.
+            local order = {}
+            for i, e in ipairs(q) do order[i] = e end
+            table.sort(order, ByPriority)
+            local shut, sent = {}, {}
+            for _, e in ipairs(order) do
                 local whisper = e.chatType == "WHISPER"
-                local allowed = whisper and #whispers < WHISPER_LIMIT or (not whisper and bucket.tokens >= 1)
-                if allowed and (not best or e.prio < best.prio or (e.prio == best.prio and e.n < best.n)) then
-                    best = e
+                local room = whisper and #whispers < WHISPER_LIMIT or (not whisper and bucket.tokens >= 1)
+                if not whisper and not room and #whispers >= WHISPER_LIMIT then break end
+                local dest = e.chatType .. SEP .. (e.target or "")
+                if not shut[dest] then
+                    if room and d.send(e.prefix, e.text, e.chatType, e.target) then
+                        sent[e] = true
+                        if whisper then
+                            whispers[#whispers + 1] = t
+                        else
+                            bucket.tokens = bucket.tokens - 1
+                        end
+                    else
+                        shut[dest] = true
+                    end
                 end
             end
-            if not best then break end
-            if not d.send(best.prefix, best.text, best.chatType, best.target) then break end
-            if best.chatType == "WHISPER" then
-                whispers[#whispers + 1] = t
-            else
-                bucket.tokens = bucket.tokens - 1
+            -- A send may have run other code that changed the queue: filter it as it is now.
+            local kept = {}
+            for _, e in ipairs(self.q[prefix]) do
+                if not sent[e] then kept[#kept + 1] = e end
             end
-            -- The send may have run other code that changed the queue: find the entry again.
-            for i, e in ipairs(q) do
-                if e == best then table.remove(q, i) break end
-            end
+            self.q[prefix] = kept
         end
     end
     self.pumping = false
@@ -625,6 +688,11 @@ local function HostChat(self, from, text)
     bucket.at = t
     self.rate[key] = bucket
     if bucket.tokens < 1 then return false, "rate" end
+    -- The host relays only so many lines in all, whoever sent them; the rest are dropped.
+    local relays = self.relays
+    while relays[1] and t - relays[1] >= 1 do table.remove(relays, 1) end
+    if #relays >= RELAY_PER_SECOND then return false, "rate" end
+    relays[#relays + 1] = t
     bucket.tokens = bucket.tokens - 1
     local who = Clean(from, NAME_MAX)
     if not IsMuted(self, from) then AddChat(self, who, text) end
@@ -665,7 +733,7 @@ local function RemovePerson(self, name, why)
     if not person then return false, "unknown" end
     table.remove(self.people, index)
     if why then
-        self.banned[#self.banned + 1] = person.name
+        AppendBounded(self.banned, person.name)
         QueueTo(self, "removed", { Make("removed", self.sid, why) }, "WHISPER", person.name)
     end
     PeopleSync(self, false)
@@ -691,18 +759,26 @@ function HOST_HANDLERS.join(self, f, sender)
     local _, person = FindPerson(self, name)
     -- A keep-alive from someone the host already has only says they are there.
     if person and keepAlive and person.canPlay == canPlay then return end
+    local t = self.deps.now()
     if person then
         person.canPlay = canPlay
+        if person.resent and t - person.resent < RESEND_EVERY then
+            -- Asked for the state a moment ago: only what the join itself changed is told.
+            PeopleSync(self, false)
+            Mark(self)
+            return
+        end
     else
         if #self.people >= Together.MAX_PEOPLE then
             QueueTo(self, "removed", { Make("removed", self.sid, "full") }, "WHISPER", sender)
             return
         end
         person = { name = name, role = "listener", canPlay = canPlay, byName = InvitedByName(self, name),
-            heard = self.deps.now() }
+            heard = t }
         self.people[#self.people + 1] = person
         Persist(self)
     end
+    person.resent = t
     SendState(self, person.name)
     PeopleSync(self, false)
     Mark(self)
@@ -758,14 +834,16 @@ local function Issue(self, name, a, b)
     local t = self.deps.now()
     if self.lastCmd and t - self.lastCmd < COMMAND_GAP then return false end
     self.lastCmd = t
-    self.deps.command(name, a, b)
+    -- A command the player's side refused (the companion link is down) was not an
+    -- attempt; it is tried again at the next gap. Nothing at all counts as accepted.
+    if self.deps.command(name, a, b) == false then return false end
     return true
 end
 
 -- Works out what the player should be doing to be where the host is, and does at
 -- most one thing. Run on every sync and every tick, so a correction that had to
 -- wait for the 3 second gap is recomputed from the situation as it is by then.
-local function Follow(self)
+local function FollowStep(self)
     if self.role ~= "listener" or self.waiting then return end
     local sync = self.sync
     if not sync or sync.trackId == "" then return end
@@ -789,6 +867,18 @@ local function Follow(self)
         return
     end
     if self.unavailable == sync.trackId then return end
+    -- A player that plays something with no track id (an advert, a local file) is left
+    -- alone for a while: its own state says nothing about whether the song can be played.
+    local busy = (p.trackId == nil or p.trackId == "") and p.playing
+    if not busy then
+        self.holdSince = nil
+    else
+        self.holdSince = self.holdSince or t
+        if t - self.holdSince < HOLD_FOR then
+            self.holding, self.tried = true, nil
+            return
+        end
+    end
     local tried = self.tried
     if tried and tried.trackId == sync.trackId then
         if t - tried.at >= UNAVAILABLE_AFTER then
@@ -801,6 +891,13 @@ local function Follow(self)
     if Issue(self, "playTrack", sync.trackId, hostPos) then
         self.tried = { trackId = sync.trackId, at = t }
     end
+end
+
+local function Follow(self)
+    local was = self.holding
+    self.holding = false
+    FollowStep(self)
+    if self.holding ~= was then Mark(self) end
 end
 
 -- Takes a list part; returns the whole list once every part of one generation is in.
@@ -860,7 +957,7 @@ function LISTENER_HANDLERS.sync(self, f)
     local old = self.sync
     if not old or old.trackId ~= trackId or old.playing ~= playing or self.control ~= control then Mark(self) end
     if old and old.trackId ~= trackId then
-        self.unavailable, self.tried = nil, nil
+        self.unavailable, self.tried, self.holdSince = nil, nil, nil
     end
     self.control = control
     self.sync = { trackId = trackId, pos = pos, playing = playing, st = st }
@@ -1010,7 +1107,7 @@ Public("Invite", function(self, kind, name)
     elseif kind == "player" then
         name = Clean(name, NAME_MAX)
         if name == "" or Same(name, self.deps.me()) then return false, "invalid" end
-        if not InvitedByName(self, name) then self.invited[#self.invited + 1] = name end
+        if not InvitedByName(self, name) then AppendBounded(self.invited, name) end
         local _, person = FindPerson(self, name)
         if person then person.byName = true end
         QueueTo(self, "invite", { text }, "WHISPER", name)
@@ -1102,7 +1199,7 @@ Public("Decline", function(self)
     local inv = self.pending
     if not inv then return false, "noInvite" end
     self.pending = nil
-    self.declined[Key(inv.host)] = self.deps.now()
+    Remember(self, "declined", Key(inv.host), self.deps.now())
     Mark(self)
     return true
 end)
@@ -1127,10 +1224,10 @@ end)
 Public("Mute", function(self, name, on)
     if type(name) ~= "string" or name == "" then return false, "invalid" end
     if on then
-        self.muted[Key(name)] = name
+        Remember(self, "muted", Key(name), name)
     else
         for key, muted in pairs(self.muted) do
-            if Same(muted, name) then self.muted[key] = nil end
+            if Same(muted, name) then self.muted[key], self.order.muted[key] = nil, nil end
         end
     end
     Mark(self)
@@ -1211,7 +1308,9 @@ function Session:View()
     if song then
         v.song = { trackId = song.trackId, title = Esc(song.title), artist = Esc(song.artist),
             duration = song.duration,
-            unavailable = role == "listener" and self.unavailable ~= nil and self.unavailable == song.trackId }
+            unavailable = role == "listener" and self.unavailable ~= nil
+                and self.unavailable == song.trackId,
+            holding = role == "listener" and self.holding }
     end
 
     for i, line in ipairs(self.chat) do v.chat[i] = { id = line.id, from = line.from, text = line.text } end
@@ -1237,7 +1336,7 @@ local function ResumeHost(self, saved)
     for _, key in ipairs({ "banned", "invited" }) do
         if type(saved[key]) == "table" then
             for _, name in ipairs(saved[key]) do
-                if type(name) == "string" then self[key][#self[key] + 1] = Clean(name, NAME_MAX) end
+                if type(name) == "string" then AppendBounded(self[key], Clean(name, NAME_MAX)) end
             end
         end
     end
@@ -1264,7 +1363,7 @@ function Together.New(deps, saved)
         bucket = { [PREFIX_SYNC] = { tokens = BUDGET_BURST, at = deps.now() },
             [PREFIX_CHAT] = { tokens = BUDGET_BURST, at = deps.now() } },
         counter = 0, seq = 0, dirty = false, pumping = false, whispers = {},
-        pending = nil, declined = {}, muted = {}, chat = {}, chatSeq = 0, endReason = nil,
+        pending = nil, declined = {}, muted = {}, order = { declined = {}, muted = {} }, chat = {}, chatSeq = 0, endReason = nil,
     }, Session)
     Reset(self)
     if saved ~= nil then

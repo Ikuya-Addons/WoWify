@@ -165,7 +165,7 @@ function TogetherWire.NewReporter()
     local r = { role = "none", lastChat = 0 }
 
     local function Forget()
-        r.known, r.seeded, r.waiting, r.unavailable = {}, false, false, false
+        r.known, r.seeded, r.waiting, r.unavailable, r.holding = {}, false, false, false, false
     end
     Forget()
 
@@ -219,6 +219,9 @@ function TogetherWire.NewReporter()
         local unavailable = view.song ~= nil and view.song.unavailable == true
         if unavailable and not self.unavailable then out[#out + 1] = L.WOWIFY_TOGETHER_UNAVAILABLE end
         self.unavailable = unavailable
+        local holding = view.song ~= nil and view.song.holding == true
+        if holding and not self.holding then out[#out + 1] = L.WOWIFY_TOGETHER_HOLDING end
+        self.holding = holding
         return out
     end
 
@@ -339,16 +342,30 @@ end
 -- ---------------------------------------------------------------------------
 -- Keeping everything in step with the session.
 
-local function Refresh(view)
-    local active = view.role ~= "none" or view.invite ~= nil
+-- Whether the half-second tick is needed: a session, an invite waiting, or messages
+-- still queued (the last ones of a session that just ended). Pure.
+function TogetherWire.WantsTicker(view, pending)
+    return view.role ~= "none" or view.invite ~= nil or pending == true
+end
+
+local function SyncTicker(view)
+    local active = TogetherWire.WantsTicker(view, session ~= nil and session:HasPending())
     if active and not ticker then
         ticker = C_Timer.NewTicker(TICK_SECONDS, function()
-            if session then session:Tick() end
+            if not session then return end
+            session:Tick()
+            -- Looked at after every tick, not only when the view changed: the queue
+            -- empties without any change to the view.
+            if session then SyncTicker(session:View()) end
         end)
     elseif not active and ticker then
         ticker:Cancel()
         ticker = nil
     end
+end
+
+local function Refresh(view)
+    SyncTicker(view)
 
     for _, line in ipairs(reporter:Update(view)) do Say(line) end
 
