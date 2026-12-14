@@ -29,8 +29,22 @@ local _, ns = ...
 --
 -- One request is asked at a time and an answer is used only when it is the one
 -- asked for (kind, item, offset) and its rows start exactly where the loaded
--- ones end. A revision that has moved on (the answer's, or the one State now
--- announces) drops everything and the index is asked for again from offset 0.
+-- ones end.
+--
+-- A REVISION THAT MOVES ON (the answer's, or the one State now announces)
+-- drops the index and everything fetched ahead, and the index is asked for
+-- again from offset 0. A list that is open is not thrown away with it: its
+-- identity (kind, name, sub; the addon has no addresses) is remembered and its
+-- rows stay on screen while the new index is read. When a row with that
+-- identity turns up, the list is re-opened at that row's index, flagged
+-- `stale`, and its songs are fetched again from the top into `fresh`. They
+-- replace the old rows once there are as many (so the scroll position holds,
+-- `viewKey` keeping the pane's view key) or at once when the total changed.
+-- Only when the list is gone from the new index does the view return to it.
+--
+-- NONE means the companion has no library for the moment (the extension has
+-- just reconnected). It is asked again shortly, and given up as a reset only
+-- after NONE_GRACE_SECONDS of nothing but such answers.
 
 ns.Link = ns.Link or {}
 local Library = {}
@@ -66,6 +80,13 @@ local warm = {}          -- item -> { rows, total } fetched ahead, or { failed =
 local warmOrder = {}     -- items in `warm`, oldest first
 local warmRetryAt        -- do not ask for a hovered list before this time
 
+local NONE_GRACE_SECONDS = 8 -- how long "no library yet" answers are waited out
+local NONE_RETRY_SECONDS = 1 -- and how often they are asked again
+local noneSince -- when the first of the current run of "none" answers came
+
+local rebuild -- { kind, name, sub }: the open list, while it is looked for in a new index
+local fresh   -- songs of a re-opened list fetched again, shown once there are enough
+
 local TRACK_ID_SECONDS = 20 -- a song id not answered by then is given up
 local trackReq       -- the song id wanted: { item, offset, callback, at }
 
@@ -92,10 +113,35 @@ local function Drop()
     asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
     coverAskedAt, lastWasCover = nil, false
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
+    noneSince, rebuild, fresh = nil, nil, nil
     local state = ns.State.Get()
     if state.library ~= nil or state.openList ~= nil then
         ns.State.Set({ library = ns.State.CLEAR, openList = ns.State.CLEAR })
     end
+end
+
+-- The library moved on to another revision. Without an open list this is a
+-- Drop. With one, the index and everything fetched ahead go, and the open
+-- list stays on screen while it is looked for in the new index.
+local function Rebase()
+    local open = ns.State.Get().openList
+    if not open then
+        Drop()
+        return
+    end
+    FinishTrackID(nil)
+    asked, retryAt, indexStatus = nil, nil, nil
+    coverAskedAt, lastWasCover = nil, false
+    hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
+    noneSince, fresh = nil, nil
+    rebuild = { kind = open.kind, name = open.name, sub = open.sub }
+    if ns.State.Get().library ~= nil then ns.State.Set({ library = ns.State.CLEAR }) end
+end
+
+-- The search for the open list ended without finding it: back to the index.
+local function GiveUpRebuild()
+    rebuild, fresh = nil, nil
+    if ns.State.Get().openList ~= nil then ns.State.Set({ openList = ns.State.CLEAR }) end
 end
 
 function Library.Reset()
@@ -152,7 +198,7 @@ end
 -- `preload` allows index pages while the tab is hidden.
 function Library.NextRequest(now, state, tabVisible, busy, preload)
     local library = state.library
-    if library and library.rev ~= state.libraryRev then Drop() library = nil end
+    if library and library.rev ~= state.libraryRev then Rebase() library = nil end
     if busy or state.libraryRev == 0 then return nil end
     if retryAt and now < retryAt then return nil end
     if trackReq then
@@ -170,8 +216,16 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
             offset = library and #library.rows or 0 }
     end
     local P, rev, open = Protocol(), state.libraryRev, state.openList
+    if rebuild then
+        -- The open list is being looked for in the new index.
+        if indexStatus == "failed" then return nil end
+        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = library and #library.rows or 0 }
+    end
     if open then
         if open.status == "failed" then return nil end
+        if open.stale then
+            return { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = fresh and #fresh or 0 }
+        end
         local loaded = #open.rows
         -- An answered empty list (status "ok", no rows) is not asked again.
         if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
@@ -257,6 +311,38 @@ local function ApplyCovers(list, library)
     end
 end
 
+-- A page that failed: the index is marked failed, a list is shown as failed.
+-- A re-opened list drops its old rows: they are for a library that is gone.
+local function FailPage(isIndex)
+    if isIndex then
+        indexStatus = "failed"
+        if rebuild then GiveUpRebuild() end
+    elseif ns.State.Get().openList.stale then
+        fresh = nil
+        PatchOpen({ rows = {}, stale = false, status = "failed", viewKey = false })
+    else
+        PatchOpen({ status = "failed" })
+    end
+end
+
+-- Looks for the open list in the index rows loaded so far. Found: it is
+-- re-opened at its new row, to have its songs fetched again while the old rows
+-- stay shown. Not found and the index complete: back to the index.
+local function FindOpenList(rows, total)
+    local want = rebuild
+    for i = 1, #rows do
+        local row = rows[i]
+        if row.kind == want.kind and row.name == want.name and row.sub == want.sub then
+            local old = ns.State.Get().openList
+            rebuild, fresh = nil, {}
+            PatchOpen({ item = i - 1, stale = true, viewKey = old.viewKey or old.item,
+                status = old.status == "failed" and "loading" or old.status })
+            return
+        end
+    end
+    if #rows >= total then GiveUpRebuild() end
+end
+
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
 -- answer was used, false and a reason when it was ignored.
 function Library.Apply(list)
@@ -272,11 +358,26 @@ function Library.Apply(list)
     if list.kind == P.LIST_COVERS and list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then
         return true
     end
-    if list.status == P.LIST_STALE or list.status == P.LIST_NONE then
-        Drop()
+    if list.status == P.LIST_NONE then
+        -- No library for the moment, as right after the extension reconnected:
+        -- ask again shortly, and only after a while take it for gone.
+        local now = GetTime()
+        noneSince = noneSince or now
+        if now - noneSince < NONE_GRACE_SECONDS then
+            retryAt = now + NONE_RETRY_SECONDS
+            -- Whoever waits for a song id is not kept waiting for it.
+            if list.kind == P.LIST_TRACK_ID then FinishTrackID(nil) end
+        else
+            Drop()
+        end
+        return true
+    end
+    noneSince = nil
+    if list.status == P.LIST_STALE then
+        Rebase()
         -- A stale answer names the revision to ask with next; waiting for the
         -- next state to bring it would spend requests on the old one.
-        if list.status == P.LIST_STALE and list.rev ~= 0 and list.rev ~= ns.State.Get().libraryRev then
+        if list.rev ~= 0 and list.rev ~= ns.State.Get().libraryRev then
             ns.State.Set({ libraryRev = list.rev })
         end
         return true
@@ -290,7 +391,7 @@ function Library.Apply(list)
         if list.status == P.LIST_LOADING then
             retryAt = GetTime() + RETRY_SECONDS
         elseif list.status == P.LIST_OK and list.rev ~= state.libraryRev then
-            Drop()
+            Rebase()
         else
             FinishTrackID(list.status == P.LIST_OK and list.rows[1] or nil)
         end
@@ -302,7 +403,7 @@ function Library.Apply(list)
         local library = state.library
         if not library then return false, "no index to put covers on" end
         if list.rev ~= state.libraryRev or library.rev ~= list.rev then
-            Drop()
+            Rebase()
         else
             ApplyCovers(list, library)
         end
@@ -316,7 +417,7 @@ function Library.Apply(list)
         elseif list.status == P.LIST_FAILED or #list.rows == 0 and list.total > 0 then
             KeepWarm(list.item, { failed = true })
         elseif list.rev ~= state.libraryRev then
-            Drop()
+            Rebase()
         else
             KeepWarm(list.item, { rows = list.rows, total = list.total })
         end
@@ -326,26 +427,32 @@ function Library.Apply(list)
         return false, "list no longer open"
     end
     if list.status == P.LIST_FAILED then
-        if isIndex then indexStatus = "failed" else PatchOpen({ status = "failed" }) end
+        FailPage(isIndex)
         return true
     end
     if list.status == P.LIST_LOADING then
         retryAt = GetTime() + RETRY_SECONDS
-        if isIndex then indexStatus = "loading" else PatchOpen({ status = "loading" }) end
+        if isIndex then
+            indexStatus = "loading"
+        elseif not open.stale then
+            -- A re-opened list keeps showing its old rows meanwhile.
+            PatchOpen({ status = "loading" })
+        end
         return true
     end
     -- LIST_OK
     if list.rev ~= state.libraryRev or (state.library and state.library.rev ~= list.rev) then
-        Drop()
+        Rebase()
         return true
     end
-    local held = isIndex and (state.library and state.library.rows or {}) or open.rows
+    local held = isIndex and (state.library and state.library.rows or {})
+        or (open.stale and fresh or open.rows)
     if list.offset ~= #held then return false, "rows do not follow the loaded ones" end
     retryAt = nil
     -- No rows although more were promised: asking again would get the same
     -- answer, so this is a failure, not a page.
     if #list.rows == 0 and list.offset < list.total then
-        if isIndex then indexStatus = "failed" else PatchOpen({ status = "failed" }) end
+        FailPage(isIndex)
         return true
     end
     local rows = Appended(held, list.rows)
@@ -363,6 +470,16 @@ function Library.Apply(list)
         end
         indexStatus = "ok"
         ns.State.Set({ library = { rev = list.rev, total = list.total, rows = rows } })
+        if rebuild then FindOpenList(rows, list.total) end
+    elseif open.stale then
+        fresh = rows
+        if list.total ~= open.total or #rows >= #open.rows or #rows >= list.total then
+            -- Enough to stand in for the old rows. The pane keeps its scroll
+            -- only when the list is the same length as before.
+            PatchOpen({ rows = rows, total = list.total, status = "ok", stale = false,
+                viewKey = list.total == open.total and open.viewKey or false })
+            fresh = nil
+        end
     else
         PatchOpen({ rows = rows, total = list.total, status = "ok" })
     end
@@ -398,17 +515,19 @@ function Library.Open(item)
     if not row then return false, "no such row" end
     retryAt, lastVisible = nil, 0
     local open = state.openList
-    if open and open.item == item then
+    if open and open.item == item and not rebuild then
         if open.status == "failed" then PatchOpen({ status = "loading" }) end
         return true
     end
     local ahead = warm[item]
     if ahead and ahead.rows then
-        ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind,
+        rebuild, fresh = nil, nil
+        ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
             total = ahead.total, rows = ahead.rows, status = "ok" } })
         return true
     end
-    ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind,
+    rebuild, fresh = nil, nil
+    ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
         total = row.count or 0, rows = {}, status = "loading" } })
     return true
 end
@@ -416,6 +535,7 @@ end
 -- Back to the index, which is tried again if it had failed.
 function Library.Back()
     retryAt, lastVisible = nil, 0
+    rebuild, fresh = nil, nil
     if indexStatus == "failed" then indexStatus = nil end
     if ns.State.Get().openList ~= nil then ns.State.Set({ openList = ns.State.CLEAR }) end
 end

@@ -527,7 +527,9 @@ end
 
 local function GetViewKey()
     local open = ns.State.Get().openList
-    return open and open.item or "index"
+    -- A list re-opened at another row after a library change keeps its key, so the
+    -- pane keeps its scroll position.
+    return open and (open.viewKey or open.item) or "index"
 end
 
 local function BuildHeaderStrip(strip)
