@@ -291,6 +291,76 @@ local function IsRowClickable(data)
     return data ~= nil and (data.type == "index" or data.type == "track")
 end
 
+-- ----------------------------------------------------------------------------
+-- Picking a song for a Listen Along session (Browser.Pick). The window then shows
+-- a banner with a Cancel button, and a song row does not play: it shows two small
+-- buttons, Play now and Add to queue, and asks the session to do that instead.
+-- ----------------------------------------------------------------------------
+
+-- Browser.RowAction(data, picking) -> "open" | "play" | "choose" | nil
+--
+-- What a click on a display row does: a library row opens its list (also while
+-- picking), a song plays, or while picking is chosen from through its two buttons.
+function Browser.RowAction(data, picking)
+    if type(data) ~= "table" then
+        return nil
+    end
+    if data.type == "index" then
+        return "open"
+    end
+    if data.type == "track" then
+        return picking and "choose" or "play"
+    end
+    return nil
+end
+
+-- A list's Play button is not offered while picking: it would play on this
+-- player, which follows the host.
+function Browser.ShowPlayButton(picking)
+    return not picking
+end
+
+-- Browser.PickZone(fromRight, playWidth, queueWidth, gap) -> "queue" | "play" | nil
+--
+-- Which of a pick row's two buttons a click landed on. `fromRight` is the click's
+-- distance left of the buttons' right edge; Add to queue is the rightmost, Play
+-- now sits `gap` to its left.
+function Browser.PickZone(fromRight, playWidth, queueWidth, gap)
+    if type(fromRight) ~= "number" or fromRight < 0 then
+        return nil
+    end
+    if fromRight <= queueWidth then
+        return "queue"
+    end
+    if fromRight >= queueWidth + gap and fromRight <= queueWidth + gap + playWidth then
+        return "play"
+    end
+    return nil
+end
+
+-- Browser.PickOutcome(mode, ok, why, cantShare) -> the banner's sentence
+--
+-- After a song was chosen: that it cannot be shared (no id could be had for it),
+-- the session's reason for refusing, or a short confirmation.
+function Browser.PickOutcome(mode, ok, why, cantShare)
+    if cantShare then
+        return ns.L.WOWIFY_PICK_CANT_SHARE
+    end
+    if ok then
+        return mode == "now" and ns.L.WOWIFY_PICK_PLAYING or ns.L.WOWIFY_PICK_ADDED
+    end
+    local wire = ns.Link and ns.Link.TogetherWire
+    if wire and wire.ReasonText then
+        return wire.ReasonText(why)
+    end
+    return ns.L.WOWIFY_PICK_CANT_SHARE
+end
+
+-- The window's width, for the Listen Along window to leave room for it.
+function Browser.WindowWidth()
+    return WINDOW_WIDTH
+end
+
 -- ============================================================================
 -- Data and actions behind the list
 -- ============================================================================
@@ -351,14 +421,66 @@ local function MayPlayHere()
     return not (player and player.TogetherRoute and player.TogetherRoute(together, "PlayList") == "blocked")
 end
 
-local function OnRowClick(data)
-    if not IsRowClickable(data) then
+-- The pick-a-song mode while it is on: { onPicked, seq }, else nil. `status` is
+-- what the banner says instead of its invitation for a few seconds.
+local pick, pickStatus, pickStatusSeq
+local PICK_STATUS_SECONDS = 4
+local PICK_CHIP_GAP = 6
+local PICK_CHIP_PADDING = 8 -- on each side of a pick button's text
+local PICK_CHIP_HEIGHT = 18
+local PICK_BANNER_HEIGHT = 28
+
+local SetPickStatus -- below, with the banner
+
+-- Which of the row's two buttons the pointer is on, from where the row put them.
+local function PickZoneUnderCursor(button)
+    local cursor = _G.GetCursorPosition
+    local right = button:GetRight()
+    local scale = button:GetEffectiveScale()
+    if type(cursor) ~= "function" or type(right) ~= "number" or type(scale) ~= "number" or scale <= 0 then
+        return nil
+    end
+    local x = cursor()
+    return Browser.PickZone(right - ROW_PADDING - x / scale, button.pickPlayWidth or 0,
+        button.pickQueueWidth or 0, PICK_CHIP_GAP)
+end
+
+-- Asks the session for the song of a pick row. The song's id is not in the row,
+-- so it is asked for first; the session decides whether the request is allowed.
+local function ChooseSong(button, data)
+    local zone = pick and PickZoneUnderCursor(button)
+    local open = ns.State.Get().openList
+    if not (zone and open) then
         return
     end
-    if data.type == "index" then
+    local mode = zone == "play" and "now" or "queue"
+    local current = pick
+    current.seq = current.seq + 1
+    local mine = current.seq
+    -- Titles come with the escape character doubled; the session doubles it again.
+    local title = (data.title or ""):gsub("||", "|")
+    local artist = (data.artist or ""):gsub("||", "|")
+    ns.Link.Library.TrackID(open.item, data.track, function(id)
+        if pick ~= current or current.seq ~= mine then
+            return
+        end
+        if not id then
+            SetPickStatus(Browser.PickOutcome(mode, nil, nil, true))
+            return
+        end
+        local ok, why = current.onPicked(id, title, artist, mode)
+        SetPickStatus(Browser.PickOutcome(mode, ok, why))
+    end)
+end
+
+local function OnRowClick(data, _, button)
+    local action = Browser.RowAction(data, pick ~= nil)
+    if action == "open" then
         ns.Link.Library.Open(data.item)
         ns.Link.Session.Poke() -- ask for its songs now, not on the link's next tick
-    else
+    elseif action == "choose" then
+        ChooseSong(button, data)
+    elseif action == "play" then
         local open = ns.State.Get().openList
         if open and MayPlayHere() then
             ns.Link.Controls.PlayList(open.item, data.track)
@@ -418,22 +540,28 @@ end
 
 -- Sizes the Play button from its text. Measured again only when the text or
 -- the font changes, not on every refresh.
-local function FitPlayButton(strip)
+-- Browser.FitButton(button, text) sizes a text button (an icon button whose glyph
+-- is its label) from `text`. Also used by the Listen Along window.
+function Browser.FitButton(button, text)
     local theme = ns.Themes.Current()
-    local text = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY
     local key = text .. ":" .. theme.fontFace .. ":" .. theme.fontSizeBody
-    if strip.playKey == key then
+    if button.fitKey == key then
         return
     end
-    strip.playKey = key
-    local glyph = strip.Play.Glyph
+    button.fitKey = key
+    local glyph = button.Glyph
     glyph:SetFont(theme.fontFace, theme.fontSizeBody, "")
     glyph:SetText(text)
-    strip.Play:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
+    button:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
+end
+
+local function FitPlayButton(strip)
+    Browser.FitButton(strip.Play, ns.L.WOWIFY_PANE_PLAYLISTS_PLAY)
 end
 
 local function UpdateHeaderStrip(strip)
     FitPlayButton(strip)
+    strip.Play:SetShown(Browser.ShowPlayButton(pick ~= nil))
     local open = ns.State.Get().openList
     local name = open and open.name or ""
     -- Cut to the label's width, with the full name in its tooltip. The width is
@@ -540,11 +668,65 @@ local function StringWidth(fontString)
     return type(width) == "number" and width or 0
 end
 
+-- The two buttons of a pick row, drawn on the row itself (a background and a text
+-- each) so they are hidden with the row's other regions when another list takes
+-- the button; a click is placed by Browser.PickZone.
+local function EnsurePickChips(button)
+    if button.BrowserChipPlay then
+        return
+    end
+    local theme = ns.Themes.Current()
+    local function Make()
+        local chip = { Bg = button:CreateTexture(nil, "ARTWORK") }
+        chip.Text = button:CreateFontString(nil, "OVERLAY")
+        chip.Text:SetFont(theme.fontFace, theme.fontSizeSmall, "") -- a font before any text
+        return chip
+    end
+    button.BrowserChipPlay = Make()
+    button.BrowserChipQueue = Make()
+end
+
+local function HidePickChips(button)
+    if button.BrowserChipPlay then
+        for _, chip in ipairs({ button.BrowserChipPlay, button.BrowserChipQueue }) do
+            chip.Bg:Hide()
+            chip.Text:Hide()
+        end
+    end
+end
+
+-- Places and shows the two buttons; returns the width they take from the right.
+local function ShowPickChips(button, theme)
+    EnsurePickChips(button)
+    local function Place(chip, text)
+        chip.Text:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+        SetColor(chip.Text, theme.textAccent)
+        chip.Text:SetText(text)
+        local width = math.ceil(ns.Widgets.NaturalTextWidth(chip.Text)) + 2 * PICK_CHIP_PADDING
+        local fill = theme.buttonBg.from
+        chip.Bg:SetColorTexture(fill.r, fill.g, fill.b, fill.a)
+        chip.Bg:SetSize(width, PICK_CHIP_HEIGHT)
+        chip.Bg:ClearAllPoints()
+        chip.Text:ClearAllPoints()
+        chip.Text:SetPoint("CENTER", chip.Bg, "CENTER", 0, 0)
+        chip.Bg:Show()
+        chip.Text:Show()
+        return width, chip.Bg
+    end
+    local queueWidth, queueBg = Place(button.BrowserChipQueue, ns.L.WOWIFY_PICK_ADD_QUEUE)
+    queueBg:SetPoint("RIGHT", button, "RIGHT", -ROW_PADDING, 0)
+    local playWidth, playBg = Place(button.BrowserChipPlay, ns.L.WOWIFY_PICK_PLAY_NOW)
+    playBg:SetPoint("RIGHT", queueBg, "LEFT", -PICK_CHIP_GAP, 0)
+    button.pickPlayWidth, button.pickQueueWidth = playWidth, queueWidth
+    return queueWidth + PICK_CHIP_GAP + playWidth
+end
+
 local function RenderRow(button, data)
     EnsureRowTexts(button)
     local theme = ns.Themes.Current()
     local texts = Browser.RowTexts(data)
     local top, bottom, right = button.BrowserTop, button.BrowserBottom, button.BrowserRight
+    HidePickChips(button) -- shown again below for a song row while picking
 
     top:SetFont(theme.fontFace, texts.role == "heading" and theme.fontSizeSmall or theme.fontSizeBody, "")
     if texts.role == "heading" then
@@ -563,7 +745,11 @@ local function RenderRow(button, data)
         SetColor(bottom, theme.textMuted)
         bottom:SetText(texts.bottom)
         bottom:Show()
-        if texts.right ~= "" then
+        if pick ~= nil and type(data) == "table" and data.type == "track" then
+            -- Picking: the song's length gives way to the two buttons.
+            right:Hide()
+            reserve = ShowPickChips(button, theme) + ROW_TEXT_GAP
+        elseif texts.right ~= "" then
             right:SetFont(theme.fontFace, theme.fontSizeSmall, "")
             SetColor(right, theme.textMuted)
             right:SetText(texts.right)
@@ -620,6 +806,7 @@ end
 -- ============================================================================
 
 local window, body, list, windowHeader
+local banner, bannerText, bannerCancel -- the pick-a-song banner above the list
 local side, edge = "RIGHT", "TOP" -- where the window sits now, kept for re-anchoring
 
 local function Host()
@@ -741,6 +928,78 @@ local function RefreshPlayerTabs()
     end
 end
 
+-- The banner's sentence: the status of the last choice, else the invitation.
+local function UpdateBanner()
+    if not banner then
+        return
+    end
+    local text = pickStatus or ns.L.WOWIFY_PICK_BANNER
+    local width = bannerText:GetWidth()
+    if type(width) == "number" and width > 0 then
+        bannerText:SetTextTruncated(text)
+    else
+        bannerText:SetText(text)
+    end
+end
+
+-- Puts the list under the banner while picking, else at the top.
+local function LayoutList()
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", body, "TOPLEFT", 0,
+        pick and -(PICK_BANNER_HEIGHT + ns.Themes.Current().spacing) or 0)
+    list:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+end
+
+-- Shows or hides everything pick mode adds, and repaints the rows (their
+-- buttons and the list's Play button change with it).
+local function ApplyPick()
+    if not window then
+        return
+    end
+    pickStatus = nil
+    banner:SetShown(pick ~= nil)
+    if pick then
+        Browser.FitButton(bannerCancel, ns.L.WOWIFY_PICK_CANCEL)
+    end
+    LayoutList()
+    UpdateBanner()
+    list:Refresh(true)
+end
+
+-- Says `text` on the banner for a few seconds.
+SetPickStatus = function(text)
+    if not (pick and banner) then
+        return
+    end
+    pickStatus = text
+    pickStatusSeq = (pickStatusSeq or 0) + 1
+    local mine = pickStatusSeq
+    UpdateBanner()
+    C_Timer.After(PICK_STATUS_SECONDS, function()
+        if pickStatusSeq == mine and pickStatus then
+            pickStatus = nil
+            UpdateBanner()
+        end
+    end)
+end
+
+local function BuildBanner()
+    banner = CreateFrame("Frame", nil, body)
+    banner:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+    banner:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, 0)
+    banner:SetHeight(PICK_BANNER_HEIGHT)
+    banner:Hide()
+    bannerCancel = ns.Widgets.CreateIconButton(banner, {
+        icon = { glyph = ns.L.WOWIFY_PICK_CANCEL },
+        onClick = function() Browser.CancelPick() end,
+    })
+    bannerCancel:SetPoint("RIGHT", banner, "RIGHT", 0, 0)
+    bannerText = ns.Widgets.CreateLabel(banner, "body")
+    bannerText:SetPoint("LEFT", banner, "LEFT", 0, 0)
+    bannerText:SetPoint("RIGHT", bannerCancel, "LEFT", -HEADER_STRIP_GAP, 0)
+    bannerText:SetHeight(PICK_BANNER_HEIGHT)
+end
+
 local function EnsureBuilt()
     if window then
         return true
@@ -796,8 +1055,8 @@ local function EnsureBuilt()
             isShown = DetailShown,
         },
     })
-    list:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
-    list:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    BuildBanner()
+    LayoutList()
 
     -- The tab lights while the window is open; the side is chosen afresh each
     -- time the window appears (the player may have moved while it was away).
@@ -805,8 +1064,39 @@ local function EnsureBuilt()
         Browser.Reposition()
         RefreshPlayerTabs()
     end)
-    window:HookScript("OnHide", RefreshPlayerTabs)
+    -- Closing the window ends pick mode: the invitation is not left waiting.
+    window:HookScript("OnHide", function()
+        RefreshPlayerTabs()
+        Browser.CancelPick()
+    end)
     return true
+end
+
+-- Browser.Pick(onPicked) opens the window in pick-a-song mode: a banner with a
+-- Cancel button, and a song row offers Play now and Add to queue instead of
+-- playing. When one is chosen the song's id is looked up and
+-- onPicked(trackId, title, artist, "now" | "queue") is called; it returns
+-- ok, why (the session's Request), which the banner reports. Pick mode stays on
+-- until Browser.CancelPick, the window closing or the session ending. False when
+-- the window cannot be opened.
+function Browser.Pick(onPicked)
+    if type(onPicked) ~= "function" or not Browser.Show() then
+        return false
+    end
+    pick = { onPicked = onPicked, seq = 0 }
+    ApplyPick()
+    return true
+end
+
+function Browser.CancelPick()
+    if pick then
+        pick = nil
+        ApplyPick()
+    end
+end
+
+function Browser.IsPicking()
+    return pick ~= nil
 end
 
 -- Called by the player when its Lock setting changes: a locked player also

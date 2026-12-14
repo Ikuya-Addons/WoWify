@@ -289,7 +289,7 @@ end
 --                `renderRow` must set every piece of content it owns every
 --                time -- this file never assumes a reused button still
 --                shows the right thing from a previous bind.
---   onClick(data, index)  called only when the row is clicked. `data`/
+--   onClick(data, index, button)  called only when the row is clicked. `data`/
 --                `index` are read fresh off the row's OWN current
 --                GetElementData() at click time, never a closed-over
 --                value from when the row was bound -- the ScrollBox's
@@ -425,7 +425,7 @@ function List.Create(parent, opts)
                 -- the live binding (the ScrollBox's own warning).
                 if onClick then
                     local bound = self:GetElementData()
-                    onClick(bound.data, bound.index)
+                    onClick(bound.data, bound.index, self)
                 end
             end)
         end
