@@ -439,6 +439,19 @@ local function QueueTabVisible()
     return player ~= nil and player.IsQueueTabVisible ~= nil and player.IsQueueTabVisible() == true
 end
 
+-- Is this player hosting a Listen Along session? That module loads after this
+-- one, so it is looked up when asked, and may be missing.
+local function IsHosting()
+    local wire = ns.Link.TogetherWire
+    return wire ~= nil and wire.IsHosting ~= nil and wire.IsHosting() == true
+end
+
+-- Whether the queue is wanted at all: the Queue tab shows it, or the host's
+-- session announces it as "Up next".
+function Session.QueueWanted()
+    return QueueTabVisible() or IsHosting()
+end
+
 local function RequestQueue(now)
     if not RequestOfKind(ns.Link.Protocol.MSG_QUEUE_REQUEST) then return false end
     -- nextHeartbeatAt is left alone: a heartbeat that falls due while this
@@ -477,6 +490,28 @@ local function RequestList(now, state)
     return true
 end
 
+-- Takes back the commands of `kind` (see `supersedes` below) that have not
+-- reached the strip, with their follow-up requests, and stops repeating the one
+-- on the strip. A frame already shown was seen by the companion and stands.
+function Session.Withdraw(kind)
+    if kind == nil then return end
+    if showing and showing.command and showing.command.kind == kind then
+        showing.command.left = 0
+    end
+    local kept, i = {}, 1
+    while i <= #queue do
+        local item = queue[i]
+        if item.command and item.command.kind == kind then
+            local after = queue[i + 1]
+            if after and after.ask then i = i + 1 end -- its follow-up request goes with it
+        else
+            kept[#kept + 1] = item
+        end
+        i = i + 1
+    end
+    queue = kept
+end
+
 -- Sends a command and repeats it until one of `watchKeys` (State fields) is
 -- seen to change, or COMMAND_REPEATS repeats have been spent. A request follows
 -- every showing so the effect can come back. Returns true, or false and a reason.
@@ -497,23 +532,7 @@ function Session.Command(payload, watchKeys, supersedes)
     -- shown once more (the companion drops the repeat by its sequence) and no
     -- further.
     local command = { left = (watchKeys and #watchKeys == 0) and 1 or COMMAND_REPEATS, kind = supersedes }
-    if supersedes ~= nil then
-        if showing and showing.command and showing.command.kind == supersedes then
-            showing.command.left = 0
-        end
-        local kept, i = {}, 1
-        while i <= #queue do
-            local item = queue[i]
-            if item.command and item.command.kind == supersedes then
-                local after = queue[i + 1]
-                if after and after.ask then i = i + 1 end -- its follow-up request goes with it
-            else
-                kept[#kept + 1] = item
-            end
-            i = i + 1
-        end
-        queue = kept
-    end
+    if supersedes ~= nil then Session.Withdraw(supersedes) end
     local appliedAtSend = appliedCount
     local function done()
         -- Only an answer to a request shown AFTER the command's frame first
@@ -660,7 +679,7 @@ AskNext = function(now, state)
         if Session.Request() then lastEndRequestAt = now end
     elseif now >= nextHeartbeatAt then
         Session.Request()
-    elseif Session.ShouldRequestQueue(now, state, QueueTabVisible(), lastQueueAskAt,
+    elseif Session.ShouldRequestQueue(now, state, Session.QueueWanted(), lastQueueAskAt,
         HasQueuedRequest() or ns.Link.Reader.HasPending()) then
         RequestQueue(now)
     else

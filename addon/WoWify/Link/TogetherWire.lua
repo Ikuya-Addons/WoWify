@@ -35,7 +35,7 @@ local reporter
 local wlog = nil        -- the Together window's lines, see NewLog
 local playerState   -- what the player UI reads, nil unless listening
 local playerKey = ""
-local promptFrame, promptText, promptShownFor, promptHiding
+local promptFrame, promptText, promptShownFor
 
 local function Together() return ns.Link.Together end
 
@@ -71,6 +71,12 @@ end
 
 local function Me()
     return TogetherWire.NormalizeName(UnitName and UnitName("player") or "")
+end
+
+-- Whether `name` (as a session line spells it) is this player.
+function TogetherWire.IsMe(name)
+    local me = Me()
+    return me ~= "" and type(name) == "string" and name:lower() == me:lower()
 end
 
 -- ---------------------------------------------------------------------------
@@ -136,14 +142,18 @@ local function Queue()
 end
 
 -- What the session asks of the player's own music, by its command names.
+-- The kinds the session's own play and seek commands carry, so that leaving can
+-- take back the ones the link has not shown yet (Session.Withdraw).
+local KIND_PLAY, KIND_SEEK = "together-play", "together-seek"
+
 local COMMANDS = {
-    playTrack = function(c, a, b) return c.PlayTrack(a, b) end,
+    playTrack = function(c, a, b) return c.PlayTrack(a, b, KIND_PLAY) end,
     queueTrack = function(c, a) return c.QueueTrack(a) end,
     pause = function(c) return c.Pause() end,
     resume = function(c) return c.Play() end,
     next = function(c) return c.Next() end,
     previous = function(c) return c.Prev() end,
-    seek = function(c, a) return c.Seek(a) end,
+    seek = function(c, a) return c.Seek(a, KIND_SEEK) end,
 }
 
 function TogetherWire.Command(name, a, b)
@@ -153,13 +163,28 @@ function TogetherWire.Command(name, a, b)
     return run(controls, a, b)
 end
 
+-- Takes back this session's play and seek commands that are not on the strip yet.
+function TogetherWire.Withdraw()
+    local link = ns.Link.Session
+    if link and link.Withdraw then
+        link.Withdraw(KIND_PLAY)
+        link.Withdraw(KIND_SEEK)
+    end
+end
+
+-- Whether this player is hosting a session now. Link/Session.lua asks, to keep the
+-- queue fresh for the host's "Up next" while the Queue tab is not on screen.
+function TogetherWire.IsHosting()
+    return session ~= nil and session:IsHosting()
+end
+
 -- ---------------------------------------------------------------------------
 -- What to say in the chat frame. Pure: Update(view) returns the new lines.
 
 local END_REASON = {
     left = "WOWIFY_TOGETHER_END_LEFT", ended = "WOWIFY_TOGETHER_END_ENDED",
     removed = "WOWIFY_TOGETHER_END_REMOVED", full = "WOWIFY_TOGETHER_END_FULL",
-    timeout = "WOWIFY_TOGETHER_END_TIMEOUT",
+    timeout = "WOWIFY_TOGETHER_END_TIMEOUT", unreachable = "WOWIFY_TOGETHER_END_UNREACHABLE",
 }
 
 function TogetherWire.NewReporter()
@@ -197,7 +222,16 @@ function TogetherWire.NewReporter()
         for _, line in ipairs(view.chat) do
             if line.id > self.lastChat then
                 self.lastChat = line.id
-                Add("chat", L.WOWIFY_TOGETHER_CHAT:format(line.from, line.text), { from = line.from, body = line.text })
+                if line.mode then
+                    -- A song request the host carried out: worded here, from our own texts.
+                    local text = (line.mode == "n" and L.WOWIFY_TOGETHER_NOTE_PLAYED or L.WOWIFY_TOGETHER_NOTE_ADDED)
+                        :format(line.from, line.text)
+                    Add("note", text)
+                else
+                    -- Your own lines are "You", whatever your name.
+                    local from = TogetherWire.IsMe(line.from) and L.WOWIFY_TOGETHER_YOU or line.from
+                    Add("chat", L.WOWIFY_TOGETHER_CHAT:format(from, line.text), { from = from, body = line.text })
+                end
             end
         end
         if view.role == "none" then return out end
@@ -281,9 +315,9 @@ end
 local MAX_LOG = 100
 -- What the window shows while it is open instead of the chat frame: the chat, who
 -- came and went, and how the session ended (which it shows above its start button).
-local IN_WINDOW = { chat = true, join = true, leave = true, ["end"] = true }
+local IN_WINDOW = { chat = true, note = true, join = true, leave = true, ["end"] = true }
 -- What the window keeps as lines of its chat area.
-local IN_LOG = { chat = true, join = true, leave = true }
+local IN_LOG = { chat = true, note = true, join = true, leave = true }
 
 -- Whether an event of this kind goes to the chat frame, given whether the window is
 -- on screen.
@@ -347,9 +381,9 @@ function TogetherWire.PlayerState() return playerState end
 -- The invite prompt: a small window of the addon's own, not a StaticPopup (that
 -- table is the game's, and writing to it is a global write).
 
+-- Closing the prompt with its X answers it. Only that: the prompt is also hidden
+-- when the game hides the whole UI (Alt+Z, a cinematic), which answers nothing.
 local function DeclineFromClose()
-    if promptHiding then return end
-    -- Closing the prompt with its X answers it.
     if session and session:View().invite then session:Decline() end
 end
 
@@ -361,7 +395,8 @@ local function BuildPrompt()
     promptFrame:SetPoint("TOP", UIParent, "TOP", 0, -PROMPT_TOP)
     promptFrame:SetClampedToScreen(true)
     promptFrame:EnableMouse(true)
-    W.CreateHeader(promptFrame, L.WOWIFY_TOGETHER_PROMPT_TITLE)
+    local header = W.CreateHeader(promptFrame, L.WOWIFY_TOGETHER_PROMPT_TITLE)
+    header.CloseButton:HookScript("OnClick", DeclineFromClose)
     -- The panel keeps its own theme handling; the layout below has a frame of its own.
     local body = CreateFrame("Frame", nil, promptFrame)
     body:SetAllPoints(promptFrame.Content)
@@ -378,7 +413,6 @@ local function BuildPrompt()
     decline:SetSize(PROMPT_BUTTON_WIDTH, PROMPT_BUTTON_HEIGHT)
     -- Placed under the header, inside the panel's content area, again on a theme
     -- change since the header height, spacing and insets are theme tokens.
-    promptFrame:HookScript("OnHide", DeclineFromClose)
     W.AttachThemeAutoRestyle(body, function(theme)
         local top = -(W.HeaderHeight(theme) + 2 * theme.spacing)
         promptText:ClearAllPoints()
@@ -406,11 +440,7 @@ end
 
 local function HidePrompt()
     promptShownFor = nil
-    if promptFrame and promptFrame:IsShown() then
-        promptHiding = true
-        promptFrame:Hide()
-        promptHiding = false
-    end
+    if promptFrame and promptFrame:IsShown() then promptFrame:Hide() end
 end
 
 -- ---------------------------------------------------------------------------
@@ -507,6 +537,7 @@ function TogetherWire.Start()
         player = Player,
         queue = Queue,
         command = TogetherWire.Command,
+        withdraw = TogetherWire.Withdraw,
         changed = OnChanged,
         save = Save,
         invitesEnabled = function() return type(ns.db) ~= "table" or ns.db.togetherInvites ~= false end,
@@ -547,7 +578,7 @@ local WHY = {
     notInSession = "WOWIFY_TOGETHER_WHY_NOT_IN_SESSION", empty = "WOWIFY_TOGETHER_WHY_EMPTY",
     notAllowed = "WOWIFY_TOGETHER_WHY_NOT_ALLOWED", locked = "WOWIFY_TOGETHER_WHY_LOCKED",
     cannotPlay = "WOWIFY_TOGETHER_WHY_CANNOT_PLAY", ignored = "WOWIFY_TOGETHER_WHY_IGNORED",
-    rate = "WOWIFY_TOGETHER_WHY_RATE",
+    rate = "WOWIFY_TOGETHER_WHY_RATE", notConnected = "WOWIFY_TOGETHER_WHY_NOT_CONNECTED",
 }
 
 -- The sentence for a reason key the session returned.

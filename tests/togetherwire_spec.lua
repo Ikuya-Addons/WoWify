@@ -457,3 +457,78 @@ test("wire: the reporter says once that it waits for the player to finish what i
     assertEqual(#r:Update(view(true)), 1, "again at the next hold")
     Cleanup()
 end)
+
+test("wire: the reporter shows your own lines as You and a carried-out request as a note", function()
+    local _, W = Load()
+    local r = W.NewReporter()
+    local view = { role = "host", host = "Me-Realm", people = {}, queue = {}, waiting = false, chat = {
+        { id = 1, from = "Me-Realm", text = "yo" },
+        { id = 2, from = "Bob-Realm", text = "Fresh", mode = "n" },
+        { id = 3, from = "Ann-Realm", text = "Later", mode = "q" },
+        { id = 4, from = "Ann-Realm", text = "hi" },
+    } }
+    local events = r:Events(view)
+    assertEqual(events[2].kind, "chat")
+    assertEqual(events[2].text, "You: yo")
+    assertEqual(events[2].from, "You")
+    assertEqual(events[3].kind, "note")
+    assertEqual(events[3].text, "Bob-Realm played Fresh")
+    assertEqual(events[4].text, "Ann-Realm added Later")
+    assertEqual(events[5].text, "Ann-Realm: hi")
+    -- A note goes to the window, like chat, while it is open.
+    assertEqual(W.ShouldPrint("note", true), false)
+    assertEqual(W.ShouldPrint("note", false), true)
+    local log = W.NewLog()
+    log:Deliver({ events[3] }, true, function() error("printed") end)
+    assertEqual(log.entries[1].kind, "note")
+    -- A session that could not be reached says so.
+    local l = W.NewReporter()
+    l:Update({ role = "listener", host = "Host-Realm", people = {}, chat = {} })
+    local lines = l:Update({ role = "none", people = {}, chat = {}, endReason = "unreachable" })
+    assertEqual(lines[1], "Could not reach Host-Realm.")
+    assertEqual(W.ReasonText("notConnected"), "Your player is not connected.")
+    Cleanup()
+end)
+
+test("wire: the session's play and seek commands carry a kind that leaving withdraws", function()
+    local ns, W = Load()
+    local seen = {}
+    ns.Link.Controls = {
+        PlayTrack = function(_, _, kind) seen.play = kind return true end,
+        Seek = function(_, kind) seen.seek = kind return true end,
+    }
+    local withdrawn = {}
+    ns.Link.Session = { Withdraw = function(kind) withdrawn[#withdrawn + 1] = kind end }
+    W.Command("playTrack", ID, 0)
+    W.Command("seek", 5)
+    assertTrue(seen.play ~= nil and seen.seek ~= nil and seen.play ~= seen.seek, "two different kinds")
+    W.Withdraw()
+    table.sort(withdrawn)
+
+    assertEqual(#withdrawn, 2)
+    assertTrue((withdrawn[1] == seen.play and withdrawn[2] == seen.seek)
+        or (withdrawn[1] == seen.seek and withdrawn[2] == seen.play), "both kinds are taken back")
+    Cleanup()
+end)
+
+test("wire: the host is told apart for the link's queue requests", function()
+    local _, W = Load()
+    assertEqual(W.IsHosting(), false, "before Start")
+    W.Start()
+    assertEqual(W.IsHosting(), false, "idle")
+    W.Session():Host()
+    assertEqual(W.IsHosting(), true)
+    W.Session():End()
+    assertEqual(W.IsHosting(), false)
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: a saved session of another character is not resumed", function()
+    local _, W = Load({ db = { together = { kind = "listener", me = "Someone-Realm", sid = "sid12345",
+        host = "Host-Realm", time = 1700000100 } } })
+    W.Start()
+    assertEqual(W.Session():View().role, "none")
+    W.Stop()
+    Cleanup()
+end)

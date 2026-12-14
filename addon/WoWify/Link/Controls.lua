@@ -87,7 +87,7 @@ function Controls.Prev()
     return Send(Encode(ns.Link.Protocol.CMD_PREV))
 end
 
-function Controls.Seek(seconds)
+function Controls.Seek(seconds, kind)
     if type(seconds) ~= "number" or seconds ~= seconds then return false, "seek needs a number of seconds" end
     local reason = Unavailable()
     if reason then return false, reason end
@@ -96,7 +96,7 @@ function Controls.Seek(seconds)
     local ms = math.floor(seconds * 1000 + 0.5)
     if ms < 0 then ms = 0 elseif ms > maxMs then ms = maxMs end
     return Send(Encode(ns.Link.Protocol.CMD_SEEK, ms),
-        { position = ms / 1000, positionAt = GetTime() }, { "position", "positionAt" }, "seek")
+        { position = ms / 1000, positionAt = GetTime() }, { "position", "positionAt" }, kind or "seek")
 end
 
 function Controls.SetShuffle(on)
@@ -146,7 +146,8 @@ end
 -- Starts the song with Spotify id `trackId` at `positionSeconds` (nil = the
 -- start). Built like PlayList: not optimistic, nothing watched, shown once more.
 -- Listen Along uses it, and a song picked from a list by someone allowed to.
-function Controls.PlayTrack(trackId, positionSeconds)
+-- `kind` names the command so Session.Withdraw can take it back while unsent.
+function Controls.PlayTrack(trackId, positionSeconds, kind)
     if positionSeconds ~= nil and (type(positionSeconds) ~= "number" or positionSeconds ~= positionSeconds
         or positionSeconds < 0) then
         return false, "position must be 0 seconds or more"
@@ -156,7 +157,7 @@ function Controls.PlayTrack(trackId, positionSeconds)
     if not payload then return false, "not a track id" end
     local reason = Unavailable()
     if reason then return false, reason end
-    local ok, why = ns.Link.Session.Command(payload, {})
+    local ok, why = ns.Link.Session.Command(payload, {}, kind)
     if not ok then return false, why or "command refused" end
     return true
 end

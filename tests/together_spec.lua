@@ -77,6 +77,7 @@ local function NewWorld()
             queue = function() return e.queue end,
             command = function(cmd, a, b)
                 e.cmds[#e.cmds + 1] = { cmd, a, b, at = w.t }
+                if e.down then return false, "link not running" end
                 if not e.apply then return end
                 if cmd == "playTrack" then
                     e.p.trackId, e.p.position, e.p.playing = a, b, true
@@ -88,6 +89,7 @@ local function NewWorld()
                     e.p.playing = true
                 end
             end,
+            withdraw = function() e.withdrawn = (e.withdrawn or 0) + 1 end,
             changed = function() e.changes = e.changes + 1 end,
             save = function(tbl) e.saved = tbl; e.saves = e.saves + 1 end,
             invitesEnabled = function() return e.invites end,
@@ -1511,4 +1513,196 @@ test("together: a repeated join brings the full state at most once in five secon
     w.t = w.t + 5
     h.s:OnMessage(Together.PREFIX_SYNC, Raw("join", h.s.sid, "1"), "WHISPER", "Ann-Realm")
     assertEqual(w:Count("song", { from = base, target = "Ann-Realm" }), 2, "and one again later")
+end)
+
+-- ---------------------------------------------------------------------------
+-- A saved session belongs to the character that made it.
+
+test("together: a saved session is resumed only by the character that saved it", function()
+    Load()
+    local w, h, a = Party()
+    w:Advance(12)
+    assertEqual(h.saved.me, "Host-Realm", "the host's record names its character")
+    assertEqual(a.saved.me, "Ann-Realm", "the listener's record names its character")
+    local other = w:Add("Other-Realm", { saved = h.saved })
+    assertEqual(other.s:View().role, "none", "another character does not host the record")
+    assertEqual(other.saved, nil, "and the record is discarded")
+    local joins = w:Count("join", { from_name = "Other-Realm" })
+    local second = w:Add("Second-Realm", { saved = a.saved })
+    assertEqual(second.s:View().role, "none", "another character does not join as the listener")
+    assertEqual(w:Count("join", { from_name = "Second-Realm" }), joins, "and sends no join")
+    local old = w:Add("Old-Realm", { saved = { kind = "listener", sid = "abc", host = "Host-Realm",
+        time = w:Server() } })
+    assertEqual(old.s:View().role, "none", "a record with no character is not resumed")
+    w:Reload(a)
+    assertEqual(a.s:View().role, "listener", "the same character still resumes")
+end)
+
+-- ---------------------------------------------------------------------------
+-- A request the player's side refused.
+
+test("together: a host's request that the player refused says why and is not recorded or announced", function()
+    Load()
+    local w, h, a = Party()
+    h.down = true
+    local sent = #w.sent
+    local ok, why = h.s:Request(Id(7), "Fresh", "Band", "now")
+    assertEqual(ok, false)
+    assertEqual(why, "notConnected")
+    ok, why = h.s:Request(Id(8), "Later", "Band", "queue")
+    assertEqual(ok, false)
+    assertEqual(why, "notConnected")
+    h.queue = { { title = "Later", artist = "Band" } }
+    w:Advance(4)
+    assertEqual(h.s:View().queue[1].by, "", "a refused song is not credited to anyone")
+    assertEqual(#h.s:View().chat, 0, "nothing was announced")
+    assertEqual(w:Count("note", { from = sent }), 0)
+    h.down = false
+    assertTrue(h.s:Request(Id(8), "Later", "Band", "queue"))
+    w:Advance(4)
+    assertEqual(h.s:View().queue[1].by, "Host-Realm")
+    assertEqual(a.s:View().chat[1].mode, "q")
+end)
+
+test("together: a listener's request the host cannot carry out is neither recorded nor announced", function()
+    Load()
+    local w, h, a = Party()
+    h.s:SetControl(true)
+    w:Advance(2)
+    h.down = true
+    local sent = #w.sent
+    assertTrue(a.s:Request(Id(8), "Later", "Band", "queue"))
+    w:Advance(2)
+    assertEqual(w:Count("note", { from = sent }), 0)
+    assertEqual(#a.s:View().chat, 0)
+    h.queue = { { title = "Later", artist = "Band" } }
+    w:Advance(4)
+    assertEqual(h.s:View().queue[1].by, "")
+end)
+
+-- ---------------------------------------------------------------------------
+-- The host says what it carried out.
+
+test("together: a carried-out request is announced to everyone as a note", function()
+    Load()
+    local w, h, a, b = Party()
+    h.s:SetControl(true)
+    w:Advance(2)
+    assertTrue(a.s:Request(Id(7), "Fresh", "Band", "now"))
+    w:Advance(2)
+    assertTrue(b.s:Request(Id(8), "Later", "Band", "queue"))
+    w:Advance(2)
+    for _, e in ipairs({ h, a, b }) do
+        local chat = e.s:View().chat
+        assertEqual(#chat, 2, e.name)
+        assertEqual(chat[1].mode, "n")
+        assertEqual(chat[1].from, "Ann-Realm")
+        assertEqual(chat[1].text, "Fresh")
+        assertEqual(chat[2].mode, "q")
+        assertEqual(chat[2].from, "Bob-Realm")
+        assertEqual(chat[2].text, "Later")
+    end
+    -- It goes out on the chat prefix, last in line.
+    for _, m in ipairs(w.sent) do
+        if m.kind == "note" then assertEqual(m.prefix, Together.PREFIX_CHAT) end
+    end
+    -- The host's own pick is announced too.
+    assertTrue(h.s:Request(Id(9), "Mine", "Me", "queue"))
+    w:Advance(2)
+    assertEqual(h.s:View().chat[3].from, "Host-Realm")
+    assertEqual(a.s:View().chat[3].text, "Mine")
+end)
+
+test("together: a note counts only from the host of this session, and is cleaned and escaped", function()
+    Load()
+    local _, h, a = Party()
+    local sid = h.saved.sid
+    local text = Raw("note", sid, "Eve-Realm", "n", "Song")
+    a.s:OnMessage(Together.PREFIX_CHAT, text, "WHISPER", "Bob-Realm")
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", "OTHERSID", "Eve-Realm", "n", "Song"), "WHISPER", "Host-Realm")
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", sid, "Eve-Realm", "x", "Song"), "WHISPER", "Host-Realm")
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", sid, "Eve-Realm", "n", ""), "WHISPER", "Host-Realm")
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", sid, "Eve-Realm", "n"), "WHISPER", "Host-Realm")
+    a.s:OnMessage(Together.PREFIX_SYNC, text, "WHISPER", "Host-Realm")
+    h.s:OnMessage(Together.PREFIX_CHAT, text, "WHISPER", "Ann-Realm")
+    assertEqual(#a.s:View().chat, 0, "from the wrong sender, session, mode or prefix nothing is shown")
+    assertEqual(#h.s:View().chat, 0, "a host takes no notes")
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", sid, "Eve|cffff0000-Realm", "q", "So|Hurl" .. string.rep("n", 200)),
+        "WHISPER", "Host-Realm")
+    local line = a.s:View().chat[1]
+    assertEqual(line.mode, "q")
+    assertEqual(line.from, "Eve||cffff0000-Realm", "the escape character is doubled")
+    assertTrue(line.text:find("^So||Hurl"), "and so is it in the title")
+    assertTrue(#line.text <= 80 + 1, "the title is clipped")
+    a.s:Mute("Eve|cffff0000-Realm", true)
+    a.s:OnMessage(Together.PREFIX_CHAT, Raw("note", sid, "Eve|cffff0000-Realm", "q", "Again"), "WHISPER", "Host-Realm")
+    assertEqual(#a.s:View().chat, 1, "a muted player's notes are not shown")
+end)
+
+-- ---------------------------------------------------------------------------
+-- A host that is never heard.
+
+test("together: a host never heard from after joining is unreachable after 15 seconds", function()
+    Load()
+    local w = NewWorld()
+    local l = w:Add("Lis-Realm")
+    l.s:OnMessage(Together.PREFIX_SYNC, Raw("invite", "SID12345", "Host-Realm", ""), "WHISPER", "Host-Realm")
+    assertTrue(l.s:Accept())
+    w:Advance(14)
+    assertEqual(l.s:View().role, "listener")
+    w:Advance(2)
+    assertEqual(l.s:View().role, "none")
+    assertEqual(l.s:View().endReason, "unreachable")
+    assertEqual(l.saved, nil)
+end)
+
+test("together: a host heard once is waited for, not given up on at 15 seconds", function()
+    Load()
+    local w, h, a = Party()
+    h.silent = true
+    w:Advance(20)
+    assertEqual(a.s:View().role, "listener")
+    assertEqual(a.s:View().endReason, nil)
+end)
+
+-- ---------------------------------------------------------------------------
+-- What this player can play changes after joining.
+
+test("together: a listener who becomes able to play tells the host at once, at most every 5 seconds", function()
+    Load()
+    local w, h, a = Party({ annCanPlay = false })
+    assertEqual(PersonOf(h.s:View(), "Ann-Realm").hears, false)
+    local joins = w:Count("join", { from_name = "Ann-Realm" })
+    a.p.canPlayTrack = true
+    w:Advance(1)
+    assertEqual(w:Count("join", { from_name = "Ann-Realm" }), joins + 1, "told within a second")
+    w:Advance(3)
+    assertEqual(PersonOf(h.s:View(), "Ann-Realm").hears, true, "the host knows")
+    assertEqual(PersonOf(a.s:View(), "Ann-Realm").hears, true, "and the people list says so")
+    a.p.canPlayTrack = false
+    w:Advance(1)
+    a.p.canPlayTrack = true
+    w:Advance(1)
+    a.p.canPlayTrack = false
+    w:Advance(8)
+    assertTrue(w:Count("join", { from_name = "Ann-Realm" }) <= joins + 3, "a flapping flag is rate limited")
+    assertEqual(PersonOf(h.s:View(), "Ann-Realm").hears, false)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Leaving takes back what was handed to the player.
+
+test("together: leaving, being removed and the end all withdraw the session's pending commands", function()
+    Load()
+    local w, h, a, b, c = Party()
+    assertEqual(a.withdrawn, nil)
+    assertTrue(a.s:Leave())
+    assertEqual(a.withdrawn, 1, "leaving")
+    assertTrue(h.s:Remove("Bob-Realm"))
+    w:Settle()
+    assertEqual(b.withdrawn, 1, "removed")
+    assertTrue(h.s:End())
+    w:Settle()
+    assertEqual(c.withdrawn, 1, "ended")
+    assertEqual(h.withdrawn, nil, "the host follows nobody")
 end)

@@ -31,7 +31,9 @@ local _, ns = ...
 --     control  action, seconds (seek only)
 --     request  track id, title, artist, mode n (now) / q (queue)
 --     helper   "control" 1/0, or "remove" name (honoured from helpers only)
--- Chat prefix: `say` (listener to host: text) and `chat` (host to all: who, text).
+-- Chat prefix: `say` (listener to host: text), `chat` (host to all: who, text) and
+-- `note` (host to all: who, mode n/q, title: a song request the host carried out; the
+-- receiver words it from its own texts, never from the sender's).
 -- A list (people, queue) that does not fit one message is split; the parts carry
 -- the same generation and an offset, and a receiver shows a list only once it has
 -- all of it.
@@ -97,17 +99,18 @@ local MAX_QUEUED = 600           -- entries in one send queue
 local KEEP_LIMIT = 120           -- an ended/removed that cannot be sent for this long is given up
 local MAX_REMEMBERED = 200       -- names kept in each table keyed by remote names
 local RESEND_EVERY = 5           -- a spammed join brings the full state this often at most
+local UNREACHABLE_AFTER = 15     -- a host never heard from after joining is not there
 local HOLD_FOR = 60              -- seconds to wait for a player busy with something else
 
 local SYNC_KINDS = {
     invite = true, song = true, sync = true, people = true, queue = true, removed = true, ended = true,
     join = true, leave = true, control = true, request = true, helper = true,
 }
-local CHAT_KINDS = { say = true, chat = true }
+local CHAT_KINDS = { say = true, chat = true, note = true }
 local PRIORITY = {
     sync = 1, ended = 1, removed = 1,
     song = 2, people = 2, queue = 2, invite = 2, join = 2, leave = 2, control = 2, request = 2, helper = 2,
-    chat = 3, say = 3,
+    chat = 3, say = 3, note = 4,
 }
 local KEEP_WHEN_STALE = { ended = true, removed = true }
 local REPLACEABLE = { sync = true, song = true, people = true, queue = true }
@@ -116,7 +119,7 @@ local CODE_ROLE = { h = "host", p = "helper", l = "listener" }
 -- How many fields follow the common three; the two lists carry at least their header.
 local ARITY = {
     invite = 2, song = 4, sync = 6, removed = 1, ended = 0, join = 1, leave = 0, control = 2, request = 4,
-    helper = 2, chat = 2, say = 1,
+    helper = 2, chat = 2, say = 1, note = 3,
 }
 local ACTIONS = { pause = true, resume = true, next = true, previous = true, seek = true }
 local INVITE_CARRIERS = { RAID = true, PARTY = true, INSTANCE_CHAT = true, GUILD = true, WHISPER = true }
@@ -260,7 +263,8 @@ local function Reset(self)
     self.rate, self.rx, self.relays = {}, {}, {}
     self.song, self.sync = nil, nil
     self.peopleView, self.queueView = {}, {}
-    self.lastHostMsg, self.waiting = nil, false
+    self.lastHostMsg, self.waiting, self.heard = nil, false, false
+    self.joinCanPlay = nil
     self.unavailable, self.tried, self.lastCmd, self.lastSeq = nil, nil, nil, -1
     self.holding, self.holdSince = false, nil
     self.savedAt = 0
@@ -369,6 +373,10 @@ local function Enqueue(self, prefix, kind, text, chatType, target)
         self.lost[q[victim].kind] = true
         table.remove(q, victim)
     end
+end
+
+function Session:IsHosting()
+    return self.role == "host"
 end
 
 function Session:HasPending()
@@ -497,11 +505,11 @@ local function Persist(self)
         local banned, invited = {}, {}
         for _, name in ipairs(self.banned) do banned[#banned + 1] = name end
         for _, name in ipairs(self.invited) do invited[#invited + 1] = name end
-        d.save({ kind = "host", sid = self.sid, people = people, control = self.control,
+        d.save({ kind = "host", me = MyName(self), sid = self.sid, people = people, control = self.control,
             carriers = { group = self.carriers.group, guild = self.carriers.guild },
             banned = banned, invited = invited, time = d.serverTime() })
     elseif self.role == "listener" then
-        d.save({ kind = "listener", sid = self.sid, host = self.host, time = d.serverTime() })
+        d.save({ kind = "listener", me = MyName(self), sid = self.sid, host = self.host, time = d.serverTime() })
     end
     self.savedAt = d.now()
 end
@@ -667,10 +675,12 @@ end
 -- ---------------------------------------------------------------------------
 -- Chat.
 
-local function AddChat(self, from, text)
+-- `mode` marks a line that is not someone's chat but a note about a song request
+-- ("n" played, "q" added): `from` is who asked, `text` the song's title.
+local function AddChat(self, from, text, mode)
     local lines = self.chat
     self.chatSeq = self.chatSeq + 1
-    lines[#lines + 1] = { id = self.chatSeq, from = Esc(from), text = Esc(text) }
+    lines[#lines + 1] = { id = self.chatSeq, from = Esc(from), text = Esc(text), mode = mode }
     if #lines > MAX_CHAT_LINES then table.remove(lines, 1) end
     Mark(self)
 end
@@ -707,16 +717,32 @@ local function Transport(self, action, arg)
     if action == "seek" then self.deps.command("seek", arg) else self.deps.command(action) end
 end
 
+-- Tells everyone what the host just did for a request (the host's own chat too).
+local function Announce(self, by, mode, title)
+    local who = Clean(by, NAME_MAX)
+    local code = mode == "now" and "n" or "q"
+    title = Clean(title, TITLE_MAX)
+    if not IsMuted(self, who) then AddChat(self, who, title, code) end
+    Broadcast(self, "note", { Make("note", self.sid, who, code, title) })
+end
+
+-- Returns true, or false and the reason it was not done: the player cannot play
+-- a chosen song, or the player's side refused the command (the link is down).
 local function CarryOutRequest(self, trackId, title, artist, mode, by)
     local p = self.deps.player() or {}
     if not p.canPlayTrack then return false, "cannotPlay" end
+    local result
     if mode == "now" then
-        self.deps.command("playTrack", trackId, 0)
+        result = self.deps.command("playTrack", trackId, 0)
     else
+        result = self.deps.command("queueTrack", trackId)
+    end
+    if result == false then return false, "notConnected" end
+    if mode ~= "now" then
         self.requests[#self.requests + 1] = { title = title, artist = artist, by = by }
         if #self.requests > 20 then table.remove(self.requests, 1) end
-        self.deps.command("queueTrack", trackId)
     end
+    Announce(self, by, mode, title)
     return true
 end
 
@@ -934,6 +960,8 @@ local function Assemble(self, kind, f, arity, maxTotal)
 end
 
 local function StopListening(self, reason)
+    -- Following stops at once: a play or seek not yet shown to the player is taken back.
+    if self.deps.withdraw then self.deps.withdraw() end
     Reset(self)
     self.endReason = reason
     self.deps.save(nil)
@@ -994,6 +1022,13 @@ function LISTENER_HANDLERS.chat(self, f)
     AddChat(self, from, text)
 end
 
+function LISTENER_HANDLERS.note(self, f)
+    local who, title = Clean(f[1], NAME_MAX), Clean(f[3], TITLE_MAX)
+    if who == "" or title == "" or (f[2] ~= "n" and f[2] ~= "q") then return end
+    if self.deps.isIgnored(who) or IsMuted(self, who) then return end
+    AddChat(self, who, title, f[2])
+end
+
 function LISTENER_HANDLERS.removed(self, f)
     StopListening(self, f[1] == "full" and "full" or "removed")
 end
@@ -1036,7 +1071,7 @@ local function Receive(self, prefix, text, chatType, sender)
         end
     elseif self.role == "listener" and LISTENER_HANDLERS[kind] then
         if sid == self.sid and Same(sender, self.host) then
-            self.lastHostMsg = self.deps.now()
+            self.lastHostMsg, self.heard = self.deps.now(), true
             if self.waiting then
                 self.waiting = false
                 Mark(self)
@@ -1054,16 +1089,28 @@ local function ListenerTick(self)
         StopListening(self, "timeout")
         return
     end
+    -- Nothing at all since joining: the host is not there (the waiting rule is for a
+    -- host that was heard at least once).
+    if not self.heard and age >= UNREACHABLE_AFTER then
+        StopListening(self, "unreachable")
+        return
+    end
     local waiting = age >= WAIT_AFTER
     if waiting ~= self.waiting then
         self.waiting = waiting
         Mark(self)
     end
     Follow(self)
-    if self.joinedAt and t - self.joinedAt >= KEEPALIVE_EVERY then
-        self.joinedAt = t
+    if self.joinedAt then
         local p = d.player() or {}
-        ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack), "k"))
+        local can = Bool(p.canPlayTrack)
+        -- Besides the minute's keep-alive, one at once when what this player can do
+        -- changed since the host last heard (the companion reports a moment after joining).
+        local changed = can ~= self.joinCanPlay and t - self.joinedAt >= RESEND_EVERY
+        if changed or t - self.joinedAt >= KEEPALIVE_EVERY then
+            self.joinedAt, self.joinCanPlay = t, can
+            ToHost(self, "join", Make("join", self.sid, can, "k"))
+        end
     end
     if t - self.savedAt >= SYNC_EVERY then Persist(self) end
 end
@@ -1188,7 +1235,7 @@ Public("Accept", function(self)
     self.endReason = nil
     local p = d.player() or {}
     ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack)))
-    self.joinedAt = d.now()
+    self.joinedAt, self.joinCanPlay = d.now(), Bool(p.canPlayTrack)
     Persist(self)
     Mark(self)
     return true
@@ -1313,7 +1360,9 @@ function Session:View()
             holding = role == "listener" and self.holding }
     end
 
-    for i, line in ipairs(self.chat) do v.chat[i] = { id = line.id, from = line.from, text = line.text } end
+    for i, line in ipairs(self.chat) do
+        v.chat[i] = { id = line.id, from = line.from, text = line.text, mode = line.mode }
+    end
     return v
 end
 
@@ -1353,7 +1402,7 @@ local function ResumeListener(self, saved)
     self.lastHostMsg = self.deps.now()
     local p = self.deps.player() or {}
     ToHost(self, "join", Make("join", self.sid, Bool(p.canPlayTrack)))
-    self.joinedAt = self.deps.now()
+    self.joinedAt, self.joinCanPlay = self.deps.now(), Bool(p.canPlayTrack)
     return true
 end
 
@@ -1369,7 +1418,9 @@ function Together.New(deps, saved)
     Reset(self)
     if saved ~= nil then
         local ok = false
-        if type(saved) == "table" and type(saved.time) == "number" then
+        -- The record is account-wide: only the character that wrote it may resume it.
+        if type(saved) == "table" and type(saved.time) == "number" and type(saved.me) == "string"
+            and Key(saved.me) == Key(MyName(self)) then
             local age = deps.serverTime() - saved.time
             if age < RESUME_WITHIN and age > -RESUME_WITHIN then
                 if saved.kind == "host" then

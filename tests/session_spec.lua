@@ -1284,6 +1284,28 @@ test("a newer seek replaces the ones still waiting, and the one on the strip is 
     ns.Link.Session.Stop()
 end)
 
+test("withdrawing a kind drops the commands of it still waiting and stops repeating the one shown", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x10, 0 }, { "positionAt" }, "mine")
+    ns.Link.Session.Command({ 0x03 }, { "title" }, "other")
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x20, 0 }, { "positionAt" }, "mine")
+    ns.Link.Session.Withdraw("mine")
+    Step(4, 0.05)
+    local shown, order = {}, {}
+    for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
+        if not shown[e.seq] then order[#order + 1] = e end
+        shown[e.seq] = (shown[e.seq] or 0) + 1
+    end
+    assertEqual(#order, 2, "the one on the strip and the other kind's command")
+    assertEqual(shown[order[1].seq], 1, "the withdrawn command already shown is not repeated")
+    assertEqual(order[2].payload[1], 0x03, "the other kind's command still goes out")
+    ns.Link.Session.Stop()
+end)
+
 test("commands without a kind are all kept", function()
     local ns, disk = Fresh()
     Connected(ns, disk)
@@ -1420,6 +1442,24 @@ test("ShouldRequestQueue: true only when every condition holds", function()
     assertEqual(S.ShouldRequestQueue(100, copy(), true, 96, false), false, "asked 4 s ago")
     assertEqual(S.ShouldRequestQueue(100, copy(), true, 95, false), true, "exactly 5 s ago")
     assertEqual(S.ShouldRequestQueue(100, copy(), true, 90), true, "in flight defaults to none")
+end)
+
+test("QueueWanted: the Queue tab being visible or this player hosting a session", function()
+    local ns = Fresh()
+    local S = ns.Link.Session
+    assertEqual(S.QueueWanted(), false, "nothing offers either answer")
+    local tabVisible, hosting = false, false
+    ns.Player = { IsQueueTabVisible = function() return tabVisible end }
+    assertEqual(S.QueueWanted(), false, "tab hidden, no session module")
+    ns.Link.TogetherWire = { IsHosting = function() return hosting end }
+    assertEqual(S.QueueWanted(), false, "tab hidden, not hosting")
+    hosting = true
+    assertEqual(S.QueueWanted(), true, "hosting keeps the queue fresh")
+    hosting, tabVisible = false, true
+    assertEqual(S.QueueWanted(), true, "tab visible")
+    ns.Link.TogetherWire = {}
+    ns.Player = nil
+    assertEqual(S.QueueWanted(), false, "a module without the function is tolerated")
 end)
 
 test("a hidden Queue tab spends no slot on the queue", function()

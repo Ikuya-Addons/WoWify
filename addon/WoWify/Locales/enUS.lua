@@ -196,6 +196,11 @@ L.WOWIFY_TOGETHER_WHY_LOCKED = "The host has not let listeners control the music
 L.WOWIFY_TOGETHER_WHY_CANNOT_PLAY = "Your player cannot start a chosen song."
 L.WOWIFY_TOGETHER_WHY_IGNORED = "That player is on your ignore list."
 L.WOWIFY_TOGETHER_WHY_RATE = "You are sending too fast."
+L.WOWIFY_TOGETHER_WHY_NOT_CONNECTED = "Your player is not connected."
+L.WOWIFY_TOGETHER_END_UNREACHABLE = "Could not reach %s."
+L.WOWIFY_TOGETHER_NOTE_ADDED = "%s added %s"
+L.WOWIFY_TOGETHER_NOTE_PLAYED = "%s played %s"
+L.WOWIFY_TOGETHER_YOU = "You"
 
 -- UI/Together.lua: the Listen Along window.
 L.WOWIFY_TOGETHER_WINDOW_TITLE = "Listen Along"
@@ -241,6 +246,10 @@ L.WOWIFY_TOGETHER_MENU_REMOVE = "Remove"
 L.WOWIFY_TOGETHER_MENU_MUTE = "Mute"
 L.WOWIFY_TOGETHER_MENU_UNMUTE = "Unmute"
 L.WOWIFY_TOGETHER_MENU_UNAVAILABLE = "The menu is not available."
+L.WOWIFY_TOGETHER_NOW_NOTHING = "Nothing playing yet."
+L.WOWIFY_TOGETHER_NOW_WAITING = "Waiting for %s..."
+L.WOWIFY_TOGETHER_NOW_UNAVAILABLE = "Spotify can't play this song"
+L.WOWIFY_TOGETHER_NOW_NO_SOUND = "You see the session but hear nothing: install the Spotify extension to listen"
 
 -- UI/Browser.lua: picking a song for a session.
 L.WOWIFY_PICK_BANNER = "Pick a song for the session"
