@@ -1,0 +1,12 @@
+<Bindings>
+    <!-- Loaded by the client on its own: not listed in either .toc. The scripts run
+         in the global environment, where the addon has no namespace, so they go
+         through the game's own EventRegistry (a Lua callback registry) with names
+         only WoWify listens for (UI/Player.lua, Player.Init). No key is assigned. -->
+    <Binding name="WOWIFY_VOLUME_UP" header="WOWIFY">
+        if EventRegistry then EventRegistry:TriggerEvent("WoWify.VolumeUp") end
+    </Binding>
+    <Binding name="WOWIFY_VOLUME_DOWN">
+        if EventRegistry then EventRegistry:TriggerEvent("WoWify.VolumeDown") end
+    </Binding>
+</Bindings>

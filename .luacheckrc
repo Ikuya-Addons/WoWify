@@ -52,6 +52,9 @@ globals = {
     "WoWify_OnAddonCompartmentClick",
     "WoWify_OnAddonCompartmentOnEnter",
     "WoWify_OnAddonCompartmentOnLeave",
+
+    -- UI/Player.lua Player.Init: the Key Bindings window reads these by name.
+    "BINDING_HEADER_WOWIFY", "BINDING_NAME_WOWIFY_VOLUME_UP", "BINDING_NAME_WOWIFY_VOLUME_DOWN",
 }
 
 read_globals = {
@@ -83,7 +86,7 @@ read_globals = {
     -- to that bare global (CreateFrame's naming side effect creates it),
     -- so it is read-only from luacheck's point of view, same reasoning
     -- as every other Blizzard-provided global in this list.
-    "MenuUtil", "Minimap", "ChatFontNormal", "WoWifyEventFrame",
+    "MenuUtil", "EventRegistry", "Minimap", "ChatFontNormal", "WoWifyEventFrame",
 
     -- UI/Panes/List.lua: the ScrollBox/ScrollUtil list system. The two
     -- template names it passes as CreateFrame's 4th argument

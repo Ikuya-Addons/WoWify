@@ -295,6 +295,8 @@ end
 --                value from when the row was bound -- the ScrollBox's
 --                own warning ("read CURRENT data... it is reused across
 --                rows").
+--   onRightClick(data, index, button)  optional; the same for a right click.
+--                Without it a row takes left clicks only, as before.
 --   getEmptyText() -> string, optional. Overrides emptyText and is asked on
 --                every Refresh, for a pane whose empty message depends on state.
 --   emptyText    shown, centred, instead of the list when getData()
@@ -317,6 +319,7 @@ function List.Create(parent, opts)
     local getData = opts.getData or function() return {} end
     local renderRow = opts.renderRow
     local onClick = opts.onClick
+    local onRightClick = opts.onRightClick
     local emptyText = opts.emptyText or ns.L.WOWIFY_PANE_LIST_EMPTY_DEFAULT
     local getEmptyText = opts.getEmptyText
     local isClickable = opts.isClickable
@@ -418,14 +421,22 @@ function List.Create(parent, opts)
             -- though Hover above is not: it closes over THIS Create()
             -- call's own `onClick`/`frame` upvalues, which are wrong for
             -- this button the instant a different pane claims it next.
-            button:SetScript("OnClick", function(self)
+            -- Right clicks are delivered only to a pane that wants them; the
+            -- registration is rebuilt with the handler, like OnClick.
+            if onRightClick then
+                button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            else
+                button:RegisterForClicks("LeftButtonUp")
+            end
+            button:SetScript("OnClick", function(self, mouseButton)
                 -- GetElementData(), not a captured upvalue: this button is
                 -- reused across unrelated rows as the list scrolls, so the
                 -- only correct source for "what row is this RIGHT NOW" is
                 -- the live binding (the ScrollBox's own warning).
-                if onClick then
+                local handler = (mouseButton == "RightButton") and onRightClick or onClick
+                if handler then
                     local bound = self:GetElementData()
-                    onClick(bound.data, bound.index, self)
+                    handler(bound.data, bound.index, self)
                 end
             end)
         end

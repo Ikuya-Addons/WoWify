@@ -38,9 +38,12 @@
 --
 -- Controls: play, pause, next, previous, shuffle, repeat and the seek bar
 -- send commands through ns.Link.Controls (Link/Controls.lua), which also
--- applies the optimistic State change. Like dispatches the same way; volume
--- does not dispatch anywhere yet: the protocol has no command for it. A seek is one command
--- per drag, sent on release (see Player.NewSeekDrag).
+-- applies the optimistic State change. Like dispatches the same way. A seek is
+-- one command per drag, sent on release (see Player.NewSeekDrag); the volume bar
+-- works the same way (a second NewSeekDrag), and the wheel over the player, the
+-- two key bindings and the label's mute step it too, through Controls.SetVolume.
+-- The Queue tab's right-click menu edits the upcoming songs (Controls.QueueEdit);
+-- it is mouse only for now, with no gamepad path (a recorded limit).
 
 local _, ns = ...
 
@@ -205,9 +208,8 @@ end
 -- store disables every control, with one shared reason); `capable` is the
 -- control's own finer-grained capability flag (canNext/canPrev/canSeek/
 -- canLike) for controls the snapshot actually tracks one for -- callers
--- that have no such flag (play, shuffle, repeatMode, volume: the schema
--- carries no canShuffle/canRepeat/canVolume) pass `true`, so those are
--- enabled whenever merely connected, never individually gated beyond that.
+-- that have no such flag (play) pass `true`, so those are enabled whenever
+-- merely connected, never individually gated beyond that.
 -- `active` is forced false in the disconnected
 -- branch rather than passed through. Inert today (ns.Fixture.Stop() always runs
 -- ns.State.Reset(), which clears shuffle/liked/repeatMode/playing back to their falsy
@@ -307,8 +309,19 @@ function Player.ComputeControlState(snapshot, together)
     -- "all" and "one" both light the button; the badge tells them apart.
     repeatEntry.badge = repeatMode == "one" and REPEAT_ONE_BADGE or nil
 
-    local volumeEntry = ControlEntry(connected, true, nil, nil)
+    -- Volume is the listener's own loudness: Listen Along never locks it.
+    local volumeEntry = ControlEntry(connected, snapshot.canVolume == true, nil, "WOWIFY_UI_REASON_NO_VOLUME")
     volumeEntry.value = snapshot.volume or 0
+
+    -- Editing the upcoming songs: a listener in a session cannot (the host's
+    -- queue is the session's), and the source must be able to.
+    local queueEdit
+    if connected and type(together) == "table" and together.listening == true then
+        queueEdit = { enabled = false, disabledReason = ns.L.WOWIFY_UI_REASON_TOGETHER_LOCKED:format(
+            tostring(together.host or "")) }
+    else
+        queueEdit = ControlEntry(connected, snapshot.canQueueEdit == true, nil, "WOWIFY_UI_REASON_NO_QUEUE_EDIT")
+    end
 
     local controls = {
         play = ControlEntry(connected, true, snapshot.playing == true, nil),
@@ -320,6 +333,7 @@ function Player.ComputeControlState(snapshot, together)
             "WOWIFY_UI_REASON_NO_SHUFFLE"),
         repeatMode = repeatEntry,
         volume = volumeEntry,
+        queueEdit = queueEdit,
     }
     -- A disconnected player keeps its own reason: the connection comes first.
     if connected then ApplyTogether(controls, together) end
@@ -350,6 +364,49 @@ function Player.NewSeekDrag()
         return last
     end
     return drag
+end
+
+local VOLUME_STEP = 5 -- percent per wheel notch or key press
+
+-- The level (percent, 0..100) one step up (delta > 0) or down from `volume`, the
+-- state's 0..1 fraction (nil counts as 0). Pure.
+function Player.StepVolume(volume, delta)
+    local percent = math.floor((type(volume) == "number" and volume or 0) * 100 + 0.5)
+    percent = percent + (delta > 0 and VOLUME_STEP or -VOLUME_STEP)
+    return math.max(0, math.min(percent, 100))
+end
+
+-- The label's click. `percent` is the level now (0..100), `remembered` the level
+-- kept by an earlier mute (nil when none). Returns the level to set and the
+-- level to remember: sound on mutes and keeps its level; silence restores the
+-- kept level, or 50 when none was kept (or it was 0). Pure.
+function Player.NextMute(percent, remembered)
+    if percent > 0 then return 0, percent end
+    if remembered and remembered > 0 then return remembered, nil end
+    return 50, nil
+end
+
+-- What the Queue tab's row menu offers for the row at `index` (1-based) of `count` shown rows, given the "queueEdit"
+-- entry of ComputeControlState. Pure: a list of { id, label } in menu order
+-- (id "divider" is a separator); a disabled menu is one { id = "note", label =
+-- reason }. Ids: jump, next, up, down, remove, clear.
+function Player.QueueMenuModel(index, count, queueEdit)
+    if type(queueEdit) ~= "table" or queueEdit.enabled ~= true then
+        return { { id = "note", label = type(queueEdit) == "table" and queueEdit.disabledReason
+            or ns.L.WOWIFY_UI_REASON_NO_QUEUE_EDIT } }
+    end
+    local model = { { id = "jump", label = ns.L.WOWIFY_QUEUE_PLAY_NOW } }
+    if index > 1 then
+        model[#model + 1] = { id = "next", label = ns.L.WOWIFY_QUEUE_PLAY_NEXT }
+        model[#model + 1] = { id = "up", label = ns.L.WOWIFY_QUEUE_MOVE_UP }
+    end
+    if index < count then
+        model[#model + 1] = { id = "down", label = ns.L.WOWIFY_QUEUE_MOVE_DOWN }
+    end
+    model[#model + 1] = { id = "remove", label = ns.L.WOWIFY_QUEUE_REMOVE }
+    model[#model + 1] = { id = "divider" }
+    model[#model + 1] = { id = "clear", label = ns.L.WOWIFY_QUEUE_CLEAR }
+    return model
 end
 
 -- Formats a position in seconds as "m:ss"; nil (no position, or the
@@ -447,7 +504,7 @@ local titleLabel, artistLabel, albumLabel
 local bar, elapsedLabel, totalLabel
 local transportRow, prevButton, playButton, pauseButton, nextButton
 local shuffleButton, repeatButton, likeButton
-local volumeRow, volumeLabel, volumeBar, volumePercentLabel
+local volumeRow, volumeLabel, volumeBar, volumePercentLabel, muteButton
 local expandedRegion, tabStrip
 
 local currentLayout = DEFAULT_LAYOUT
@@ -457,6 +514,9 @@ local profile
 local stateUnsubscribe, themeUnsubscribe
 local progressTicker
 local seekDrag = Player.NewSeekDrag()
+local volumeDrag = Player.NewSeekDrag() -- the volume bar's drag: the same machinery as the seek bar's
+local muteMemory -- the level a mute kept, for this UI session only
+local wheelOn = false -- whether the panel currently takes the mouse wheel
 
 -- Calls ns.Link.Controls[name](...) when the link layer is loaded; a refusal is
 -- already visible as a disabled button, so the result is dropped.
@@ -479,6 +539,38 @@ local function Control(name, ...)
     end
     local controls = ns.Link and ns.Link.Controls
     if controls then controls[name](...) end
+end
+
+-- Sets the volume (percent). Any way in but the mute click drops what a mute
+-- kept: the level was changed by other means.
+local function SetVolumePercent(percent, keepMute)
+    if not keepMute then muteMemory = nil end
+    local controls = ns.Link and ns.Link.Controls
+    if controls then controls.SetVolume(percent) end
+end
+
+local function CurrentVolumePercent()
+    return math.floor((ns.State.Get().volume or 0) * 100 + 0.5)
+end
+
+local function VolumeAvailable()
+    return Player.ComputeControlState(ns.State.Get(), TogetherState()).volume.enabled
+end
+
+-- One step up (delta > 0) or down: the wheel over the player and the two key
+-- bindings. Returns whether it did anything.
+function Player.NudgeVolume(delta)
+    if not VolumeAvailable() then return false end
+    SetVolumePercent(Player.StepVolume(ns.State.Get().volume, delta))
+    return true
+end
+
+-- The volume label's click: mute, or bring the kept level back.
+local function ToggleMute()
+    if not VolumeAvailable() then return end
+    local target, keep = Player.NextMute(CurrentVolumePercent(), muteMemory)
+    muteMemory = keep
+    SetVolumePercent(target, true)
 end
 
 -- ============================================================================
@@ -522,6 +614,25 @@ end
 -- builds lazily on the first Show().
 function Player.Init()
     EnsureProfile()
+
+    -- Key Bindings window text: the one place besides the SavedVariables where
+    -- this addon writes globals (BINDING_* is how the client reads them).
+    BINDING_HEADER_WOWIFY = ns.L.WOWIFY_BINDING_HEADER
+    BINDING_NAME_WOWIFY_VOLUME_UP = ns.L.WOWIFY_BINDING_VOLUME_UP
+    BINDING_NAME_WOWIFY_VOLUME_DOWN = ns.L.WOWIFY_BINDING_VOLUME_DOWN
+
+    -- Bindings.xml cannot reach `ns` (its scripts run in the global environment),
+    -- so each binding triggers a named callback on the game's EventRegistry and
+    -- this registers for it: no global of ours is needed. The binding has no key
+    -- by default, and no PAD key is ever touched.
+    -- UNVERIFIED: EventRegistry accepting an addon-made event name (documented in
+    -- the plugin's FrameXML notes with "MyAddon.PreferenceChanged"; not run in game).
+    if EventRegistry and EventRegistry.RegisterCallback then
+        pcall(EventRegistry.RegisterCallback, EventRegistry, "WoWify.VolumeUp",
+            function() Player.NudgeVolume(1) end, Player)
+        pcall(EventRegistry.RegisterCallback, EventRegistry, "WoWify.VolumeDown",
+            function() Player.NudgeVolume(-1) end, Player)
+    end
 end
 
 -- ============================================================================
@@ -994,13 +1105,29 @@ local function RenderSnapshot(snapshot)
     likeButton:SetButtonEnabled(controlState.like.enabled, controlState.like.disabledReason)
     likeButton:SetActive(controlState.like.active)
 
-    volumeBar:SetCanSeek(false, controlState.volume.disabledReason)
-    if controlState.volume.enabled then
-        volumeBar:SetProgress(controlState.volume.value)
-        volumePercentLabel:SetText(("%d%%"):format(math.floor(controlState.volume.value * 100 + 0.5)))
+    -- The volume bar is draggable while the source can set it; a drag in
+    -- progress keeps the cursor's level, not the state's.
+    local volume = controlState.volume
+    volumeBar:SetCanSeek(volume.enabled, volume.disabledReason)
+    muteButton.disabledReason = volume.disabledReason
+    muteButton.isMuted = volume.enabled and volume.value <= 0
+    if volume.enabled then
+        if not volumeDrag.IsActive() then
+            volumeBar:SetProgress(volume.value)
+            volumePercentLabel:SetText(("%d%%"):format(math.floor(volume.value * 100 + 0.5)))
+        end
     else
+        volumeDrag.Cancel()
         volumeBar:SetProgress(0)
         volumePercentLabel:SetText(ns.L.WOWIFY_UI_VOLUME_PLACEHOLDER)
+    end
+    -- The wheel is taken only while it can do something, so the camera zoom
+    -- still works over a player whose volume is out of reach (and over the
+    -- compact bar, which shows no volume).
+    local wantWheel = volume.enabled and currentLayout ~= "compact"
+    if wantWheel ~= wheelOn then
+        wheelOn = wantWheel
+        panel:EnableMouseWheel(wantWheel)
     end
 end
 
@@ -1125,6 +1252,50 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     LayoutRowTexts(button, button.TitleText, button.ArtistText)
 end
 
+-- Runs one entry of the queue row menu on the row at 1-based `index`. Positions
+-- on the wire are 0-based among the rows held; the companion checks the revision.
+local function RunQueueMenuAction(id, index)
+    local P, controls = ns.Link and ns.Link.Protocol, ns.Link and ns.Link.Controls
+    if not (P and controls) then return end
+    local at = index - 1
+    if id == "jump" then
+        controls.QueueEdit(P.QUEUE_OP_JUMP, at)
+    elseif id == "next" then
+        controls.QueueEdit(P.QUEUE_OP_MOVE, at, 0)
+    elseif id == "up" then
+        controls.QueueEdit(P.QUEUE_OP_MOVE, at, at - 1)
+    elseif id == "down" then
+        controls.QueueEdit(P.QUEUE_OP_MOVE, at, at + 1)
+    elseif id == "remove" then
+        controls.QueueEdit(P.QUEUE_OP_REMOVE, at)
+    elseif id == "clear" then
+        controls.QueueEdit(P.QUEUE_OP_CLEAR)
+    end
+end
+
+-- The Queue tab's right-click menu, in the game's context menu (the API
+-- UI/QuickMenu.lua uses). Mouse only for now: a gamepad has no way to open it
+-- (recorded limit). When editing is unavailable it is one greyed line saying why.
+-- UNVERIFIED: MenuUtil.CreateTitle / CreateDivider inserted with rootDescription:Insert
+-- (named on warcraft.wiki.gg's 11.0.0 API changes page; not read in source).
+local function OpenQueueMenu(_, index, row)
+    if not (MenuUtil and MenuUtil.CreateContextMenu and MenuUtil.CreateButton) then return end
+    local state = ns.State.Get()
+    local queueEdit = Player.ComputeControlState(state, TogetherState()).queueEdit
+    local model = Player.QueueMenuModel(index, #(state.queue or {}), queueEdit)
+    MenuUtil.CreateContextMenu(row, function(_, root)
+        for _, entry in ipairs(model) do
+            if entry.id == "divider" then
+                root:Insert(MenuUtil.CreateDivider())
+            elseif entry.id == "note" then
+                root:Insert(MenuUtil.CreateTitle(entry.label))
+            else
+                root:Insert(MenuUtil.CreateButton(entry.label, function() RunQueueMenuAction(entry.id, index) end))
+            end
+        end
+    end)
+end
+
 -- A tab whose feature does not exist yet (Search needs a companion
 -- feature that does not exist yet): one centred,
 -- wrapped, explanatory label, built through ns.Widgets' own documented
@@ -1182,6 +1353,7 @@ local function BuildTabSpecs()
                 return ns.Panes.List.Create(parent, {
                     getData = function() return ns.State.Get().queue end,
                     renderRow = RenderQueueRow,
+                    onRightClick = OpenQueueMenu,
                     getEmptyText = function()
                         local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
                         local kind = ns.Panes.List.QueuePaneState(ns.State.Get(), fixtureRunning)
@@ -1345,8 +1517,36 @@ local function EnsureBuilt()
     volumeRow = CreateFrame("Frame", nil, panel) -- structural only.
     volumeLabel = ns.Widgets.CreateLabel(volumeRow, "small")
     volumeLabel:SetText(ns.L.WOWIFY_UI_VOLUME_LABEL)
-    volumeBar = ns.Widgets.CreateStatusBar(volumeRow, { height = VOLUME_BAR_HEIGHT, canSeek = false })
     volumePercentLabel = ns.Widgets.CreateLabel(volumeRow, "small")
+    volumeBar = ns.Widgets.CreateStatusBar(volumeRow, {
+        height = VOLUME_BAR_HEIGHT,
+        canSeek = false,
+        -- Like the seek bar: it follows the cursor while the mouse is down and
+        -- one command goes out on release.
+        onSeek = function(ratio)
+            volumeDrag.Update(ratio)
+            volumeBar:SetProgress(ratio)
+            volumePercentLabel:SetText(("%d%%"):format(math.floor(ratio * 100 + 0.5)))
+        end,
+        onSeekRelease = function()
+            local ratio = volumeDrag.Release()
+            if ratio and VolumeAvailable() then SetVolumePercent(ratio * 100) end
+            RenderSnapshot(ns.State.Get()) -- snap back to the state if nothing changed it
+        end,
+    })
+
+    -- The "Vol" label is also the mute button: a transparent button over it, so
+    -- the look is unchanged.
+    muteButton = CreateFrame("Button", nil, volumeRow)
+    muteButton:SetAllPoints(volumeLabel)
+    muteButton:SetScript("OnClick", ToggleMute)
+    muteButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(self.disabledReason or (self.isMuted and ns.L.WOWIFY_UI_UNMUTE or ns.L.WOWIFY_UI_MUTE),
+            1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    muteButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Defensive, runs every real build (in-game/simulator; the headless
     -- harness never calls EnsureBuilt -- see this file's own header
@@ -1410,6 +1610,15 @@ local function EnsureBuilt()
     -- EVERY layout/theme as of this fix, which is a real on-frame close path
     -- without adding a second visible control that would only exist for two
     -- of three themes.
+    -- The wheel over the player's own surface steps the volume. A child with a
+    -- wheel handler of its own (the queue list's scroll box) keeps its wheel; one
+    -- without passes it down to the frame behind it (UIHANDLER_OnMouseWheel:
+    -- "the event is passed on to underlying frames"). Taken only while the
+    -- volume can be set: see RenderSnapshot.
+    panel:SetScript("OnMouseWheel", function(_, delta)
+        Player.NudgeVolume(delta)
+    end)
+
     panel:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" and ns.QuickMenu then
             ns.QuickMenu.Toggle(panel)
@@ -1492,6 +1701,7 @@ local function EnsureBuilt()
             progressTicker = nil
         end
         seekDrag.Cancel()
+        volumeDrag.Cancel()
     end)
 end
 

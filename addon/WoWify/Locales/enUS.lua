@@ -50,6 +50,25 @@ L.WOWIFY_UI_REASON_NO_SHUFFLE = "This source doesn't support shuffle."
 L.WOWIFY_UI_REASON_NO_REPEAT = "This source doesn't support repeat."
 L.WOWIFY_UI_REASON_NO_LIKE = "Connect Spotify in the companion app to like tracks"
 L.WOWIFY_UI_REASON_TOGETHER_LOCKED = "Listening with %s"
+L.WOWIFY_UI_REASON_NO_VOLUME = "Volume needs the Spotify extension"
+L.WOWIFY_UI_REASON_NO_QUEUE_EDIT = "Queue editing needs the Spotify extension"
+
+-- The volume label is a button: mute and restore.
+L.WOWIFY_UI_MUTE = "Mute"
+L.WOWIFY_UI_UNMUTE = "Unmute"
+
+-- The Queue tab's right-click menu on a song.
+L.WOWIFY_QUEUE_PLAY_NOW = "Play now"
+L.WOWIFY_QUEUE_PLAY_NEXT = "Play next"
+L.WOWIFY_QUEUE_MOVE_UP = "Move up"
+L.WOWIFY_QUEUE_MOVE_DOWN = "Move down"
+L.WOWIFY_QUEUE_REMOVE = "Remove"
+L.WOWIFY_QUEUE_CLEAR = "Clear queue"
+
+-- Key bindings (the game's Key Bindings window).
+L.WOWIFY_BINDING_HEADER = "WoWify"
+L.WOWIFY_BINDING_VOLUME_UP = "Volume up"
+L.WOWIFY_BINDING_VOLUME_DOWN = "Volume down"
 
 -- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
 -- tab strip (Lyrics, Playlists, Search, Queue, Together).

@@ -100,6 +100,8 @@ local function ConnectedSnapshot(overrides)
     snapshot.canLike = true
     snapshot.canShuffle = true
     snapshot.canRepeat = true
+    snapshot.canVolume = true
+    snapshot.canQueueEdit = true
     for key, value in pairs(overrides or {}) do
         snapshot[key] = value
     end
@@ -755,6 +757,77 @@ test("a listener the host let in keeps play, skip and seek, but not shuffle and 
         assertEqual(state[name].disabledReason, "Listening with Host-Realm")
     end
     assertEqual(state.like.enabled, true)
+end)
+
+test("volume needs canVolume, with a reason; Listen Along never locks it", function()
+    local Player = FreshPlayer()
+    local off = Player.ComputeControlState(ConnectedSnapshot({ canVolume = false }))
+    assertEqual(off.volume.enabled, false)
+    assertEqual(off.volume.disabledReason, "Volume needs the Spotify extension")
+    local gone = Player.ComputeControlState(DisconnectedSnapshot())
+    assertEqual(gone.volume.disabledReason, "Not connected to a source yet.")
+    local listening = Player.ComputeControlState(ConnectedSnapshot(), LOCKED)
+    assertEqual(listening.volume.enabled, true)
+end)
+
+test("queueEdit needs canQueueEdit and not a listening session", function()
+    local Player = FreshPlayer()
+    local ok = Player.ComputeControlState(ConnectedSnapshot())
+    assertEqual(ok.queueEdit.enabled, true)
+    assertEqual(ok.queueEdit.disabledReason, nil)
+    local off = Player.ComputeControlState(ConnectedSnapshot({ canQueueEdit = false }))
+    assertEqual(off.queueEdit.enabled, false)
+    assertEqual(off.queueEdit.disabledReason, "Queue editing needs the Spotify extension")
+    for _, together in ipairs({ LOCKED, LET_IN }) do
+        local state = Player.ComputeControlState(ConnectedSnapshot(), together)
+        assertEqual(state.queueEdit.enabled, false, "a listener cannot edit")
+        assertEqual(state.queueEdit.disabledReason, "Listening with Host-Realm")
+    end
+    local gone = Player.ComputeControlState(DisconnectedSnapshot())
+    assertEqual(gone.queueEdit.enabled, false)
+    assertEqual(gone.queueEdit.disabledReason, "Not connected to a source yet.")
+end)
+
+test("StepVolume moves 5 percent and stays within 0..100", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.StepVolume(0.7, 1), 75)
+    assertEqual(Player.StepVolume(0.7, -1), 65)
+    assertEqual(Player.StepVolume(0.98, 1), 100)
+    assertEqual(Player.StepVolume(0.02, -1), 0)
+    assertEqual(Player.StepVolume(nil, 1), 5, "unknown counts as 0")
+end)
+
+test("NextMute mutes with sound, restores from silence, and falls back to 50", function()
+    local Player = FreshPlayer()
+    local level, kept = Player.NextMute(70, nil)
+    assertEqual(level, 0)
+    assertEqual(kept, 70)
+    level, kept = Player.NextMute(0, 70)
+    assertEqual(level, 70, "restores")
+    assertEqual(kept, nil)
+    level = Player.NextMute(0, nil)
+    assertEqual(level, 50, "nothing kept")
+    level = Player.NextMute(0, 0)
+    assertEqual(level, 50, "a kept 0 is no level")
+end)
+
+test("QueueMenuModel offers what applies to the row, and one greyed line when disabled", function()
+    local Player = FreshPlayer()
+    local on = { enabled = true }
+    local function Ids(index, count, entry)
+        local ids = {}
+        for _, e in ipairs(Player.QueueMenuModel(index, count, entry)) do ids[#ids + 1] = e.id end
+        return table.concat(ids, ",")
+    end
+    assertEqual(Ids(1, 3, on), "jump,down,remove,divider,clear", "first row: no next, no up")
+    assertEqual(Ids(2, 3, on), "jump,next,up,down,remove,divider,clear")
+    assertEqual(Ids(3, 3, on), "jump,next,up,remove,divider,clear", "last row: no down")
+    assertEqual(Ids(1, 1, on), "jump,remove,divider,clear")
+    local off = Player.QueueMenuModel(2, 3, { enabled = false, disabledReason = "why" })
+    assertEqual(#off, 1)
+    assertEqual(off[1].id, "note")
+    assertEqual(off[1].label, "why")
+    assertEqual(Player.QueueMenuModel(1, 3, on)[1].label, "Play now")
 end)
 
 test("not listening, or a missing or partial together table, changes nothing", function()
