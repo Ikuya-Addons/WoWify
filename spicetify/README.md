@@ -19,6 +19,8 @@ the same PC. Its only other network request is the cover picture read described 
   album), how many songs each playlist holds, your five most recently played playlists and
   albums, and Liked Songs. At most 300 entries. It is read again every minute and sent again
   when a playlist or album is added, removed or renamed;
+- the address of the playing track, and of each song in a page of songs (local files, episodes
+  and adverts have none);
 - on request, one page (up to 50) of songs, with title, artist and length, of a playlist, album
   or Liked Songs that it listed;
 - on request, a small 128 by 128 picture of a playlist's cover, so the game can show it.
@@ -28,10 +30,11 @@ ending in `.scdn.co` or `.spotifycdn.com`), the same pictures Spotify itself sho
 nothing from anywhere else, and only for playlists it has listed. The library list only says
 whether a playlist has a cover; the picture's address is never sent to the companion.
 
-The companion can ask it for exactly eleven things: play, pause, next, previous, seek, shuffle,
+The companion can ask it for exactly thirteen things: play, pause, next, previous, seek, shuffle,
 repeat, like, read a page of songs of a listed playlist or album, start a listed playlist or
-album (from the top or from a chosen song), and `cover` (the small picture of a listed
-playlist). Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
+album (from the top or from a chosen song), `cover` (the small picture of a listed
+playlist), and `playTrack` and `queueTrack` (start one track, or add it to the queue). The
+companion asks for those two only in a Listen Along session you joined or are hosting. Anything not in your library is refused. Nothing else is run. The file is one short script you can read in full:
 `wowify.js`.
 
 The pairing token is kept in Spotify's local storage, which other Spicetify extensions can read.

@@ -31,7 +31,7 @@ test("buildState from a full Player.data", () => {
     shuffle: true,
     repeat: 2,
     liked: true,
-    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true },
+    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false },
   });
 });
 
@@ -50,7 +50,8 @@ test("buildState with missing metadata gives empty strings", () => {
     assert.strictEqual(s.positionMs, 0);
     assert.strictEqual(s.playing, false);
     assert.strictEqual(s.liked, false);
-    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false });
+    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false });
+    assert.ok(!("track" in s));
   }
 });
 
@@ -357,4 +358,89 @@ test("fetchCoverResponse refuses a redirect that ended off the image hosts", asy
     await assert.rejects(h.fetchCoverResponse(reply(url), "https://i.scdn.co/image/x"), /fetch failed/, String(url));
   }
   await assert.rejects(h.fetchCoverResponse(async () => ({ ok: false, url: "https://i.scdn.co/image/x" }), "https://i.scdn.co/image/x"), /fetch failed/);
+});
+
+const ID = "4uLU6hMCjMI75M1A2tKUQC";
+const URI = "spotify:track:" + ID;
+
+test("trackUri accepts only spotify:track: plus 22 letters or digits", () => {
+  assert.strictEqual(h.trackUri(URI), URI);
+  for (const bad of ["", "spotify:track:abc", URI + "x", "spotify:episode:" + ID, "spotify:local:a:b:c:1", "spotify:ad:" + ID,
+    "spotify:track:" + ID.slice(0, 21) + "-", "spotify:track:" + ID + "\n", undefined, null, 5, {}]) {
+    assert.strictEqual(h.trackUri(bad), "", String(bad));
+  }
+});
+
+test("buildState names the playing track only when it is a track", () => {
+  assert.strictEqual(h.buildState({ ...playerData, item: { ...playerData.item, uri: URI } }, false, allCaps).track, URI);
+  assert.ok(!("track" in h.buildState(playerData, false, allCaps)));
+  assert.ok(!("track" in h.buildState({ ...playerData, item: { uri: "spotify:episode:" + ID, metadata: {} } }, false, allCaps)));
+  assert.strictEqual(h.buildState(playerData, false, { ...allCaps, playTrack: true, queueTrack: true }).can.playTrack, true);
+});
+
+test("track rows carry uri only for real tracks", () => {
+  assert.deepStrictEqual(h.mapTrack({ name: "S", uri: URI, artists: [{ name: "A" }], duration: { milliseconds: 1 } }), { title: "S", artist: "A", durationMs: 1, uri: URI });
+  assert.deepStrictEqual(h.mapTrack({ track: { name: "T", uri: URI } }), { title: "T", artist: "", durationMs: 0, uri: URI });
+  assert.ok(!("uri" in h.mapTrack({ name: "S", uri: "spotify:local:a:b:c:9" })));
+});
+
+test("a 40-row page with uris stays inside the message limits", () => {
+  const items = Array.from({ length: 40 }, (_, i) => ({ name: "T".repeat(100), artists: [{ name: "A".repeat(100) }], uri: "spotify:track:" + String(i).padStart(22, "0"), duration: { milliseconds: 1 } }));
+  const page = h.parsePage({ items, totalLength: 40 });
+  const bytes = h.byteLen(JSON.stringify({ type: "tracks", id: 1, total: 40, offset: 0, tracks: page.tracks }));
+  assert.ok(bytes < 60000, String(bytes));
+});
+
+test("validateTrackArg", () => {
+  assert.deepStrictEqual(h.validateTrackArg("playTrack", { uri: URI, positionMs: 5000 }), { ok: true, uri: URI, positionMs: 5000 });
+  assert.strictEqual(h.validateTrackArg("playTrack", { uri: URI }).positionMs, 0);
+  assert.strictEqual(h.validateTrackArg("playTrack", { uri: URI, positionMs: 86400000 }).ok, true);
+  for (const a of [{ uri: URI, positionMs: -1 }, { uri: URI, positionMs: 86400001 }, { uri: URI, positionMs: 1.5 }, { uri: URI, positionMs: "5" },
+    { uri: "spotify:track:short" }, { uri: "spotify:playlist:" + ID }, null, "x", {}]) {
+    assert.strictEqual(h.validateTrackArg("playTrack", a).ok, false, JSON.stringify(a));
+  }
+  assert.deepStrictEqual(h.validateTrackArg("queueTrack", { uri: URI }), { ok: true, uri: URI });
+  assert.strictEqual(h.validateTrackArg("queueTrack", { uri: "nope" }).ok, false);
+});
+
+function fakePlayer(opts) {
+  const log = [];
+  let t = 0;
+  let cur = "";
+  const deps = {
+    play: async (uri) => { log.push("play " + uri); if (opts.reject) throw new Error("no"); cur = opts.never ? "spotify:track:other" + "0".repeat(10) : uri; if (opts.lag) cur = ""; },
+    current: () => { if (opts.lag && t >= opts.lag) cur = URI; return cur; },
+    seek: (ms) => log.push("seek " + ms),
+    sleep: async (ms) => { t += ms; },
+    now: () => t,
+  };
+  return { deps, log };
+}
+
+test("startTrack plays, then seeks past 1500 ms", async () => {
+  const f = fakePlayer({});
+  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 9000 }), null);
+  assert.deepStrictEqual(f.log, ["play " + URI, "seek 9000"]);
+});
+
+test("startTrack does not seek near the top", async () => {
+  const f = fakePlayer({});
+  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 1500 }), null);
+  assert.deepStrictEqual(f.log, ["play " + URI]);
+});
+
+test("startTrack waits for the player to report the track", async () => {
+  const f = fakePlayer({ lag: 700 });
+  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 4000 }), null);
+  assert.deepStrictEqual(f.log, ["play " + URI, "seek 4000"]);
+});
+
+test("startTrack gives up after 3 s when the track never plays", async () => {
+  const f = fakePlayer({ never: true });
+  assert.strictEqual(await h.startTrack(f.deps, { uri: URI, positionMs: 4000 }), "not playing");
+  assert.deepStrictEqual(f.log, ["play " + URI]);
+});
+
+test("startTrack passes a rejected play through", async () => {
+  await assert.rejects(h.startTrack(fakePlayer({ reject: true }).deps, { uri: URI, positionMs: 0 }), /no/);
 });
