@@ -267,7 +267,36 @@ function Player.ShouldScrollTitle(layoutName, db)
     return layoutName == "compact" and db ~= nil and db.compactScrollTitle == true
 end
 
-function Player.ComputeControlState(snapshot)
+-- Listen Along. `together` is nil or { listening, locked, canControl, host } (what
+-- TogetherWire.PlayerState() reports). While listening, shuffle and repeat are
+-- off (they would change only this player, which follows the host); play, skip
+-- and seek are off too while `locked`, and like and volume never are. A listener
+-- the host let in (`canControl`) keeps play, skip and seek: Player.TogetherRoute
+-- sends those to the session.
+local function ApplyTogether(controls, together)
+    if type(together) ~= "table" or together.listening ~= true then return end
+    local reason = ns.L.WOWIFY_UI_REASON_TOGETHER_LOCKED:format(tostring(together.host or ""))
+    local names = { "shuffle", "repeatMode" }
+    if together.locked == true then
+        for _, name in ipairs({ "play", "next", "prev", "seek" }) do names[#names + 1] = name end
+    end
+    for _, name in ipairs(names) do
+        controls[name].enabled = false
+        controls[name].disabledReason = reason
+    end
+end
+
+-- Where a control goes while listening: "local" (act as always), "session"
+-- (ask the host: returns the session's action name) or "blocked". Pure.
+local TOGETHER_ACTION = { Play = "resume", Pause = "pause", Next = "next", Prev = "previous", Seek = "seek" }
+
+function Player.TogetherRoute(together, name)
+    if type(together) ~= "table" or together.listening ~= true or name == "SetLike" then return "local" end
+    if together.canControl == true and TOGETHER_ACTION[name] then return "session", TOGETHER_ACTION[name] end
+    return "blocked"
+end
+
+function Player.ComputeControlState(snapshot, together)
     snapshot = snapshot or {}
     local connected = snapshot.connected == true
     local repeatMode = snapshot.repeatMode or "off"
@@ -281,7 +310,7 @@ function Player.ComputeControlState(snapshot)
     local volumeEntry = ControlEntry(connected, true, nil, nil)
     volumeEntry.value = snapshot.volume or 0
 
-    return {
+    local controls = {
         play = ControlEntry(connected, true, snapshot.playing == true, nil),
         next = ControlEntry(connected, snapshot.canNext == true, nil, "WOWIFY_UI_REASON_NO_NEXT"),
         prev = ControlEntry(connected, snapshot.canPrev == true, nil, "WOWIFY_UI_REASON_NO_PREV"),
@@ -292,6 +321,9 @@ function Player.ComputeControlState(snapshot)
         repeatMode = repeatEntry,
         volume = volumeEntry,
     }
+    -- A disconnected player keeps its own reason: the connection comes first.
+    if connected then ApplyTogether(controls, together) end
+    return controls
 end
 
 -- The repeat button's cycle: off -> all -> one -> off. Anything else starts it.
@@ -428,7 +460,23 @@ local seekDrag = Player.NewSeekDrag()
 
 -- Calls ns.Link.Controls[name](...) when the link layer is loaded; a refusal is
 -- already visible as a disabled button, so the result is dropped.
+-- The Listen Along lock and routing, when that module is loaded: see
+-- Link/TogetherWire.lua. nil when there is no session to listen to.
+local function TogetherState()
+    local wire = ns.Link and ns.Link.TogetherWire
+    return wire and wire.PlayerState and wire.PlayerState() or nil
+end
+
+-- Listening: a transport control is either blocked, or (a listener the host let
+-- in) asked of the host instead of done here. See Player.TogetherRoute.
 local function Control(name, ...)
+    local mode, action = Player.TogetherRoute(TogetherState(), name)
+    if mode == "blocked" then return end
+    if mode == "session" then
+        local session = ns.Link.TogetherWire.Session()
+        session:Control(action, ...)
+        return
+    end
     local controls = ns.Link and ns.Link.Controls
     if controls then controls[name](...) end
 end
@@ -861,7 +909,7 @@ local function RenderSnapshot(snapshot)
     end
     snapshot = snapshot or ns.State.Get()
 
-    local controlState = Player.ComputeControlState(snapshot)
+    local controlState = Player.ComputeControlState(snapshot, TogetherState())
     local connected = snapshot.connected == true
 
     if connected then
@@ -1197,7 +1245,8 @@ local function EnsureBuilt()
             local ratio = seekDrag.Release()
             local state = ns.State.Get()
             local duration = state.duration
-            if ratio and duration and duration > 0 and Player.ComputeControlState(state).seek.enabled then
+            if ratio and duration and duration > 0
+                and Player.ComputeControlState(state, TogetherState()).seek.enabled then
                 Control("Seek", ratio * duration)
             end
             RenderSnapshot(ns.State.Get()) -- snap back to the state if nothing changed it

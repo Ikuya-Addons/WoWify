@@ -342,6 +342,15 @@ local function GetEmptyText()
     return ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY
 end
 
+-- Starting a list changes only this player, which follows the host while a
+-- Listen Along session is on, so it is not offered then.
+local function MayPlayHere()
+    local wire = ns.Link and ns.Link.TogetherWire
+    local together = wire and wire.PlayerState and wire.PlayerState()
+    local player = ns.Player
+    return not (player and player.TogetherRoute and player.TogetherRoute(together, "PlayList") == "blocked")
+end
+
 local function OnRowClick(data)
     if not IsRowClickable(data) then
         return
@@ -351,7 +360,7 @@ local function OnRowClick(data)
         ns.Link.Session.Poke() -- ask for its songs now, not on the link's next tick
     else
         local open = ns.State.Get().openList
-        if open then
+        if open and MayPlayHere() then
             ns.Link.Controls.PlayList(open.item, data.track)
         end
     end
@@ -394,7 +403,7 @@ local function BuildHeaderStrip(strip)
         tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP,
         onClick = function()
             local open = ns.State.Get().openList
-            if open then
+            if open and MayPlayHere() then
                 ns.Link.Controls.PlayList(open.item, nil)
             end
         end,

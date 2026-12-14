@@ -722,3 +722,78 @@ test("ArtFilePath names pool files 1 to 255 and nothing else", function()
     assertEqual(Player.ArtFilePath(nil), nil, "nil")
     assertEqual(Player.ArtFilePath("7"), nil, "not a number")
 end)
+
+-- ============================================================================
+-- Listen Along: the lock on a listener's transport
+-- ============================================================================
+
+local LOCKED = { listening = true, locked = true, canControl = false, host = "Host-Realm" }
+local LET_IN = { listening = true, locked = false, canControl = true, host = "Host-Realm" }
+
+test("a locked listener's transport is disabled with the reason, like and volume are not", function()
+    local Player = FreshPlayer()
+    local state = Player.ComputeControlState(ConnectedSnapshot({ playing = true, shuffle = true }), LOCKED)
+    for _, name in ipairs({ "play", "next", "prev", "seek", "shuffle", "repeatMode" }) do
+        assertEqual(state[name].enabled, false, name .. " is locked")
+        assertEqual(state[name].disabledReason, "Listening with Host-Realm", name .. " says why")
+    end
+    assertEqual(state.like.enabled, true, "like always works")
+    assertEqual(state.like.disabledReason, nil, "and has no reason")
+    assertEqual(state.volume.enabled, true, "volume is not transport")
+    assertEqual(state.play.active, true, "a lit button stays lit")
+    assertEqual(state.shuffle.active, true, "a lit button stays lit")
+end)
+
+test("a listener the host let in keeps play, skip and seek, but not shuffle and repeat", function()
+    local Player = FreshPlayer()
+    local state = Player.ComputeControlState(ConnectedSnapshot(), LET_IN)
+    for _, name in ipairs({ "play", "next", "prev", "seek" }) do
+        assertEqual(state[name].enabled, true, name .. " is for a listener who may control")
+    end
+    for _, name in ipairs({ "shuffle", "repeatMode" }) do
+        assertEqual(state[name].enabled, false, name .. " would change only this player")
+        assertEqual(state[name].disabledReason, "Listening with Host-Realm")
+    end
+    assertEqual(state.like.enabled, true)
+end)
+
+test("not listening, or a missing or partial together table, changes nothing", function()
+    local Player = FreshPlayer()
+    local plain = Player.ComputeControlState(ConnectedSnapshot())
+    for _, together in ipairs({ { listening = false, locked = true, host = "X" }, {}, false }) do
+        local state = Player.ComputeControlState(ConnectedSnapshot(), together)
+        for _, name in ipairs({ "play", "next", "prev", "seek", "like", "shuffle", "repeatMode", "volume" }) do
+            assertEqual(state[name].enabled, plain[name].enabled, name)
+            assertEqual(state[name].disabledReason, plain[name].disabledReason, name)
+        end
+    end
+end)
+
+test("a disconnected player keeps its own reason while listening", function()
+    local Player = FreshPlayer()
+    local state = Player.ComputeControlState(DisconnectedSnapshot(), LOCKED)
+    assertEqual(state.play.enabled, false)
+    assertEqual(state.play.disabledReason, "Not connected to a source yet.")
+end)
+
+test("TogetherRoute sends a let-in listener's transport to the session and blocks the rest", function()
+    local Player = FreshPlayer()
+    local route = Player.TogetherRoute
+    assertEqual(select(1, route(nil, "Play")), "local", "no session")
+    assertEqual(select(1, route({ listening = false }, "Play")), "local", "not listening")
+    assertEqual(select(1, route(LOCKED, "Play")), "blocked")
+    assertEqual(select(1, route(LOCKED, "Seek")), "blocked")
+    assertEqual(select(1, route(LOCKED, "SetShuffle")), "blocked")
+    assertEqual(select(1, route(LOCKED, "SetLike")), "local", "like is the listener's own")
+    local mode, action = route(LET_IN, "Play")
+    assertEqual(mode, "session")
+    assertEqual(action, "resume")
+    assertEqual(select(2, route(LET_IN, "Pause")), "pause")
+    assertEqual(select(2, route(LET_IN, "Next")), "next")
+    assertEqual(select(2, route(LET_IN, "Prev")), "previous")
+    assertEqual(select(2, route(LET_IN, "Seek")), "seek")
+    assertEqual(select(1, route(LET_IN, "SetShuffle")), "blocked")
+    assertEqual(select(1, route(LET_IN, "SetRepeat")), "blocked")
+    assertEqual(select(1, route(LET_IN, "SetLike")), "local")
+    assertEqual(select(1, route(LET_IN, "PlayList")), "blocked", "a list would change this player only")
+end)
