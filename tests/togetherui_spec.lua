@@ -369,3 +369,55 @@ test("what the banner says after a song was chosen", function()
     assertEqual(B.PickOutcome("now", false, "cannotPlay"), ns.L.WOWIFY_TOGETHER_WHY_CANNOT_PLAY)
     assertEqual(B.PickOutcome("now", nil, nil, true), ns.L.WOWIFY_PICK_CANT_SHARE)
 end)
+
+test("a click that cannot play while listening says why instead of nothing", function()
+    local _, ns = Fresh()
+    assertEqual(ns.Browser.BlockedNotice({ listening = true, host = "Thrall-Realm" }), "Listening with Thrall-Realm")
+    assertEqual(ns.Browser.BlockedNotice(nil), "Listening with ", "no state still gives a sentence")
+end)
+
+-- ============================================================================
+-- The now-playing strip and the helper's switch
+-- ============================================================================
+
+test("the strip shows the song and nothing else when all is well", function()
+    local T = Fresh()
+    local view = HostView()
+    view.song = { title = "Nightsong", artist = "David", unavailable = false, holding = false }
+    local strip = T.NowStrip(view, "Realm", true)
+    assertEqual(strip.title, "Nightsong")
+    assertEqual(strip.artist, "David")
+    assertEqual(strip.empty, false)
+    assertEqual(#strip.notes, 0)
+    view.song = nil
+    strip = T.NowStrip(view, "Realm", true)
+    assertEqual(strip.empty, true, "no song yet")
+    assertEqual(strip.title, "Nothing playing yet.")
+end)
+
+test("the strip says what is in the way of a listener", function()
+    local T = Fresh()
+    local view = { role = "listener", host = "Thrall-Realm", people = {}, queue = {}, chat = {}, waiting = true,
+        song = { title = "T", artist = "A", unavailable = true, holding = true } }
+    local notes = T.NowStrip(view, "Elsewhere", false).notes
+    assertEqual(notes[1], "Waiting for Thrall-Realm...")
+    assertEqual(notes[2], "Spotify can't play this song")
+    assertEqual(notes[3], "Waiting for your Spotify to finish what it is playing.")
+    assertEqual(notes[4], "You see the session but hear nothing: install the Spotify extension to listen")
+    assertEqual(T.NowStrip(view, "Realm", false).notes[1], "Waiting for Thrall...", "own realm left off")
+    local calm = { role = "listener", people = {}, song = { title = "T", artist = "" } }
+    assertEqual(#T.NowStrip(calm, "R", true).notes, 0)
+    -- A host never hears nothing.
+    assertEqual(#T.NowStrip({ role = "host", people = {}, song = { title = "T", artist = "" } }, "R", false).notes, 0)
+end)
+
+test("a helper gets the control switch in the listener layout, a plain listener does not", function()
+    local T = Fresh()
+    local view = HostView()
+    view.role = "listener"
+    assertEqual(T.HasControlSwitch(view, "Jaina-Realm"), true, "a helper")
+    assertEqual(T.HasControlSwitch(view, "Anduin-Other"), false, "a listener")
+    view.role = "host"
+    assertEqual(T.HasControlSwitch(view, "Thrall-Realm"), true, "the host")
+    assertEqual(T.HasControlSwitch({ role = "none", people = {} }, "x"), false)
+end)

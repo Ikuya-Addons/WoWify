@@ -34,7 +34,10 @@ local ROW_PADDING = 6
 local PERSON_ROW_HEIGHT = 22
 local QUEUE_ROW_HEIGHT = 36
 local CAPTION_HEIGHT = 16
-local CHAT_HEIGHT = 84
+local CHAT_HEIGHT = 84 -- before the now-playing strip took its lines from it
+local NOW_HEIGHT = 18
+local STATUS_HEIGHT = 14
+local ARTIST_SHARE = 0.4 -- of the strip's width, at most, for the artist
 local FEEDBACK_HEIGHT = 14
 local CHAT_MAX_BYTES = 180 -- the session's own clip of a line
 local NAME_MAX_BYTES = 48
@@ -183,6 +186,45 @@ function Together.CanAdd(view)
     return Together.Mode(view) ~= "none" and view.canControl == true
 end
 
+-- Whether the player sees the control switch ("Listeners can control"): the host,
+-- and a helper who may flip it too. Other listeners only read what it is set to.
+function Together.HasControlSwitch(view, me)
+    local role = Together.MyRole(view, me)
+    return role == "host" or role == "helper"
+end
+
+-- Together.NowStrip(view, ownRealm, canPlay) -> { title, artist, empty, notes }
+--
+-- The "now playing" strip: the session's song (the host's own, or what the host
+-- announced) and, as `notes`, what is in the way of the player following it:
+-- waiting to hear from the host, a song Spotify cannot play, a player busy with
+-- something else, and a listener who sees the session but cannot hear it.
+-- `canPlay` is whether this player's own Spotify can start a chosen song.
+function Together.NowStrip(view, ownRealm, canPlay)
+    local L = ns.L
+    local song = view.song
+    local strip = { title = "", artist = "", empty = true, notes = {} }
+    if type(song) == "table" and ((song.title or "") ~= "" or (song.artist or "") ~= "") then
+        strip.title, strip.artist, strip.empty = song.title or "", song.artist or "", false
+    else
+        strip.title = L.WOWIFY_TOGETHER_NOW_NOTHING
+    end
+    local notes = strip.notes
+    if view.waiting then
+        notes[#notes + 1] = L.WOWIFY_TOGETHER_NOW_WAITING:format(Together.DisplayName(view.host or "", ownRealm))
+    end
+    if type(song) == "table" and song.unavailable == true then
+        notes[#notes + 1] = L.WOWIFY_TOGETHER_NOW_UNAVAILABLE
+    end
+    if type(song) == "table" and song.holding == true then
+        notes[#notes + 1] = L.WOWIFY_TOGETHER_HOLDING
+    end
+    if Together.Mode(view) == "listener" and canPlay ~= true then
+        notes[#notes + 1] = L.WOWIFY_TOGETHER_NOW_NO_SOUND
+    end
+    return strip
+end
+
 -- Whether the player's Together tab is lit: a session is on, or the window is open.
 function Together.TabLit(view, windowShown)
     return windowShown == true or Together.Mode(view) ~= "none"
@@ -271,7 +313,8 @@ local styled = {} -- functions that restyle one control for a theme
 local noneGroup, sessionGroup, hostBar, listenBar
 local introLabel, endLabel, startButton, invitesCheck
 local groupButton, guildButton, nameBox, inviteButton, controlCheck, endButton
-local bannerLabel, leaveButton, controlLine
+local bannerLabel, leaveButton, controlLine, helperCheck
+local nowTitle, nowArtist, nowNote
 local peopleCaption, upNextCaption, addButton, peopleList, queueList
 local chatCaption, chatBox, chatInput, sendButton, feedbackLabel
 local dividers = {}
@@ -514,7 +557,7 @@ local function MakeInput(parent, hint, maxBytes)
     local box = CreateFrame("EditBox", nil, parent)
     box:SetHeight(CONTROL_HEIGHT)
     box:SetAutoFocus(false)
-    box:SetMaxBytes(maxBytes) -- UNVERIFIED: EditBox:SetMaxBytes on Forever (not in the checked docs)
+    box:SetMaxBytes(maxBytes)
     box:SetTextInsets(ROW_PADDING, ROW_PADDING, 0, 0)
     local theme = ns.Themes.Current()
     box:SetFont(theme.fontFace, theme.fontSizeBody, "") -- a font before any text
@@ -818,6 +861,13 @@ local function QueueKey(view, me)
     return table.concat(parts, "|")
 end
 
+-- Whether this player's own Spotify can start a chosen song (what a listener
+-- needs to hear the session).
+local function CanPlayHere()
+    local state = ns.State and ns.State.Get and ns.State.Get()
+    return type(state) == "table" and state.canPlayTrack == true
+end
+
 -- Everything on screen, from the view. Only called while the window is visible.
 local function Apply(view)
     local L = ns.L
@@ -841,7 +891,19 @@ local function Apply(view)
         SetText(bannerLabel, "banner", L.WOWIFY_TOGETHER_LISTENING_WITH:format(host))
         SetText(controlLine, "control", (view.controlOn and L.WOWIFY_TOGETHER_CONTROL_LINE_ON
             or L.WOWIFY_TOGETHER_CONTROL_LINE_OFF):format(host))
+        -- A helper may flip the switch; other listeners read what it is set to.
+        local helper = Together.HasControlSwitch(view, me)
+        helperCheck:SetShown(helper)
+        controlLine:SetShown(not helper)
+        helperCheck:SetChecked(view.controlOn == true)
     end
+
+    local theme = ns.Themes.Current()
+    local strip = Together.NowStrip(view, realm, CanPlayHere())
+    SetText(nowTitle, "nowTitle", strip.title)
+    SetColor(nowTitle, strip.empty and theme.textMuted or theme.textAccent)
+    SetText(nowArtist, "nowArtist", strip.artist)
+    SetText(nowNote, "nowNote", table.concat(strip.notes, "  -  "))
     SetText(peopleCaption, "people", L.WOWIFY_TOGETHER_PEOPLE:format(#view.people))
     addButton:SetShown(Together.CanAdd(view))
 
@@ -953,6 +1015,8 @@ local function Layout(theme)
     controlLine:SetPoint("BOTTOMLEFT", listenBar, "BOTTOMLEFT", 0, 0)
     controlLine:SetPoint("BOTTOMRIGHT", listenBar, "BOTTOMRIGHT", 0, 0)
     controlLine:SetHeight(CONTROL_HEIGHT)
+    helperCheck:ClearAllPoints()
+    helperCheck:SetPoint("BOTTOMLEFT", listenBar, "BOTTOMLEFT", 0, 0)
 
     sessionGroup.Divider:ClearAllPoints()
     sessionGroup.Divider:SetPoint("TOPLEFT", sessionGroup, "TOPLEFT", 0, -(barHeight + sp / 2))
@@ -961,9 +1025,25 @@ local function Layout(theme)
     -- People (a third) beside Up next, then Chat across the bottom.
     local inner = WINDOW_WIDTH - 2 * theme.panelInset
     local peopleWidth = math.floor((inner - sp) / 3)
-    local captionTop = barHeight + sp
+    -- The now-playing strip sits between the top rows and the two lists; the chat
+    -- gives it its height, so the lists and the window keep their size.
+    local nowTop = barHeight + sp
+    local nowHeight = NOW_HEIGHT + STATUS_HEIGHT + sp
+    local chatHeight = math.max(CAPTION_HEIGHT * 2, CHAT_HEIGHT - nowHeight)
+    nowArtist:ClearAllPoints()
+    nowArtist:SetPoint("TOPRIGHT", sessionGroup, "TOPRIGHT", 0, -nowTop)
+    nowArtist:SetSize(math.floor(inner * ARTIST_SHARE), NOW_HEIGHT)
+    nowTitle:ClearAllPoints()
+    nowTitle:SetPoint("TOPLEFT", sessionGroup, "TOPLEFT", 0, -nowTop)
+    nowTitle:SetPoint("TOPRIGHT", nowArtist, "TOPLEFT", -sp, 0)
+    nowTitle:SetHeight(NOW_HEIGHT)
+    nowNote:ClearAllPoints()
+    nowNote:SetPoint("TOPLEFT", sessionGroup, "TOPLEFT", 0, -(nowTop + NOW_HEIGHT))
+    nowNote:SetPoint("TOPRIGHT", sessionGroup, "TOPRIGHT", 0, -(nowTop + NOW_HEIGHT))
+    nowNote:SetHeight(STATUS_HEIGHT)
+    local captionTop = barHeight + sp + nowHeight
     local listTop = captionTop + CAPTION_HEIGHT + 2
-    local chatBottom = CONTROL_HEIGHT + 2 + FEEDBACK_HEIGHT + 2 + CHAT_HEIGHT
+    local chatBottom = CONTROL_HEIGHT + 2 + FEEDBACK_HEIGHT + 2 + chatHeight
     local listBottom = chatBottom + sp + CAPTION_HEIGHT + 2
     peopleCaption:ClearAllPoints()
     peopleCaption:SetPoint("TOPLEFT", sessionGroup, "TOPLEFT", 0, -captionTop)
@@ -989,7 +1069,7 @@ local function Layout(theme)
     chatBox:SetPoint("BOTTOMLEFT", sessionGroup, "BOTTOMLEFT", ROW_PADDING, CONTROL_HEIGHT + 2 + FEEDBACK_HEIGHT + 2)
     chatBox:SetPoint("BOTTOMRIGHT", sessionGroup, "BOTTOMRIGHT", -ROW_PADDING,
         CONTROL_HEIGHT + 2 + FEEDBACK_HEIGHT + 2)
-    chatBox:SetHeight(CHAT_HEIGHT)
+    chatBox:SetHeight(chatHeight)
     chatBox.Frame:ClearAllPoints()
     chatBox.Frame:SetPoint("TOPLEFT", chatBox, "TOPLEFT", -ROW_PADDING, 2)
     chatBox.Frame:SetPoint("BOTTOMRIGHT", chatBox, "BOTTOMRIGHT", ROW_PADDING, -2)
@@ -1069,6 +1149,35 @@ local function BuildBars()
         end
     end)
     controlLine = ns.Widgets.CreateLabel(listenBar, "muted")
+    -- A helper's own switch, in the place of the read-only line.
+    helperCheck = MakeCheckbox(listenBar, L.WOWIFY_TOGETHER_CONTROL_CHECK, L.WOWIFY_TOGETHER_CONTROL_TIP,
+        function(value)
+            local session = Session()
+            if session then
+                session:SetControl(value)
+            end
+        end)
+    helperCheck:Hide()
+end
+
+-- The now-playing strip: the song in the accent colour, its artist dim, and
+-- under it what keeps this player from following it, if anything.
+local function BuildNow()
+    nowTitle = sessionGroup:CreateFontString(nil, "OVERLAY")
+    nowArtist = sessionGroup:CreateFontString(nil, "OVERLAY")
+    nowNote = sessionGroup:CreateFontString(nil, "OVERLAY")
+    for _, text in ipairs({ nowTitle, nowArtist, nowNote }) do
+        text:SetWordWrap(false)
+        text:SetJustifyH("LEFT")
+    end
+    nowArtist:SetJustifyH("RIGHT")
+    styled[#styled + 1] = function(t)
+        nowTitle:SetFont(t.fontFace, t.fontSizeBody, "")
+        nowArtist:SetFont(t.fontFace, t.fontSizeSmall, "")
+        nowNote:SetFont(t.fontFace, t.fontSizeSmall, "")
+        SetColor(nowArtist, t.textMuted)
+        SetColor(nowNote, t.textBody)
+    end
 end
 
 local function BuildLists()
@@ -1103,14 +1212,14 @@ local function BuildChat()
     back.Bg = back:CreateTexture(nil, "BACKGROUND")
     back.Bg:SetAllPoints(back)
     boxBorders[#boxBorders + 1] = MakeBorder(back)
-    -- UNVERIFIED: ScrollingMessageFrame's SetMaxLines, SetFading, SetInsertMode, AddMessage with colour
+    -- UNVERIFIED: ScrollingMessageFrame's SetMaxLines, SetFading, AddMessage with colour
     -- arguments, Clear, ScrollUp/ScrollDown and ScrollToBottom on Forever (GetScrollOffset is documented).
+    -- New lines are inserted at the bottom, the frame's default.
     chatBox = CreateFrame("ScrollingMessageFrame", nil, sessionGroup)
     chatBox.Bg, chatBox.Frame = back.Bg, back
     chatBox:SetMaxLines(CHAT_MAX_LINES)
     chatBox:SetFading(false)
     chatBox:SetJustifyH("LEFT")
-    chatBox:SetInsertMode("BOTTOM")
     chatBox:EnableMouseWheel(true)
     local theme = ns.Themes.Current()
     chatBox:SetFont(theme.fontFace, theme.fontSizeSmall, "")
@@ -1154,6 +1263,7 @@ local function EnsureBuilt()
     sessionGroup:SetAllPoints(body)
     sessionGroup.Divider = MakeDivider(sessionGroup)
     BuildBars()
+    BuildNow()
     BuildLists()
     BuildChat()
     noneGroup:Hide()

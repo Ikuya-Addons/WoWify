@@ -356,6 +356,13 @@ function Browser.PickOutcome(mode, ok, why, cantShare)
     return ns.L.WOWIFY_PICK_CANT_SHARE
 end
 
+-- Browser.BlockedNotice(together) -> the sentence for a click that does nothing
+-- because this player follows a host (together as TogetherWire.PlayerState()).
+function Browser.BlockedNotice(together)
+    local host = type(together) == "table" and together.host or ""
+    return ns.L.WOWIFY_UI_REASON_TOGETHER_LOCKED:format(tostring(host))
+end
+
 -- The window's width, for the Listen Along window to leave room for it.
 function Browser.WindowWidth()
     return WINDOW_WIDTH
@@ -414,11 +421,19 @@ end
 
 -- Starting a list changes only this player, which follows the host while a
 -- Listen Along session is on, so it is not offered then.
+local ShowNotice -- below, with the banner
+
+-- Whether a click may start something on this player. When it may not, the
+-- reason is said on the banner for a few seconds instead of nothing happening.
 local function MayPlayHere()
     local wire = ns.Link and ns.Link.TogetherWire
     local together = wire and wire.PlayerState and wire.PlayerState()
     local player = ns.Player
-    return not (player and player.TogetherRoute and player.TogetherRoute(together, "PlayList") == "blocked")
+    if player and player.TogetherRoute and player.TogetherRoute(together, "PlayList") == "blocked" then
+        ShowNotice(Browser.BlockedNotice(together))
+        return false
+    end
+    return true
 end
 
 -- The pick-a-song mode while it is on: { onPicked, seq }, else nil. `status` is
@@ -433,6 +448,8 @@ local PICK_BANNER_HEIGHT = 28
 local SetPickStatus -- below, with the banner
 
 -- Which of the row's two buttons the pointer is on, from where the row put them.
+-- KNOWN LIMIT: the Play now / Add to queue chips are reached by the mouse cursor
+-- only (GetCursorPosition); a gamepad cannot choose them yet.
 local function PickZoneUnderCursor(button)
     local cursor = _G.GetCursorPosition
     local right = button:GetRight()
@@ -929,11 +946,13 @@ local function RefreshPlayerTabs()
 end
 
 -- The banner's sentence: the status of the last choice, else the invitation.
+local notice, noticeSeq -- a sentence the banner shows for a few seconds outside pick mode
+
 local function UpdateBanner()
     if not banner then
         return
     end
-    local text = pickStatus or ns.L.WOWIFY_PICK_BANNER
+    local text = notice or pickStatus or ns.L.WOWIFY_PICK_BANNER
     local width = bannerText:GetWidth()
     if type(width) == "number" and width > 0 then
         bannerText:SetTextTruncated(text)
@@ -946,8 +965,19 @@ end
 local function LayoutList()
     list:ClearAllPoints()
     list:SetPoint("TOPLEFT", body, "TOPLEFT", 0,
-        pick and -(PICK_BANNER_HEIGHT + ns.Themes.Current().spacing) or 0)
+        (pick or notice) and -(PICK_BANNER_HEIGHT + ns.Themes.Current().spacing) or 0)
     list:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+end
+
+-- Shows or hides the banner (pick mode, or a notice) and puts the list under it.
+local function ApplyBanner()
+    banner:SetShown(pick ~= nil or notice ~= nil)
+    bannerCancel:SetShown(pick ~= nil)
+    if pick then
+        Browser.FitButton(bannerCancel, ns.L.WOWIFY_PICK_CANCEL)
+    end
+    LayoutList()
+    UpdateBanner()
 end
 
 -- Shows or hides everything pick mode adds, and repaints the rows (their
@@ -957,13 +987,25 @@ local function ApplyPick()
         return
     end
     pickStatus = nil
-    banner:SetShown(pick ~= nil)
-    if pick then
-        Browser.FitButton(bannerCancel, ns.L.WOWIFY_PICK_CANCEL)
-    end
-    LayoutList()
-    UpdateBanner()
+    ApplyBanner()
     list:Refresh(true)
+end
+
+-- Says `text` on the banner for a few seconds, whether or not a song is being picked.
+ShowNotice = function(text)
+    if not banner then
+        return
+    end
+    notice = text
+    noticeSeq = (noticeSeq or 0) + 1
+    local mine = noticeSeq
+    ApplyBanner()
+    C_Timer.After(PICK_STATUS_SECONDS, function()
+        if noticeSeq == mine and notice then
+            notice = nil
+            ApplyBanner()
+        end
+    end)
 end
 
 -- Says `text` on the banner for a few seconds.
