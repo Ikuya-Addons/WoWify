@@ -23,6 +23,8 @@ Link\Strip.lua
 Link\Session.lua
 Link\Controls.lua
 Link\Presence.lua
+Link\Together.lua
+Link\TogetherWire.lua
 Locales\enUS.lua
 UI\Themes.lua
 UI\Widgets.lua
