@@ -15,9 +15,10 @@ local _, ns = ...
 -- PRELOAD. With the Playlists tab hidden and the preload setting on (Session
 -- passes `preload`), index pages are asked for anyway, ignoring where the
 -- reader is, until the index is complete, so the window opens already filled.
--- Only index pages: never an opened list's tracks and never covers, which ride
--- in the index rows (`art`). A revision change drops the index and the
--- preload starts over.
+-- Index pages, and the covers (`art`) of the rows the window shows first (its
+-- view rows plus COVER_LOOK_AHEAD), one request per COVER_HIDDEN_SECONDS until
+-- they have an answer; never an opened list's tracks. A revision change drops
+-- the index and the preload starts over.
 --
 -- SONG ID. A song picked in an opened list for a Listen Along request needs its
 -- Spotify id, which rows do not carry. TrackID asks the companion for it with a
@@ -65,7 +66,15 @@ local LOOK_AHEAD = 40
 -- turns with the index pages. A 0 answered while the companion is still
 -- fetching (the answer's total is not 0) is not final and is asked again.
 local COVER_ASK_SECONDS = 1
+local COVER_ASK_FAST_SECONDS = 0.4 -- the same, while a row in view still has no answer
 local COVER_LOOK_AHEAD = 6 -- rows past the last visible one that are worth a cover
+-- With the tab hidden (preload on) the covers of the rows the window shows
+-- first are asked for too: one request per COVER_HIDDEN_SECONDS, at most
+-- COVER_HIDDEN_MAX_ASKS of them per index, so a companion that never gives a
+-- final answer is not asked for ever.
+local COVER_HIDDEN_SECONDS = 2
+local COVER_HIDDEN_MAX_ASKS = 10
+local DEFAULT_VIEW_ROWS = 12 -- rows the window shows at once, until the pane says
 
 -- Hovering: the first page of the list the pointer rests on is fetched before
 -- any click, so opening it shows its songs at once. Only with the preload
@@ -96,6 +105,8 @@ local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not ask
 local lastVisible = 0
 local coverAskedAt   -- when a covers request was last shown
 local lastWasCover = false -- was the request last shown a covers request?
+local viewRows = DEFAULT_VIEW_ROWS -- rows the window shows at once
+local hiddenCoverAsks = 0 -- covers requests made with the tab hidden, for this index
 
 local function Protocol() return ns.Link.Protocol end
 
@@ -111,7 +122,7 @@ end
 local function Drop()
     FinishTrackID(nil)
     asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
-    coverAskedAt, lastWasCover = nil, false
+    coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
     local state = ns.State.Get()
@@ -131,7 +142,7 @@ local function Rebase()
     end
     FinishTrackID(nil)
     asked, retryAt, indexStatus = nil, nil, nil
-    coverAskedAt, lastWasCover = nil, false
+    coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, fresh = nil, nil
     rebuild = { kind = open.kind, name = open.name, sub = open.sub, item = open.item, total = open.total }
@@ -178,19 +189,38 @@ end
 
 -- The covers request that is due now, or nil: it starts at the first row
 -- without an answer among the (at most MAX_COVER_ROWS) rows that end a little
--- past the last visible one.
-local function CoverRequest(now, rev, library)
-    if coverAskedAt and now - coverAskedAt < COVER_ASK_SECONDS then return nil end
+-- past the last visible one. With the tab visible, a row in view without an
+-- answer shortens the wait between requests; before the pane has said what is
+-- in view, the first viewRows rows are taken to be. With the tab hidden the
+-- rows asked about are the ones the window shows first, plus a few.
+local function CoverRequest(now, rev, library, tabVisible)
     local P, rows = Protocol(), library.rows
-    local last = math.min(#rows, lastVisible + COVER_LOOK_AHEAD)
-    local first = math.max(1, last - P.MAX_COVER_ROWS + 1)
+    local first, last, viewFirst, viewLast
+    if tabVisible then
+        viewLast = lastVisible > 0 and lastVisible or viewRows
+        viewFirst = math.max(1, viewLast - viewRows + 1)
+        last = math.min(#rows, viewLast + COVER_LOOK_AHEAD)
+        first = math.max(1, last - P.MAX_COVER_ROWS + 1)
+    else
+        if hiddenCoverAsks >= COVER_HIDDEN_MAX_ASKS then return nil end
+        first, last = 1, math.min(#rows, viewRows + COVER_LOOK_AHEAD)
+    end
+    local missing, inView
     for i = first, last do
         local row = rows[i]
         if CanHaveCover(row) and row.art == nil then
-            return { kind = P.LIST_COVERS, rev = rev, item = 0, offset = i - 1 }
+            missing = missing or i
+            if tabVisible and i >= viewFirst and i <= viewLast then
+                inView = true
+                break
+            end
         end
     end
-    return nil
+    if not missing then return nil end
+    local wait = COVER_HIDDEN_SECONDS
+    if tabVisible then wait = inView and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS end
+    if coverAskedAt and now - coverAskedAt < wait then return nil end
+    return { kind = P.LIST_COVERS, rev = rev, item = 0, offset = missing - 1, hidden = not tabVisible }
 end
 
 -- What to ask for next, or nil. `tabVisible` is whether the Playlists tab is
@@ -211,10 +241,16 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     if not tabVisible and not preload then return nil end
     if not tabVisible then
         if indexStatus == "failed" then return nil end
-        if library and #library.rows >= library.total then return nil end
-        return { kind = Protocol().LIST_INDEX, rev = state.libraryRev, item = 0,
-            offset = library and #library.rows or 0 }
+        local page
+        if not (library and #library.rows >= library.total) then
+            page = { kind = Protocol().LIST_INDEX, rev = state.libraryRev, item = 0,
+                offset = library and #library.rows or 0 }
+        end
+        local cover = library and CoverRequest(now, state.libraryRev, library, false)
+        if page and cover then return lastWasCover and page or cover end
+        return page or cover
     end
+    hiddenCoverAsks = 0
     local P, rev, open = Protocol(), state.libraryRev, state.openList
     if rebuild then
         -- The open list is being looked for in the new index.
@@ -241,7 +277,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     if WantsMore(#library.rows, library.total) then
         page = { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
     end
-    local cover = CoverRequest(now, rev, library)
+    local cover = CoverRequest(now, rev, library, true)
     -- Both due: they take turns, so neither starves the other.
     if page and cover then
         return lastWasCover and page or cover
@@ -283,7 +319,17 @@ function Library.MarkAsked(now, request)
         offset = request.offset, at = now, hover = request.hover }
     retryAt = nil
     lastWasCover = request.kind == Protocol().LIST_COVERS
-    if lastWasCover then coverAskedAt = now end
+    if lastWasCover then
+        coverAskedAt = now
+        if request.hidden then hiddenCoverAsks = hiddenCoverAsks + 1 end
+    end
+end
+
+-- How many library rows the window shows at once (the pane knows once it is
+-- laid out); the covers asked for ahead of time are those of this many rows.
+function Library.SetViewRows(count)
+    count = tonumber(count)
+    viewRows = (count and count >= 1) and math.floor(count) or DEFAULT_VIEW_ROWS
 end
 
 -- Folds a covers answer (status ok, revision already checked) into the index:
