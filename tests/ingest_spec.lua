@@ -567,7 +567,7 @@ test("a song id answer with no row, or a malformed id, gives nil or is refused",
     assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, TrackIdBody(0, 2, 0, 0, nil))))
     assertEqual(got, nil, "no row: nil")
     assertEqual(calls, 1)
-    ns.Link.Library.TrackID(0, 0, function(id) got, calls = id, calls + 1 end)
+    ns.Link.Library.TrackID(0, 0, function() calls = calls + 1 end)
     ns.Link.Library.MarkAsked(100, { kind = P.LIST_TRACK_ID, rev = 2, item = 0, offset = 0 })
     local ok = ns.Link.Ingest.ApplyFrames(ListFrames(ns, TrackIdBody(0, 2, 0, 0, "not a track id!!")))
     assertEqual(ok, false, "a body the protocol refuses is not applied")

@@ -770,7 +770,8 @@ test("an answer for another revision, and a library that changes or resets, give
     assertEqual(got, nil, "another revision")
     assertEqual(calls, 1)
 
-    ns, L = WithIndex()
+    local _
+    _, L = WithIndex()
     calls = 0
     L.TrackID(0, 2, function(id) got, calls = id, calls + 1 end)
     L.Reset()
@@ -788,12 +789,13 @@ test("an answer for another revision, and a library that changes or resets, give
 end)
 
 test("a song id nobody can ask for is answered nil at once; a second ask replaces the first", function()
-    local ns, L = Fresh()
+    local _, L = Fresh()
     local got, calls = "unset", 0
     L.TrackID(0, 0, function(id) got, calls = id, calls + 1 end)
     assertEqual(calls, 1, "no library loaded")
     assertEqual(got, nil)
-    ns, L = WithIndex()
+    local ns2, L2 = WithIndex()
+    L = L2
     calls = 0
     L.TrackID(99, 0, function() calls = calls + 1 end)
     assertEqual(calls, 1, "no such row")
@@ -802,11 +804,10 @@ test("a song id nobody can ask for is answered nil at once; a second ask replace
     L.TrackID(1, 0, nil)
     assertEqual(calls, 3, "bad arguments, and no callback is ignored")
     local first, second = "unset", "unset"
-    ns, L = WithIndex()
     L.TrackID(1, 1, function(id) first = id end)
     L.TrackID(2, 2, function(id) second = id end)
     assertEqual(first, nil, "the older one is told nothing is coming")
-    local req = L.NextRequest(GetTime(), ns.State.Get(), false, false)
+    local req = L.NextRequest(GetTime(), ns2.State.Get(), false, false)
     assertEqual(req.item, 2, "the newer one is asked")
     L.MarkAsked(GetTime(), req)
     L.Apply(TrackIdList(3, 2, 2, P.LIST_OK, TRACK))
