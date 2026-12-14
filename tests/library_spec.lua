@@ -144,7 +144,7 @@ test("a stale or none answer drops everything and starts again from the index", 
         local asked = L.NextRequest(GetTime(), ns.State.Get(), true, false)
         L.MarkAsked(GetTime(), asked)
         ns.State.Set({ libraryRev = 4 }) -- the companion moved on while the request was out
-        assertEqual(L.Apply(TrackList(3, asked.item, asked.offset, 0, nil, status)), true, "applied")
+        assertEqual(L.Apply(TrackList(4, asked.item, asked.offset, 0, nil, status)), true, "applied")
         assertEqual(ns.State.Get().library, nil, "library dropped")
         assertEqual(ns.State.Get().openList, nil, "open list dropped")
         local req = L.NextRequest(GetTime(), ns.State.Get(), true, false)

@@ -113,6 +113,11 @@ function Library.Apply(list)
     asked = nil
     if list.status == P.LIST_STALE or list.status == P.LIST_NONE then
         Drop()
+        -- A stale answer names the revision to ask with next; waiting for the
+        -- next state to bring it would spend requests on the old one.
+        if list.status == P.LIST_STALE and list.rev ~= 0 and list.rev ~= ns.State.Get().libraryRev then
+            ns.State.Set({ libraryRev = list.rev })
+        end
         return true
     end
     local state = ns.State.Get()
@@ -138,6 +143,12 @@ function Library.Apply(list)
     local held = isIndex and (state.library and state.library.rows or {}) or open.rows
     if list.offset ~= #held then return false, "rows do not follow the loaded ones" end
     retryAt = nil
+    -- No rows although more were promised: asking again would get the same
+    -- answer, so this is a failure, not a page.
+    if #list.rows == 0 and list.offset < list.total then
+        if isIndex then indexStatus = "failed" else PatchOpen({ status = "failed" }) end
+        return true
+    end
     local rows = Appended(held, list.rows)
     if isIndex then
         indexStatus = "ok"

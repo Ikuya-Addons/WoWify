@@ -517,3 +517,13 @@ test("a state with libraryRev 0 drops the library and the open list", function()
     assertEqual(ns.State.Get().openList, nil, "open list gone")
     assertEqual(ns.State.Get().libraryRev, 0, "revision 0")
 end)
+
+test("a state without the library tag means no library, as the companion sends it", function()
+    local ns = Fresh()
+    ns.State.Set({ libraryRev = 2, library = { rev = 2, total = 1, rows = { { name = "A", kind = 3, count = 1 } } },
+        openList = { item = 0, name = "A", kind = 3, total = 1, rows = {}, status = "ok" } })
+    assert(ns.Link.Ingest.Apply(Body({ 1, 1 }, ms(6, 1))))
+    assertEqual(ns.State.Get().libraryRev, 0, "revision back to 0")
+    assertEqual(ns.State.Get().library, nil, "library gone")
+    assertEqual(ns.State.Get().openList, nil, "open list gone")
+end)

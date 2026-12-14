@@ -133,8 +133,11 @@ function Controls.PlayList(item, trackIndex)
     end
     local reason = Unavailable()
     if reason then return false, reason end
-    local rev = ns.State.Get().libraryRev
-    if rev == 0 then return false, "no library" end
+    -- The revision the shown rows came from, not the newest one announced:
+    -- a row number only means something in the library it was read from.
+    local library = ns.State.Get().library
+    if not library then return false, "no library" end
+    local rev = library.rev
     local ok, why = ns.Link.Session.Command(ns.Link.Protocol.EncodePlayList(rev, item, trackIndex), {})
     if not ok then return false, why or "command refused" end
     return true

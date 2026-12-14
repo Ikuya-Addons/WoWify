@@ -218,7 +218,10 @@ function Ingest.Apply(bytes, askedAt)
             patch.queue, patch.queueHeldRev = {}, 0
         end
     end
-    -- Likewise no library source: rows held from an earlier one go.
+    -- Likewise no library source: rows held from an earlier one go. The
+    -- companion leaves the library revision out of a state when there is no
+    -- library, so its absence means 0, not "unchanged".
+    if patch.libraryRev == nil then patch.libraryRev = 0 end
     if patch.libraryRev == 0 then
         local held = ns.State.Get()
         if held.library ~= nil or held.openList ~= nil then

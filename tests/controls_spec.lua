@@ -329,7 +329,7 @@ test("SetLike refuses while disconnected or with a non-boolean", function()
 end)
 
 test("PlayList sends the golden payload, patches nothing and watches nothing", function()
-    local ns, C = Fresh({ libraryRev = 7 })
+    local ns, C = Fresh({ libraryRev = 7, library = { rev = 7, total = 400, rows = {} } })
     local before = Snapshot(ns)
     assertEqual(C.PlayList(300, 4), true)
     assertEqual(#sent, 1, "one command sent")
@@ -339,19 +339,27 @@ test("PlayList sends the golden payload, patches nothing and watches nothing", f
 end)
 
 test("PlayList without a song starts from the top", function()
-    local _, C = Fresh({ libraryRev = 7 })
+    local _, C = Fresh({ libraryRev = 7, library = { rev = 7, total = 400, rows = {} } })
     assertEqual(C.PlayList(2), true)
     assertEqual(sent[1].hex, "09" .. "07" .. "0002" .. "ffff", "from the top")
 end)
 
+test("PlayList sends the revision its rows came from, not a newer one", function()
+    local ns, C = Fresh({ libraryRev = 7, library = { rev = 7, total = 400, rows = {} } })
+    ns.State.Set({ libraryRev = 8 }) -- announced, but the rows on screen are still revision 7's
+    assertEqual(C.PlayList(2, 0), true)
+    assertEqual(sent[1].hex, "09" .. "07" .. "0002" .. "0000")
+end)
+
 test("PlayList refuses bad arguments, no library, no link, and a refused send", function()
-    local ns, C = Fresh({ libraryRev = 7 })
+    local ns, C = Fresh({ libraryRev = 7, library = { rev = 7, total = 400, rows = {} } })
     assertEqual(C.PlayList(-1), false, "negative item")
     assertEqual(C.PlayList(1.5), false, "fractional item")
     assertEqual(C.PlayList(1, -2), false, "negative song")
-    ns.State.Set({ libraryRev = 0 })
+    local library = ns.State.Get().library
+    ns.State.Set({ library = ns.State.CLEAR })
     assertEqual(C.PlayList(1), false, "no library")
-    ns.State.Set({ libraryRev = 7, connected = false })
+    ns.State.Set({ library = library, connected = false })
     assertEqual(C.PlayList(1), false, "not connected")
     ns.State.Set({ connected = true })
     commandResult = false
