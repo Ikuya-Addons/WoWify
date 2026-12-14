@@ -137,7 +137,7 @@ local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
 local QUEUE_ASK_SECONDS = 5
-local LIST_ASK_SECONDS = 1 -- the shortest gap between two list requests
+local LIST_ASK_SECONDS = 0.25 -- the shortest gap between two list requests
 local END_COOLDOWN_SECONDS = 2
 local END_LEAD_SECONDS = 1  -- ask this long before the predicted end: the answer takes about as long
 

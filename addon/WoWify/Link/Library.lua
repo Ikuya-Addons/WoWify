@@ -22,7 +22,10 @@ local Library = {}
 ns.Link.Library = Library
 
 local RETRY_SECONDS = 1
-local LOOK_AHEAD = 5 -- rows: the next page is wanted this close to the loaded end
+-- Rows: the next page is wanted while fewer than this many are loaded beyond
+-- the last one on screen. A page takes a few seconds to arrive, so loading
+-- runs well ahead of the reader instead of starting when they reach the end.
+local LOOK_AHEAD = 40
 
 local asked          -- the request last shown: { kind, rev, item, offset, at }
 local retryAt        -- do not ask before this time (after a "loading" answer)

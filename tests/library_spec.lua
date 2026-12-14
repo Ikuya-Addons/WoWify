@@ -81,10 +81,7 @@ test("an index page is appended in a new rows table, and the next is wanted near
     local first = ns.State.Get().library
     assertEqual(#first.rows, 10, "ten rows")
     assertEqual(first.total, 25, "total")
-    assertEqual(L.NextRequest(100, ns.State.Get(), true, false), nil, "nothing on screen yet")
-    L.SetLastVisible(4)
-    assertEqual(L.NextRequest(100, ns.State.Get(), true, false), nil, "6 rows from the end is far")
-    L.SetLastVisible(5)
+    -- Loading runs ahead of the reader: more is wanted before anything is scrolled.
     local req = L.NextRequest(100, ns.State.Get(), true, false)
     assertEqual(req.offset, 10, "the page after the loaded rows")
     L.MarkAsked(100, req)
@@ -94,6 +91,24 @@ test("an index page is appended in a new rows table, and the next is wanted near
     assertEqual(second.rows ~= first.rows, true, "a new rows table")
     assertEqual(#first.rows, 10, "the old table is untouched")
     assertEqual(second.rows[11].name, "P11", "in order")
+end)
+
+test("loading stops once it is far enough ahead of the last row on screen", function()
+    local ns, L = Fresh()
+    local function Page(offset)
+        return IndexList(3, offset, 200, IndexRows(offset + 1, offset + 10))
+    end
+    Ask(ns, L, function(r) return Page(r.offset) end)
+    while true do
+        local req = L.NextRequest(100, ns.State.Get(), true, false)
+        if not req then break end
+        L.MarkAsked(100, req)
+        assert(L.Apply(Page(req.offset)))
+        assert(req.offset < 200, "never past the total")
+    end
+    assertEqual(#ns.State.Get().library.rows, 50, "40 rows beyond the screen, to the next whole page")
+    L.SetLastVisible(10)
+    assertEqual(L.NextRequest(100, ns.State.Get(), true, false) ~= nil, true, "scrolling asks for more")
 end)
 
 test("a full library is not asked for again", function()

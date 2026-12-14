@@ -981,6 +981,37 @@ local function SetRowPlaceholderFont(fontString)
     fontString:SetFont(theme.fontFace, theme.fontSizeSmall, "")
 end
 
+-- A list row is a main text on the left and a detail on the right. Laid out
+-- after both texts are set: the detail takes its own width, up to
+-- LIST_ROW_DETAIL_SHARE of the row, and the main text gets the rest, so
+-- neither can run into the other; whatever does not fit is cut with an
+-- ellipsis by the client (a one-line font string with a fixed width).
+local LIST_ROW_DETAIL_SHARE = 0.4
+local LIST_ROW_TEXT_GAP = 10
+local LIST_ROW_FALLBACK_WIDTH = 300 -- a row asked for its width before it has one
+
+local function NaturalWidth(fontString)
+    fontString:SetWidth(0) -- unconstrained, so the measure is of the whole text
+    local measure = fontString.GetUnboundedStringWidth or fontString.GetStringWidth
+    local width = measure(fontString)
+    return type(width) == "number" and width or 0
+end
+
+local function LayoutRowTexts(button, main, detail)
+    local rowWidth = button:GetWidth()
+    if type(rowWidth) ~= "number" or rowWidth <= 0 then
+        rowWidth = LIST_ROW_FALLBACK_WIDTH
+    end
+    local inner = rowWidth - 2 * LIST_ROW_PADDING
+    local detailWidth = math.min(NaturalWidth(detail), math.floor(inner * LIST_ROW_DETAIL_SHARE))
+    detail:SetWordWrap(false)
+    detail:SetJustifyH("RIGHT")
+    detail:SetWidth(math.max(detailWidth, 1))
+    main:SetWordWrap(false)
+    main:SetJustifyH("LEFT")
+    main:SetWidth(math.max(inner - detailWidth - (detailWidth > 0 and LIST_ROW_TEXT_GAP or 0), 1))
+end
+
 -- "%d songs"/"%d song" picked by count: a bare
 -- "%d songs" read as "1 songs" for a single-track playlist.
 local function FormatTrackCount(count)
@@ -1030,6 +1061,7 @@ local function RenderPlaylistRow(button, data, index, isFirstBind)
 
     button.NameText:SetText((data and data.name) or "")
     button.CountText:SetText(FormatTrackCount(data and data.trackCount))
+    LayoutRowTexts(button, button.NameText, button.CountText)
 end
 
 -- The right-hand text of a queue row: the artist, then the track's length
@@ -1072,6 +1104,7 @@ local function RenderQueueRow(button, data, index, isFirstBind)
 
     button.TitleText:SetText((data and data.title) or "")
     button.ArtistText:SetText(Player.QueueRowDetail(data))
+    LayoutRowTexts(button, button.TitleText, button.ArtistText)
 end
 
 -- The right-hand text of an index row: an album's artist, otherwise the song
@@ -1127,21 +1160,25 @@ local function RenderPlaylistsRow(button, data, index, isFirstBind)
     SetPairShown(button.TitleText, button.ArtistText, false)
     SetPairShown(button.NameText, button.CountText, true)
     local name, detail, color
+    local nameSize = theme.fontSizeBody
     if data.type == "index" then
         name, detail, color = data.name or "", IndexRowDetail(data), theme.textBody
     elseif data.type == "header" then
-        name, detail, color = HeaderText(data.kind), "", theme.textMuted
+        -- A section heading: smaller and in the accent colour, so it reads as
+        -- a divider between groups and not as one more playlist.
+        name, detail, color, nameSize = HeaderText(data.kind), "", theme.textAccent, theme.fontSizeSmall
     elseif data.type == "loading" then
         name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_LOADING, "", theme.textMuted
     else
         name, detail, color = ns.L.WOWIFY_PANE_PLAYLISTS_FAILED, "", theme.textMuted
     end
-    button.NameText:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    button.NameText:SetFont(theme.fontFace, nameSize, "")
     button.NameText:SetTextColor(color.r, color.g, color.b, color.a)
     button.CountText:SetFont(theme.fontFace, theme.fontSizeSmall, "")
     button.CountText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
     button.NameText:SetText(name)
     button.CountText:SetText(detail)
+    LayoutRowTexts(button, button.NameText, button.CountText)
 end
 
 local function IsLibraryRowClickable(data)
