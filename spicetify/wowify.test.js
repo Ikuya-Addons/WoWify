@@ -341,3 +341,18 @@ test("toBase64 matches Buffer, empty and large inputs", () => {
   const big = new Uint8Array(1000000).map((_, i) => (i * 31) & 255);
   assert.strictEqual(h.toBase64(big), Buffer.from(big).toString("base64"));
 });
+
+test("the cover size bound leaves room for its base64 inside the 64 KiB message cap", () => {
+  assert.strictEqual(h.COVER_MAX_BYTES, 40 * 1024);
+  assert.ok(Math.ceil(h.COVER_MAX_BYTES / 3) * 4 + 200 < 64 * 1024);
+});
+
+test("fetchCoverResponse refuses a redirect that ended off the image hosts", async () => {
+  const reply = (url) => async () => ({ ok: true, url });
+  const good = await h.fetchCoverResponse(reply("https://i.scdn.co/image/x"), "https://i.scdn.co/image/x");
+  assert.strictEqual(good.url, "https://i.scdn.co/image/x");
+  for (const url of ["https://evil.example/x.jpg", "http://i.scdn.co/image/x", "https://i.scdn.co.evil.example/x", "", undefined]) {
+    await assert.rejects(h.fetchCoverResponse(reply(url), "https://i.scdn.co/image/x"), /fetch failed/, String(url));
+  }
+  await assert.rejects(h.fetchCoverResponse(async () => ({ ok: false, url: "https://i.scdn.co/image/x" }), "https://i.scdn.co/image/x"), /fetch failed/);
+});
