@@ -234,6 +234,25 @@ test("assembleLibrary caps at 300 items and under 60000 bytes", () => {
   assert.strictEqual(out[out.length - 1].uri, fat[out.length - 1].uri);
 });
 
+test("coverKey is the first 12 hex digits of FNV-1a 64 over the address", () => {
+  assert.strictEqual(h.coverKey("a"), "af63dc4c8601");
+  assert.strictEqual(h.coverKey(""), "cbf29ce48422");
+  assert.match(h.coverKey("https://i.scdn.co/image/ab67616d0000b273"), /^[0-9a-f]{12}$/);
+  assert.notStrictEqual(h.coverKey("https://i.scdn.co/image/x"), h.coverKey("https://i.scdn.co/image/y"));
+});
+
+test("assembleLibrary gives art items a ck, never sends the address, and libraryKey ignores it", () => {
+  const mk = (cover) => [{ kind: "playlist", name: "P", sub: "", count: 1, uri: "u:p", cover }, { kind: "playlist", name: "Q", sub: "", count: 1, uri: "u:q" }];
+  const a = h.assembleLibrary([], null, mk("https://i.scdn.co/image/one"), []);
+  const b = h.assembleLibrary([], null, mk("https://i.scdn.co/image/two"), []);
+  assert.strictEqual(a[0].art, true);
+  assert.strictEqual(a[0].ck, h.coverKey("https://i.scdn.co/image/one"));
+  assert.notStrictEqual(a[0].ck, b[0].ck);
+  assert.ok(!("ck" in a[1]) && !("art" in a[1]));
+  assert.ok(!JSON.stringify(a).includes("scdn"));
+  assert.strictEqual(h.libraryKey(a), h.libraryKey(b));
+});
+
 test("libraryKey ignores recents and counts, sees renames and reorders", () => {
   const base = [
     { kind: "recent", name: "R", sub: "", count: 1, uri: "u:r" },
