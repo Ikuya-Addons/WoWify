@@ -782,6 +782,21 @@ local function RegisterGeneralSection(category)
         ns.L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE, false, getCompactScrollTitle, setCompactScrollTitle)
     Settings.CreateCheckbox(category, scrollTitleSetting, ns.L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE_TOOLTIP)
 
+    -- Loading the playlist index before the Playlists window is opened -- read by
+    -- Link/Session.lua. On unless the user turns it off.
+    local function getPreloadPlaylists()
+        return (ns.db == nil) or (ns.db.preloadPlaylists ~= false)
+    end
+    local function setPreloadPlaylists(value)
+        if ns.db then
+            ns.db.preloadPlaylists = value and true or false
+        end
+    end
+    local preloadSetting = Settings.RegisterProxySetting(
+        category, "WOWIFY_PRELOAD_PLAYLISTS", Settings.VarType.Boolean,
+        ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS, true, getPreloadPlaylists, setPreloadPlaylists)
+    Settings.CreateCheckbox(category, preloadSetting, ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS_TOOLTIP)
+
     -- Read-only status line: a section-header row whose `name` is looked up each
     -- time the row is initialised, so it is current whenever the panel is opened.
     -- UNVERIFIED: that "SettingsListSectionHeaderTemplate" exists on Forever and
@@ -882,6 +897,7 @@ local function RegisterAdvancedSection(subcategory)
                     ns.db.showWhenDisconnected = nil
                     ns.db.alertNoCompanion = nil
                     ns.db.compactScrollTitle = nil
+                    ns.db.preloadPlaylists = nil
                     ns.db.lyricsEnabled = nil
                 end
             end,

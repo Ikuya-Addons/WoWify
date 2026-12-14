@@ -12,6 +12,16 @@ local _, ns = ...
 -- so every page builds a new rows array: the old rows plus the page. Both are
 -- nil while nothing is loaded.
 --
+-- PRELOAD. With the Playlists tab hidden and the preload setting on (Session
+-- passes `preload`), index pages are asked for anyway, ignoring where the
+-- reader is, until the index is complete, so the window opens already filled.
+-- Only index pages: never an opened list's tracks and never covers, which ride
+-- in the index rows (`art`). A revision change drops the index and the
+-- preload starts over.
+--
+-- A page holds up to 40 rows (Protocol.MAX_LIST_ROWS); nothing here assumes a
+-- page size, the next page starts after the rows the answer carried.
+--
 -- One request is asked at a time and an answer is used only when it is the one
 -- asked for (kind, item, offset) and its rows start exactly where the loaded
 -- ones end. A revision that has moved on (the answer's, or the one State now
@@ -21,7 +31,9 @@ ns.Link = ns.Link or {}
 local Library = {}
 ns.Link.Library = Library
 
-local RETRY_SECONDS = 1
+-- The wait after a "loading" answer: the companion is fetching, and the answer
+-- that follows is one slot away, so a short wait costs little.
+local RETRY_SECONDS = 0.5
 -- Rows: the next page is wanted while fewer than this many are loaded beyond
 -- the last one on screen. A page takes a few seconds to arrive, so loading
 -- runs well ahead of the reader instead of starting when they reach the end.
@@ -106,12 +118,20 @@ local function CoverRequest(now, rev, library)
 end
 
 -- What to ask for next, or nil. `tabVisible` is whether the Playlists tab is
--- on screen; `busy` is true while another request is queued or being read.
-function Library.NextRequest(now, state, tabVisible, busy)
+-- on screen; `busy` is true while another request is queued or being read;
+-- `preload` allows index pages while the tab is hidden.
+function Library.NextRequest(now, state, tabVisible, busy, preload)
     local library = state.library
     if library and library.rev ~= state.libraryRev then Drop() library = nil end
-    if busy or not tabVisible or state.libraryRev == 0 then return nil end
+    if busy or state.libraryRev == 0 then return nil end
+    if not tabVisible and not preload then return nil end
     if retryAt and now < retryAt then return nil end
+    if not tabVisible then
+        if indexStatus == "failed" then return nil end
+        if library and #library.rows >= library.total then return nil end
+        return { kind = Protocol().LIST_INDEX, rev = state.libraryRev, item = 0,
+            offset = library and #library.rows or 0 }
+    end
     local P, rev, open = Protocol(), state.libraryRev, state.openList
     if open then
         if open.status == "failed" then return nil end
@@ -238,6 +258,17 @@ function Library.Apply(list)
     end
     local rows = Appended(held, list.rows)
     if isIndex then
+        -- A cover number above 0 is final; 0 or none leaves the row unknown, so
+        -- a covers request asks about it.
+        for i = #held + 1, #rows do
+            local row = rows[i]
+            if row.art ~= nil and not (type(row.art) == "number" and row.art > 0) then
+                local copy = {}
+                for k, v in pairs(row) do copy[k] = v end
+                copy.art = nil
+                rows[i] = copy
+            end
+        end
         indexStatus = "ok"
         ns.State.Set({ library = { rev = list.rev, total = list.total, rows = rows } })
     else

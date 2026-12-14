@@ -127,6 +127,10 @@ L.WOWIFY_SETTINGS_GENERAL_ALERT_NO_COMPANION_TOOLTIP = "Prints one chat line aft
 L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE = "Scroll long titles in the compact layout"
 L.WOWIFY_SETTINGS_GENERAL_COMPACT_SCROLL_TITLE_TOOLTIP = "When on, a song title too long for the compact "
     .. "player scrolls so you can read all of it. When off, it is cut short."
+L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS = "Load playlists ahead of time"
+L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS_TOOLTIP = "Fetches your playlist list and covers as soon as "
+    .. "the player connects, so the Playlists window opens already filled. Turn off to load them only when "
+    .. "you open the window."
 
 -- Link/Presence.lua: the one-time chat line and the status shown in settings.
 L.WOWIFY_PRESENCE_ALERT_WAITING = "WoWify: the companion app is not running. Start it to control your "

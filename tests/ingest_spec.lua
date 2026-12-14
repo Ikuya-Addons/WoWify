@@ -482,10 +482,10 @@ local function ListFrames(ns, body, seq)
 end
 
 -- A one-row index body at `rev`, the row named `name`.
-local function IndexBody(rev, name)
+local function IndexBody(rev, name, art)
     local b = { 0, 0, rev, 0, 0, 0, 0, 0, 1, 1, 3, math.floor(#name / 256), #name % 256 }
     for i = 1, #name do b[#b + 1] = name:byte(i) end
-    for _, v in ipairs({ 0, 0, 0, 5 }) do b[#b + 1] = v end
+    for _, v in ipairs({ 0, 0, 0, 5, art or 0 }) do b[#b + 1] = v end
     return b
 end
 
@@ -498,6 +498,19 @@ test("a list answer reaches the library with its strings made display-safe", fun
     local row = ns.State.Get().library.rows[1]
     assertEqual(row.name, "||cffff0000Red", "pipes doubled")
     assertEqual(row.count, 5, "count")
+end)
+
+test("an index row's cover number above 0 is kept, 0 leaves it unknown", function()
+    local ns = Fresh()
+    ns.State.Set({ libraryRev = 2 })
+    ns.Link.Library.MarkAsked(100, { kind = 0, rev = 2, item = 0, offset = 0 })
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, IndexBody(2, "A", 9))))
+    assertEqual(ns.State.Get().library.rows[1].art, 9, "kept")
+    ns = Fresh()
+    ns.State.Set({ libraryRev = 2 })
+    ns.Link.Library.MarkAsked(100, { kind = 0, rev = 2, item = 0, offset = 0 })
+    assert(ns.Link.Ingest.ApplyFrames(ListFrames(ns, IndexBody(2, "A", 0))))
+    assertEqual(ns.State.Get().library.rows[1].art, nil, "unknown")
 end)
 
 test("a covers answer reaches the library as plain numbers", function()

@@ -265,7 +265,7 @@ function Ingest.ApplyList(bytes)
     for i, row in ipairs(list.kind == P.LIST_COVERS and {} or list.rows) do
         if list.kind == P.LIST_INDEX then
             list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
-                sub = EscapeDisplay(row.sub), count = row.count }
+                sub = EscapeDisplay(row.sub), count = row.count, art = row.art }
         else
             list.rows[i] = { title = EscapeDisplay(row.title), artist = EscapeDisplay(row.artist),
                 duration = row.durationMs / 1000 }

@@ -161,7 +161,7 @@ Protocol.ROW_RECENT = 1
 Protocol.ROW_LIKED = 2
 Protocol.ROW_PLAYLIST = 3
 Protocol.ROW_ALBUM = 4
-Protocol.MAX_LIST_ROWS = 10
+Protocol.MAX_LIST_ROWS = 40
 Protocol.MAX_COVER_ROWS = 30
 
 local function u16(v)
@@ -188,12 +188,13 @@ end
 
 -- DecodeList reads a MSG_LIST body: kind(1) status(1) rev(1) item(u16)
 -- offset(u16) total(u16) count(1), then count rows. An index row is
--- rowKind(1) name(str) sub(str) count(u16); a track row is title(str)
+-- rowKind(1) name(str) sub(str) count(u16) art(1), art being the cover file
+-- number (0 for none); a track row is title(str)
 -- artist(str) durationMs(u32), as in the queue. A status other than LIST_OK
 -- carries no rows. A LIST_COVERS body has rows of one byte each, the cover file
 -- number (0 for none), and its total is how many rows are still being fetched.
 -- Returns { kind, status, rev, item, offset, total, rows }
--- (index rows { kind, name, sub, count }, track rows as DecodeQueue's, cover rows
+-- (index rows { kind, name, sub, count, art }, track rows as DecodeQueue's, cover rows
 -- plain numbers), or nil
 -- and a reason. Strings are returned raw, like DecodeQueue's.
 function Protocol.DecodeList(payload)
@@ -241,10 +242,10 @@ function Protocol.DecodeList(payload)
             i = i + 1
             local name = str()
             local sub = name and str()
-            if not sub or i + 1 > n then return nil, "truncated list" end
+            if not sub or i + 2 > n then return nil, "truncated list" end
             list.rows[#list.rows + 1] = { kind = rowKind, name = name, sub = sub,
-                count = payload[i] * 256 + payload[i + 1] }
-            i = i + 2
+                count = payload[i] * 256 + payload[i + 1], art = payload[i + 2] }
+            i = i + 3
         else
             local title = str()
             local artist = title and str()

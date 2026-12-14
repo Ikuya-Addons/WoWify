@@ -69,8 +69,24 @@ local _, ns = ...
 -- (Link/Library.lua) says which page of the index or of an opened list it wants
 -- next, and a request of its own kind (MSG_LIST_REQUEST: the slot, then kind,
 -- revision, item and offset) goes through the same single-request path. It is
--- the last ask in Tick's chain, so it never delays the heartbeat, the
--- end-of-track ask or the queue ask, and at most one per LIST_ASK_SECONDS.
+-- the last ask in the chain, so it never delays the heartbeat, the end-of-track
+-- ask or the queue ask. There is no gap of its own: the single request in
+-- flight paces it (about 0.6 s a request: the strip frame is shown for
+-- COMMAND_DWELL_SECONDS, the answer is read READ_DELAY after it is shown).
+--
+-- A list request is shown for the short dwell that commands use, and so is
+-- whatever frame is on the strip while one waits behind it.
+--
+-- CHAINING. When a list answer has been applied, the same ask chain Tick runs
+-- (end of track, heartbeat, queue, list) runs at once instead of waiting for
+-- the next Tick. A heartbeat that is due therefore still goes first, and a long
+-- run of list requests delays it by at most the one request in flight.
+--
+-- PRELOAD. With the preload setting on (WoWifyDB.preloadPlaylists, on unless
+-- false) the library module is also asked while the Playlists tab is hidden, for
+-- index pages only, until the index is complete; see Link/Library.lua. Nothing
+-- is asked while the player is hidden. A library revision costs about one slot
+-- per 40 playlists.
 --
 -- Reader.Expect is called when a request frame is actually SHOWN on the strip,
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
@@ -137,7 +153,6 @@ local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
 local QUEUE_ASK_SECONDS = 5
-local LIST_ASK_SECONDS = 0.25 -- the shortest gap between two list requests
 local END_COOLDOWN_SECONDS = 2
 local END_LEAD_SECONDS = 1  -- ask this long before the predicted end: the answer takes about as long
 
@@ -158,7 +173,6 @@ local lastPayloadAt
 local nextHeartbeatAt = 0
 local lastEndRequestAt = -math.huge
 local lastQueueAskAt = -math.huge
-local lastListAskAt = -math.huge
 local lastHelloAt = -math.huge -- the last hello queued while connected
 local queue = {}          -- items waiting for the strip: { bytes, gen?, command? }
 local showing             -- the item on the strip: { bytes, gen?, command?, shownAt }
@@ -292,9 +306,11 @@ local function Silenced()
     return not cadence and not Visible()
 end
 
-local function CommandQueued()
+-- A command or a list request waits in the queue: the frame in front of it
+-- is cut short.
+local function HurryQueued()
     for _, item in ipairs(queue) do
-        if item.command then return true end
+        if item.command or item.list then return true end
     end
     return false
 end
@@ -320,10 +336,12 @@ Pump = function()
     if not running or not ns.State.Get().connected or Silenced() then return end
     local now = Now()
     if showing then
-        local hurry = showing.command or CommandQueued()
+        local hurry = showing.command or showing.list or HurryQueued()
         local dwell = hurry and COMMAND_DWELL_SECONDS or DWELL_SECONDS
         local left = dwell - (now - showing.shownAt)
-        if left > 0 then
+        -- A sliver left over from rounding counts as done: waiting for it
+        -- would arm a timer that is already due, again and again.
+        if left > 0.001 then
             if hurry then PumpAfter(left) end
             return
         end
@@ -382,13 +400,13 @@ end
 -- flight), and in cadence mode. Deliberately does NOT touch nextHeartbeatAt
 -- on a refusal -- Tick retries every TICK_SECONDS, so a suppressed heartbeat
 -- goes out as soon as the reader is free instead of a whole heartbeat later.
-local function RequestOfKind(msgType, tail)
+local function RequestOfKind(msgType, tail, isList)
     if not running or not ns.State.Get().connected or HasQueuedRequest() then return false end
     if Silenced() then return false end -- naming a slot nobody will be shown for wastes it
     if ns.Link.Reader.HasPending() then return false end
     local frame, gen = NewRequest(msgType, tail)
     if not frame then return false end
-    queue[#queue + 1] = { bytes = frame, gen = gen }
+    queue[#queue + 1] = { bytes = frame, gen = gen, list = isList }
     return true
 end
 
@@ -433,19 +451,25 @@ local function ListTabVisible()
     return player ~= nil and player.IsPlaylistsTabVisible ~= nil and player.IsPlaylistsTabVisible() == true
 end
 
+-- Is the index loaded ahead of time while the Playlists tab is hidden? On
+-- unless the user turned it off.
+local function PreloadEnabled()
+    local db = ns.db
+    return type(db) ~= "table" or db.preloadPlaylists ~= false
+end
+
 -- Asks for the next page of the library when the Library module wants one
 -- (see Link/Library.lua). The request's parameters are fixed here, in the
 -- frame, and remembered by the library, so what is shown is what is matched.
 local function RequestList(now, state)
     local Library = ns.Link.Library
     local busy = HasQueuedRequest() or ns.Link.Reader.HasPending()
-    local want = Library.NextRequest(now, state, ListTabVisible(), busy)
+    local want = Library.NextRequest(now, state, ListTabVisible(), busy, PreloadEnabled())
     if not want then return false end
     local P = ns.Link.Protocol
     local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
     Library.MarkAsked(now, want)
-    lastListAskAt = now
     Pump()
     return true
 end
@@ -540,6 +564,8 @@ local function CadenceTick()
     queue[#queue + 1] = { bytes = frame, gen = gen }
 end
 
+local AskNext -- the chain of asks, defined with Tick
+
 -- THE ANSWER HANDLER. Session owns Reader's single answer slot and fans out
 -- to Ingest, because this is the only place that can see both the
 -- generation an answer came from and how many generations it spans.
@@ -569,9 +595,13 @@ local function OnAnswer(gen, frame, askedAt)
         if frame.index == 0 then messageAskedAt = askedAt end
         -- Only a full STATE confirms a command; a queue answer says nothing
         -- about what the command did.
-        if ns.Link.Ingest.OnFrame(frame, askedAt) == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
+        local applied = ns.Link.Ingest.OnFrame(frame, askedAt)
+        if applied == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()
+        elseif applied == true and frame.msgType == ns.Link.Protocol.MSG_LIST and not cadence then
+            -- Chain: the next ask goes out now, not on the next Tick.
+            AskNext(Now(), ns.State.Get())
         end
     end
 end
@@ -612,6 +642,26 @@ local function OnHidden()
     ns.Link.Strip.Idle()
 end
 
+-- The chain of asks, in priority order: the end of the track, the heartbeat,
+-- the queue, the library. At most one goes out. Run by Tick and, right after a
+-- list answer was applied, by OnAnswer.
+AskNext = function(now, state)
+    if TrackEnded(state) and now - lastEndRequestAt >= END_COOLDOWN_SECONDS then
+        -- Arm the cooldown only if the request really went out. Now that
+        -- Request() can be refused (back-pressure), stamping first would
+        -- swallow the end-of-track ask for the whole cooldown -- and a
+        -- track ending is the event the prediction exists to make fast.
+        if Session.Request() then lastEndRequestAt = now end
+    elseif now >= nextHeartbeatAt then
+        Session.Request()
+    elseif Session.ShouldRequestQueue(now, state, QueueTabVisible(), lastQueueAskAt,
+        HasQueuedRequest() or ns.Link.Reader.HasPending()) then
+        RequestQueue(now)
+    else
+        RequestList(now, state)
+    end
+end
+
 -- One housekeeping pass, every TICK_SECONDS.
 function Session.Tick()
     if not running then return end
@@ -647,19 +697,8 @@ function Session.Tick()
         if not cadence then HelloIfSilent(now) end
         if cadence then
             CadenceTick()
-        elseif TrackEnded(state) and now - lastEndRequestAt >= END_COOLDOWN_SECONDS then
-            -- Arm the cooldown only if the request really went out. Now that
-            -- Request() can be refused (back-pressure), stamping first would
-            -- swallow the end-of-track ask for the whole cooldown -- and a
-            -- track ending is the event the prediction exists to make fast.
-            if Session.Request() then lastEndRequestAt = now end
-        elseif now >= nextHeartbeatAt then
-            Session.Request()
-        elseif Session.ShouldRequestQueue(now, state, QueueTabVisible(), lastQueueAskAt,
-            HasQueuedRequest() or ns.Link.Reader.HasPending()) then
-            RequestQueue(now)
-        elseif now - lastListAskAt >= LIST_ASK_SECONDS then
-            RequestList(now, state)
+        else
+            AskNext(now, state)
         end
     end
     Pump()
@@ -823,7 +862,6 @@ function Session.Start(fixedNonce)
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
     lastQueueAskAt = -math.huge
-    lastListAskAt = -math.huge
     lastHelloAt = -math.huge
     lastGen = math.max(lastGen, tonumber(Store().slot) or 0)
     booting, poolMissing, exhausted, discStep = true, false, false, 0

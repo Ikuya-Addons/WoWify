@@ -1355,8 +1355,8 @@ end
 -- `rev`, and gives the stub player a Queue tab switch.
 local function QueueSession(rev)
     local ns, disk = Fresh()
-    local tab = { visible = false }
-    ns.Player = { IsShown = function() return true end,
+    local tab = { visible = false, shown = true }
+    ns.Player = { IsShown = function() return tab.shown end,
         IsQueueTabVisible = function() return tab.visible end }
     ns.Link.Session.Start("0badcafe")
     WowStub.AdvanceTime(1)
@@ -1559,7 +1559,7 @@ end)
 -- ---------------------------------------------------------------------------
 
 -- A MSG_LIST body: kind status rev item offset total count, then index rows.
-local function ListBody(kind, status, rev, item, offset, total, rows)
+local function ListBody(kind, status, rev, item, offset, total, rows, arts)
     local b = { kind, status, rev, math.floor(item / 256), item % 256, math.floor(offset / 256), offset % 256,
         math.floor(total / 256), total % 256, #(rows or {}) }
     local function put(s)
@@ -1567,12 +1567,13 @@ local function ListBody(kind, status, rev, item, offset, total, rows)
         b[#b + 1] = #s % 256
         for i = 1, #s do b[#b + 1] = s:byte(i) end
     end
-    for _, r in ipairs(rows or {}) do
+    for i, r in ipairs(rows or {}) do
         b[#b + 1] = 3
         put(r)
         put("")
         b[#b + 1] = 0
         b[#b + 1] = 7
+        b[#b + 1] = arts and arts[i] or 0
     end
     return b
 end
@@ -1588,7 +1589,7 @@ end
 local function LibrarySession(rev)
     local ns, disk = Fresh()
     local tab = { visible = false }
-    ns.Player = { IsShown = function() return true end,
+    ns.Player = { IsShown = function() return tab.shown ~= false end,
         IsPlaylistsTabVisible = function() return tab.visible end }
     ns.Link.Session.Start("0badcafe")
     WowStub.AdvanceTime(1)
@@ -1605,34 +1606,130 @@ end
 -- revision and handing every list request's parameters to `onList(slot, req)`.
 local function ListCompanion(ns, seconds, rev, onList)
     local P = ns.Link.Protocol
-    local seen, requests = {}, {}
+    local seen, requests, states = {}, {}, {}
     for _ = 1, seconds * 20 do
         WowStub.AdvanceTime(0.05)
         local f = OnStrip(ns)
         if f and not seen[GenOf(f)] then
             if f.msgType == P.MSG_REQUEST then
                 seen[GenOf(f)] = true
+                states[#states + 1] = GetTime()
                 local b = Body("A", true, 0, 1000)
                 b[#b + 1] = 0x14
-                b[#b + 1] = rev
+                b[#b + 1] = type(rev) == "function" and rev() or rev
                 Answer(ns, nil, "0badcafe", GenOf(f), b)
             elseif f.msgType == P.MSG_LIST_REQUEST then
                 seen[GenOf(f)] = true
                 local p = f.payload
                 local req = { kind = p[5], rev = p[6], item = p[7] * 256 + p[8], offset = p[9] * 256 + p[10],
-                    length = #p }
+                    length = #p, at = GetTime() }
                 requests[#requests + 1] = req
                 onList(GenOf(f), req)
             end
         end
     end
-    return requests
+    return requests, states
 end
 
-test("a hidden Playlists tab spends no slot on the library", function()
+-- A companion with `total` playlists that answers a page of up to PAGE at once:
+-- as many of these rows as fit the one frame AnswerList writes.
+local PAGE = 18
+local function PagesOf(ns, total, rev)
+    return function(slot, req)
+        local page = {}
+        -- Every row comes with its cover, so no covers request is needed.
+        local arts = {}
+        for i = req.offset + 1, math.min(req.offset + PAGE, total) do
+            page[#page + 1] = "P" .. i
+            arts[#arts + 1] = 5
+        end
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, rev, 0, req.offset, total, page, arts))
+        ns.Link.Library.SetLastVisible(req.offset + #page)
+    end
+end
+
+test("with the setting off a hidden Playlists tab spends no slot on the library", function()
     local ns = LibrarySession(2)
+    ns.db.preloadPlaylists = false
     local requests = ListCompanion(ns, 12, 2, function() end)
     assertEqual(#requests, 0, "no list request")
+    ns.Link.Session.Stop()
+end)
+
+test("a hidden Playlists tab preloads index pages only, then stops", function()
+    local ns = LibrarySession(2)
+    local requests = ListCompanion(ns, 14, 2, PagesOf(ns, 100, 2))
+    assertEqual(#requests, 6, "five pages of 18, one of 10, and nothing after")
+    for i, r in ipairs(requests) do
+        assertEqual(r.kind, 0, "request " .. i .. " is an index page")
+    end
+    assertEqual(requests[2].offset, PAGE, "the second page")
+    assertEqual(#ns.State.Get().library.rows, 100, "the window opens already filled")
+    ns.Link.Session.Stop()
+end)
+
+test("preload is on when the setting was never written", function()
+    local ns = LibrarySession(2)
+    assertEqual(ns.db.preloadPlaylists, nil, "never written")
+    local requests = ListCompanion(ns, 4, 2, PagesOf(ns, 10, 2))
+    assertEqual(#requests >= 1, true, "asked")
+    ns.Link.Session.Stop()
+end)
+
+test("a revision change starts the preload again", function()
+    local ns = LibrarySession(2)
+    local rev = 2
+    local requests = ListCompanion(ns, 8, function() return rev end, PagesOf(ns, 10, 2))
+    assertEqual(#requests, 1, "one page for revision 2")
+    rev = 3
+    requests = ListCompanion(ns, 10, function() return rev end, PagesOf(ns, 10, 3))
+    assertEqual(requests[1].kind, 0, "the index")
+    assertEqual(requests[1].rev, 3, "for the new revision")
+    assertEqual(requests[1].offset, 0, "from the start")
+    ns.Link.Session.Stop()
+end)
+
+test("nothing is preloaded while the player is hidden or the library revision is 0", function()
+    local ns, tab = LibrarySession(2)
+    tab.shown = false
+    local requests = ListCompanion(ns, 8, 2, PagesOf(ns, 10, 2))
+    assertEqual(#requests, 0, "hidden player")
+    ns.Link.Session.Stop()
+    ns = LibrarySession(0)
+    requests = ListCompanion(ns, 8, 0, PagesOf(ns, 10, 0))
+    assertEqual(#requests, 0, "no library")
+    ns.Link.Session.Stop()
+end)
+
+test("list requests chain on the answer at about half a second each, not on the tick", function()
+    local ns, tab = LibrarySession(2)
+    tab.visible = true
+    local requests = ListCompanion(ns, 12, 2, PagesOf(ns, 400, 2))
+    local pages = {}
+    for _, r in ipairs(requests) do
+        if r.kind == 0 then pages[#pages + 1] = r end
+    end
+    assertEqual(#pages >= 8, true, "at least eight pages in twelve seconds, got " .. #pages)
+    -- A heartbeat falls between two pages every three seconds or so and makes
+    -- that gap longer; the others follow one another directly.
+    local quick = 0
+    for i = 3, #pages do
+        if pages[i].at - pages[i - 1].at <= 0.75 then quick = quick + 1 end
+    end
+    assertEqual(quick >= (#pages - 2) * 2 / 3, true,
+        "most pages follow within 0.75 s: " .. quick .. " of " .. (#pages - 2))
+    ns.Link.Session.Stop()
+end)
+
+test("a heartbeat that falls due goes out before the next list request", function()
+    local ns, tab = LibrarySession(2)
+    tab.visible = true
+    local requests, states = ListCompanion(ns, 20, 2, PagesOf(ns, 2000, 2))
+    assertEqual(#requests > 10, true, "a long run of list requests")
+    for i = 2, #states do
+        assertEqual(states[i] - states[i - 1] <= 4.2, true,
+            "heartbeat " .. i .. " came " .. (states[i] - states[i - 1]) .. " s after the one before")
+    end
     ns.Link.Session.Stop()
 end)
 
