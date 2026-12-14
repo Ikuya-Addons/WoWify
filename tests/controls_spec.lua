@@ -528,6 +528,14 @@ test("QueueEdit names the revision of the rows held and hurries the queue", func
     assertEqual(hurried, 4)
 end)
 
+test("QueueEdit sends the revision it is given, not the one held now", function()
+    local ns, C = Fresh(QueueState())
+    local P = ns.Link.Protocol
+    ns.State.Set({ queueHeldRev = 8 })
+    assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 1, 0, 7), true)
+    assertEqual(sent[1].hex, "0d0107" .. "0100", "rev 7 as the menu opened, not 8")
+end)
+
 test("QueueEdit refuses what does not fit, and what the player may not do", function()
     local ns, C = Fresh(QueueState())
     local P = ns.Link.Protocol

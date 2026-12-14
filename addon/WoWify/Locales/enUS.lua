@@ -64,6 +64,8 @@ L.WOWIFY_QUEUE_MOVE_UP = "Move up"
 L.WOWIFY_QUEUE_MOVE_DOWN = "Move down"
 L.WOWIFY_QUEUE_REMOVE = "Remove"
 L.WOWIFY_QUEUE_CLEAR = "Clear queue"
+L.WOWIFY_QUEUE_CHANGED = "The queue changed, try again"
+L.WOWIFY_QUEUE_UNCHANGED = "Spotify did not change the queue"
 
 -- Key bindings (the game's Key Bindings window).
 L.WOWIFY_BINDING_HEADER = "WoWify"

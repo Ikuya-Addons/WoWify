@@ -409,6 +409,29 @@ function Player.QueueMenuModel(index, count, queueEdit)
     return model
 end
 
+-- What the queue menu remembers of the row it opened on: the revision of the
+-- rows held and the song's title and artist. Pure.
+function Player.QueueMenuHold(state, index)
+    local row = type(state.queue) == "table" and state.queue[index] or nil
+    return { rev = state.queueHeldRev, title = row and row.title, artist = row and row.artist }
+end
+
+-- True when the rows held no longer are the ones the menu opened on, so a
+-- row number would hit another song. A hold without a title (the clear entry,
+-- which names no row) only needs the revision. Pure.
+function Player.QueueMenuStale(state, index, held)
+    if state.queueHeldRev ~= held.rev then return true end
+    if held.title == nil then return false end
+    local row = type(state.queue) == "table" and state.queue[index] or nil
+    return row == nil or row.title ~= held.title or row.artist ~= held.artist
+end
+
+-- True when a queue revision newer than `sentRev` has arrived: Spotify acted on
+-- an edit made against that revision. Pure.
+function Player.QueueEditAnswered(sentRev, state)
+    return state.queueRev ~= sentRev or state.queueHeldRev ~= sentRev
+end
+
 -- Formats a position in seconds as "m:ss"; nil (no position, or the
 -- disconnected default) becomes the localized placeholder rather than
 -- "0:00" -- matching the intent of the status bar (unknown
@@ -1254,25 +1277,74 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     LayoutRowTexts(button, button.TitleText, button.ArtistText)
 end
 
--- Runs one entry of the queue row menu on the row at 1-based `index`. Positions
--- on the wire are 0-based among the rows held; the companion checks the revision.
-local function RunQueueMenuAction(id, index)
+-- The Queue tab's short notice: a line over the foot of the list, for a few
+-- seconds, saying why an edit did nothing. Built with the tab's pane.
+local QUEUE_NOTICE_HEIGHT = 24
+local QUEUE_NOTICE_SECONDS = 4 -- how long the notice stays
+local QUEUE_ANSWER_SECONDS = 3 -- how long Spotify has to change the queue after an edit
+local queueNotice -- { layer, bg, text }
+local queueNoticeSeq, queueWaitSeq = 0, 0
+
+local function HideQueueNotice()
+    queueNoticeSeq, queueWaitSeq = queueNoticeSeq + 1, queueWaitSeq + 1
+    if queueNotice then queueNotice.layer:Hide() end
+end
+
+local function ShowQueueNotice(text)
+    if not queueNotice then return end
+    local theme = ns.Themes.Current()
+    queueNotice.bg:SetColorTexture(theme.barBg.r, theme.barBg.g, theme.barBg.b, theme.barBg.a)
+    queueNotice.text:SetText(text)
+    queueNotice.layer:Show()
+    queueNoticeSeq = queueNoticeSeq + 1
+    local mine = queueNoticeSeq
+    C_Timer.After(QUEUE_NOTICE_SECONDS, function()
+        if queueNoticeSeq == mine then queueNotice.layer:Hide() end
+    end)
+end
+
+-- After an edit was sent against queue revision `sentRev`: if no newer revision
+-- has arrived when the wait is over, say so. A tab hidden or a newer edit
+-- cancels the wait; an arriving revision makes it say nothing.
+local function WatchQueueEdit(sentRev)
+    queueWaitSeq = queueWaitSeq + 1
+    local mine = queueWaitSeq
+    C_Timer.After(QUEUE_ANSWER_SECONDS, function()
+        if queueWaitSeq == mine and not Player.QueueEditAnswered(sentRev, ns.State.Get()) then
+            ShowQueueNotice(ns.L.WOWIFY_QUEUE_UNCHANGED)
+        end
+    end)
+end
+
+-- Runs one entry of the queue row menu on the row at 1-based `index`. `held`
+-- is what the menu saw when it opened (Player.QueueMenuHold). Positions on the
+-- wire are 0-based among the rows held; if the rows moved since the menu
+-- opened, nothing is sent.
+local function RunQueueMenuAction(id, index, held)
     local P, controls = ns.Link and ns.Link.Protocol, ns.Link and ns.Link.Controls
     if not (P and controls) then return end
-    local at = index - 1
-    if id == "jump" then
-        controls.QueueEdit(P.QUEUE_OP_JUMP, at)
-    elseif id == "next" then
-        controls.QueueEdit(P.QUEUE_OP_MOVE, at, 0)
-    elseif id == "up" then
-        controls.QueueEdit(P.QUEUE_OP_MOVE, at, at - 1)
-    elseif id == "down" then
-        controls.QueueEdit(P.QUEUE_OP_MOVE, at, at + 1)
-    elseif id == "remove" then
-        controls.QueueEdit(P.QUEUE_OP_REMOVE, at)
-    elseif id == "clear" then
-        controls.QueueEdit(P.QUEUE_OP_CLEAR)
+    local isClear = id == "clear"
+    if Player.QueueMenuStale(ns.State.Get(), index, isClear and { rev = held.rev } or held) then
+        ShowQueueNotice(ns.L.WOWIFY_QUEUE_CHANGED)
+        return
     end
+    local at, rev, ok = index - 1, held.rev
+    if id == "jump" then
+        ok = controls.QueueEdit(P.QUEUE_OP_JUMP, at, nil, rev)
+    elseif id == "next" then
+        ok = controls.QueueEdit(P.QUEUE_OP_MOVE, at, 0, rev)
+    elseif id == "up" then
+        ok = controls.QueueEdit(P.QUEUE_OP_MOVE, at, at - 1, rev)
+    elseif id == "down" then
+        ok = controls.QueueEdit(P.QUEUE_OP_MOVE, at, at + 1, rev)
+    elseif id == "remove" then
+        ok = controls.QueueEdit(P.QUEUE_OP_REMOVE, at, nil, rev)
+    elseif isClear then
+        ok = controls.QueueEdit(P.QUEUE_OP_CLEAR, nil, nil, rev)
+    else
+        return
+    end
+    if ok then WatchQueueEdit(rev) else ShowQueueNotice(ns.L.WOWIFY_QUEUE_UNCHANGED) end
 end
 
 -- The Queue tab's right-click menu, in the game's context menu (the API
@@ -1285,6 +1357,7 @@ local function OpenQueueMenu(_, index, row)
     local state = ns.State.Get()
     local queueEdit = Player.ComputeControlState(state, TogetherState()).queueEdit
     local model = Player.QueueMenuModel(index, #(state.queue or {}), queueEdit)
+    local held = Player.QueueMenuHold(state, index)
     MenuUtil.CreateContextMenu(row, function(_, root)
         for _, entry in ipairs(model) do
             if entry.id == "divider" then
@@ -1292,7 +1365,9 @@ local function OpenQueueMenu(_, index, row)
             elseif entry.id == "note" then
                 root:Insert(MenuUtil.CreateTitle(entry.label))
             else
-                root:Insert(MenuUtil.CreateButton(entry.label, function() RunQueueMenuAction(entry.id, index) end))
+                root:Insert(MenuUtil.CreateButton(entry.label, function()
+                    RunQueueMenuAction(entry.id, index, held)
+                end))
             end
         end
     end)
@@ -1352,7 +1427,7 @@ local function BuildTabSpecs()
             id = "queue",
             label = ns.L.WOWIFY_TAB_QUEUE,
             build = function(parent)
-                return ns.Panes.List.Create(parent, {
+                local pane = ns.Panes.List.Create(parent, {
                     getData = function() return ns.State.Get().queue end,
                     renderRow = RenderQueueRow,
                     onRightClick = OpenQueueMenu,
@@ -1363,6 +1438,21 @@ local function BuildTabSpecs()
                     end,
                     emptyText = ns.L.WOWIFY_PANE_QUEUE_EMPTY,
                 })
+                local layer = CreateFrame("Frame", nil, pane)
+                layer:SetFrameLevel(pane:GetFrameLevel() + 20)
+                layer:SetHeight(QUEUE_NOTICE_HEIGHT)
+                layer:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", 0, 0)
+                layer:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", 0, 0)
+                local bg = layer:CreateTexture(nil, "BACKGROUND")
+                bg:SetAllPoints(layer)
+                local text = ns.Widgets.CreateLabel(layer, "body")
+                text:SetPoint("TOPLEFT", layer, "TOPLEFT", 0, 0)
+                text:SetPoint("BOTTOMRIGHT", layer, "BOTTOMRIGHT", 0, 0)
+                text:SetJustifyH("CENTER")
+                layer:Hide()
+                queueNotice = { layer = layer, bg = bg, text = text }
+                pane:HookScript("OnHide", HideQueueNotice)
+                return pane
             end,
         },
         {

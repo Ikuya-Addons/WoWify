@@ -205,9 +205,10 @@ end
 -- Edits the upcoming songs: `op` is a Protocol.QUEUE_OP_* value, `index` and
 -- `to` 0-based positions among the rows held (the rows on screen). The command
 -- names the revision those rows came from, so the companion can refuse an edit
--- made against a queue that has since changed. Not optimistic: the rows are
+-- made against a queue that has since changed; a caller that fixed the row
+-- earlier passes the revision it read it at as `rev`. Not optimistic: the rows are
 -- asked for again at once and refresh when they arrive.
-function Controls.QueueEdit(op, index, to)
+function Controls.QueueEdit(op, index, to, rev)
     local P = ns.Link.Protocol
     local reason = Unavailable()
     if reason then return false, reason end
@@ -215,7 +216,7 @@ function Controls.QueueEdit(op, index, to)
     if state.canQueueEdit ~= true then return false, "queue editing is not available" end
     if IsListener() then return false, "listening to a session" end
     local rows = type(state.queue) == "table" and #state.queue or 0
-    local rev = state.queueHeldRev
+    rev = rev or state.queueHeldRev
     if not rev or rev == 0 then return false, "no queue held" end
     index, to = index or 0, to or 0
     if op ~= P.QUEUE_OP_CLEAR then

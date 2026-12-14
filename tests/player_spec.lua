@@ -870,3 +870,29 @@ test("TogetherRoute sends a let-in listener's transport to the session and block
     assertEqual(select(1, route(LET_IN, "SetLike")), "local")
     assertEqual(select(1, route(LET_IN, "PlayList")), "blocked", "a list would change this player only")
 end)
+
+test("QueueMenuStale: the held rows must be the revision and the song the menu opened on", function()
+    local Player = FreshPlayer()
+    local rows = { { title = "a", artist = "x" }, { title = "b", artist = "y" } }
+    local held = Player.QueueMenuHold({ queueHeldRev = 7, queue = rows }, 2)
+    assertEqual(held.rev, 7)
+    assertEqual(held.title, "b")
+    local same = { queueHeldRev = 7, queue = { { title = "a", artist = "x" }, { title = "b", artist = "y" } } }
+    assertEqual(Player.QueueMenuStale(same, 2, held), false, "nothing moved")
+    local moved = { queueHeldRev = 8, queue = { { title = "b", artist = "y" } } }
+    assertEqual(Player.QueueMenuStale(moved, 2, held), true, "a new revision")
+    local swapped = { queueHeldRev = 7, queue = { { title = "a", artist = "x" }, { title = "c", artist = "y" } } }
+    assertEqual(Player.QueueMenuStale(swapped, 2, held), true, "another song at that row")
+    local artist = { queueHeldRev = 7, queue = { { title = "a", artist = "x" }, { title = "b", artist = "z" } } }
+    assertEqual(Player.QueueMenuStale(artist, 2, held), true, "another artist")
+    local short = { queueHeldRev = 7, queue = { { title = "a", artist = "x" } } }
+    assertEqual(Player.QueueMenuStale(short, 2, held), true, "the row is gone")
+    assertEqual(Player.QueueMenuStale(short, 1, { rev = 7 }), false, "clear names no row")
+end)
+
+test("QueueEditAnswered: a new queue revision means Spotify changed the queue", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.QueueEditAnswered(7, { queueRev = 7, queueHeldRev = 7 }), false)
+    assertEqual(Player.QueueEditAnswered(7, { queueRev = 8, queueHeldRev = 7 }), true, "announced")
+    assertEqual(Player.QueueEditAnswered(7, { queueRev = 7, queueHeldRev = 9 }), true, "rows arrived")
+end)
