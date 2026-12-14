@@ -38,6 +38,10 @@ Protocol.MSG_REQUEST = 0x04
 -- as MSG_REQUEST's. companion to addon: MSG_QUEUE, see DecodeQueue.
 Protocol.MSG_QUEUE_REQUEST = 0x05
 Protocol.MSG_QUEUE = 0x06
+-- addon to companion: "answer with this library list in slot S", see
+-- ListRequestTail. companion to addon: MSG_LIST, see DecodeList.
+Protocol.MSG_LIST_REQUEST = 0x07
+Protocol.MSG_LIST = 0x08
 
 -- MSG_COMMAND payloads (companion/internal/protocol/command.go). play, pause,
 -- next, prev = [id]; seek = [id, ms u32 BE]; shuffle = [id, 0|1];
@@ -50,6 +54,9 @@ Protocol.CMD_SEEK = 0x05
 Protocol.CMD_SHUFFLE = 0x06
 Protocol.CMD_REPEAT = 0x07
 Protocol.CMD_LIKE = 0x08
+-- play-list = [id, rev u8, item u16 BE, track u16 BE]; track 0xFFFF = from the top.
+Protocol.CMD_PLAY_LIST = 0x09
+Protocol.PLAY_FROM_TOP = 0xFFFF
 
 -- EncodeCommand builds a command payload as a byte array. arg is ignored for
 -- commands that carry none.
@@ -139,6 +146,105 @@ function Protocol.DecodeQueue(payload)
     end
     if i ~= n + 1 then return nil, "trailing bytes" end
     return rev, tracks
+end
+
+-- Library lists (companion/internal/protocol/list.go).
+Protocol.LIST_INDEX = 0
+Protocol.LIST_TRACKS = 1
+Protocol.LIST_OK = 0
+Protocol.LIST_LOADING = 1
+Protocol.LIST_STALE = 2
+Protocol.LIST_FAILED = 3
+Protocol.LIST_NONE = 4
+Protocol.ROW_RECENT = 1
+Protocol.ROW_LIKED = 2
+Protocol.ROW_PLAYLIST = 3
+Protocol.ROW_ALBUM = 4
+Protocol.MAX_LIST_ROWS = 10
+
+local function u16(v)
+    v = math.max(0, math.min(math.floor(v or 0), 65535))
+    return math.floor(v / 256), v % 256
+end
+
+-- ListRequestTail returns the 6 bytes of a MSG_LIST_REQUEST payload that
+-- follow the 4-byte slot: kind, rev, item (u16 BE), offset (u16 BE).
+function Protocol.ListRequestTail(kind, rev, item, offset)
+    local ih, il = u16(item)
+    local oh, ol = u16(offset)
+    return { kind, rev, ih, il, oh, ol }
+end
+
+-- EncodePlayList returns the 6 payload bytes of a CMD_PLAY_LIST command.
+-- track nil means from the top.
+function Protocol.EncodePlayList(rev, item, track)
+    local ih, il = u16(item)
+    local th, tl = u16(track or Protocol.PLAY_FROM_TOP)
+    return { Protocol.CMD_PLAY_LIST, rev, ih, il, th, tl }
+end
+
+-- DecodeList reads a MSG_LIST body: kind(1) status(1) rev(1) item(u16)
+-- offset(u16) total(u16) count(1), then count rows. An index row is
+-- rowKind(1) name(str) sub(str) count(u16); a track row is title(str)
+-- artist(str) durationMs(u32), as in the queue. A status other than LIST_OK
+-- carries no rows. Returns { kind, status, rev, item, offset, total, rows }
+-- (index rows { kind, name, sub, count }, track rows as DecodeQueue's), or nil
+-- and a reason. Strings are returned raw, like DecodeQueue's.
+function Protocol.DecodeList(payload)
+    if type(payload) ~= "table" then return nil, "not a table" end
+    local n = #payload
+    for k = 1, n do
+        local v = payload[k]
+        if type(v) ~= "number" or v < 0 or v > 255 or v % 1 ~= 0 then return nil, "bad byte" end
+    end
+    if n < 10 then return nil, "short list" end
+    local list = {
+        kind = payload[1], status = payload[2], rev = payload[3],
+        item = payload[4] * 256 + payload[5], offset = payload[6] * 256 + payload[7],
+        total = payload[8] * 256 + payload[9], rows = {},
+    }
+    local count = payload[10]
+    if list.kind > Protocol.LIST_TRACKS then return nil, "bad kind" end
+    if list.status > Protocol.LIST_NONE then return nil, "bad status" end
+    if count > Protocol.MAX_LIST_ROWS then return nil, "too many rows" end
+    if list.status ~= Protocol.LIST_OK and count ~= 0 then return nil, "rows without ok" end
+    local i = 11
+    local function str()
+        if i + 1 > n then return nil end
+        local len = payload[i] * 256 + payload[i + 1]
+        i = i + 2
+        if i + len - 1 > n then return nil end
+        local chars = {}
+        for k = 0, len - 1 do chars[#chars + 1] = string.char(payload[i + k]) end
+        i = i + len
+        local s = table.concat(chars)
+        if not Protocol.ValidUtf8(s) then return nil end
+        return s
+    end
+    for _ = 1, count do
+        if list.kind == Protocol.LIST_INDEX then
+            local rowKind = payload[i]
+            if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > Protocol.ROW_ALBUM then
+                return nil, "bad row kind"
+            end
+            i = i + 1
+            local name = str()
+            local sub = name and str()
+            if not sub or i + 1 > n then return nil, "truncated list" end
+            list.rows[#list.rows + 1] = { kind = rowKind, name = name, sub = sub,
+                count = payload[i] * 256 + payload[i + 1] }
+            i = i + 2
+        else
+            local title = str()
+            local artist = title and str()
+            if not artist or i + 3 > n then return nil, "truncated list" end
+            local ms = ((payload[i] * 256 + payload[i + 1]) * 256 + payload[i + 2]) * 256 + payload[i + 3]
+            i = i + 4
+            list.rows[#list.rows + 1] = { title = title, artist = artist, durationMs = ms }
+        end
+    end
+    if i ~= n + 1 then return nil, "trailing bytes" end
+    return list
 end
 
 -- CRC-8, polynomial 0x07, init 0x00, no reflection, no final XOR. Lua 5.1 has

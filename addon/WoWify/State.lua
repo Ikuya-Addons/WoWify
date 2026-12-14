@@ -56,6 +56,7 @@ local function DefaultSnapshot()
         -- source) and the revision `queue` was fetched for.
         queueRev = 0,
         queueHeldRev = 0,
+        libraryRev = 0,
         lyrics = nil,
     }
 end

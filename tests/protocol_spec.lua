@@ -347,6 +347,9 @@ test("golden commands: constants and EncodeCommand agree with the file", functio
     assertEqual(P.CMD_LIKE, 8, "like")
     assertEqual(P.MSG_QUEUE_REQUEST, 5, "queue request")
     assertEqual(P.MSG_QUEUE, 6, "queue")
+    assertEqual(P.MSG_LIST_REQUEST, 7, "list request")
+    assertEqual(P.MSG_LIST, 8, "list")
+    assertEqual(P.CMD_PLAY_LIST, 9, "play list")
     assert(#golden.commands >= 8, "too few command cases")
     for _, c in ipairs(golden.commands) do
         assertEqual(BytesToHex(P.EncodeCommand(c.id, c.arg)), c.hex, c.name)
@@ -482,4 +485,141 @@ test("DecodeQueue rejects trailing bytes, too many tracks and bad UTF-8", functi
     assertEqual(P.DecodeQueue({ 1, 1, 0, 1, 0xC3, 0, 0, 0, 0, 0, 0, 0 }), nil, "invalid UTF-8 title")
     assertEqual(P.DecodeQueue("no"), nil, "not a table")
     assertEqual(P.DecodeQueue({ 1, 1, 0, 1, 256, 0, 0, 0, 0, 0, 0, 0 }), nil, "byte out of range")
+end)
+
+-- Library lists: golden.list is read by list_test.go on the other side.
+
+local function Slice(bytes, from, to)
+    local out = {}
+    for i = from, to do out[#out + 1] = bytes[i] end
+    return out
+end
+
+test("golden list: constants agree with the Go side", function()
+    local P = FreshProtocol()
+    assertEqual(P.LIST_INDEX, 0, "index")
+    assertEqual(P.LIST_TRACKS, 1, "tracks")
+    assertEqual(P.LIST_OK, 0, "ok")
+    assertEqual(P.LIST_LOADING, 1, "loading")
+    assertEqual(P.LIST_STALE, 2, "stale")
+    assertEqual(P.LIST_FAILED, 3, "failed")
+    assertEqual(P.LIST_NONE, 4, "none")
+    assertEqual(P.ROW_RECENT, 1, "recent")
+    assertEqual(P.ROW_LIKED, 2, "liked")
+    assertEqual(P.ROW_PLAYLIST, 3, "playlist")
+    assertEqual(P.ROW_ALBUM, 4, "album")
+    assertEqual(P.PLAY_FROM_TOP, 65535, "from the top")
+end)
+
+test("golden list: ListRequestTail is the request's bytes after the slot", function()
+    local P = FreshProtocol()
+    local r = golden.list.request
+    local tail = P.ListRequestTail(r.kind, r.rev, r.item, r.offset)
+    assertEqual(#tail, 6, "six bytes")
+    assertEqual(BytesToHex(tail), r.hex:sub(9), "tail")
+    assertEqual(BytesToHex(P.ListRequestTail(0, 0, 70000, -1)), "0000" .. "ffff" .. "0000", "clamped to 16 bits")
+end)
+
+test("golden list: EncodePlayList agrees with the file", function()
+    local P = FreshProtocol()
+    for _, c in ipairs(golden.list.playList) do
+        assertEqual(BytesToHex(P.EncodePlayList(c.rev, c.item, c.track)), c.hex, c.name)
+    end
+    assertEqual(BytesToHex(P.EncodePlayList(3, 258, nil)), "09030102" .. "ffff", "nil track is from the top")
+end)
+
+test("golden list: DecodeList reads the index body", function()
+    local P = FreshProtocol()
+    local g = golden.list.index
+    local l, err = P.DecodeList(g.bytes)
+    assert(l, err)
+    assertEqual(l.kind, 0, "kind")
+    assertEqual(l.status, 0, "status")
+    assertEqual(l.rev, g.rev, "rev")
+    assertEqual(l.total, g.total, "total")
+    assertEqual(#l.rows, #g.clipped, "row count")
+    for i, want in ipairs(g.clipped) do
+        assertEqual(l.rows[i].kind, want.kind, "row " .. i .. " kind")
+        assertEqual(l.rows[i].name, want.name, "row " .. i .. " name")
+        assertEqual(l.rows[i].sub, want.sub, "row " .. i .. " sub")
+        assertEqual(l.rows[i].count, want.count, "row " .. i .. " count")
+    end
+    assertEqual(#l.rows[1].name, 39, "clipped on a rune boundary under 40 bytes")
+end)
+
+test("golden list: DecodeList reads the tracks body", function()
+    local P = FreshProtocol()
+    local g = golden.list.tracks
+    local l, err = P.DecodeList(g.bytes)
+    assert(l, err)
+    assertEqual(l.kind, 1, "kind")
+    assertEqual(l.rev, g.rev, "rev")
+    assertEqual(l.item, g.item, "item")
+    assertEqual(l.offset, g.offset, "offset")
+    assertEqual(l.total, g.total, "total")
+    assertEqual(#l.rows, #g.rows, "row count")
+    for i, want in ipairs(g.rows) do
+        assertEqual(l.rows[i].title, want.title, "title " .. i)
+        assertEqual(l.rows[i].artist, want.artist, "artist " .. i)
+        assertEqual(l.rows[i].durationMs, want.durationMs, "duration " .. i)
+    end
+end)
+
+test("golden list: every status decodes with no rows", function()
+    local P = FreshProtocol()
+    assertEqual(#golden.list.statuses, 4, "four non-OK statuses")
+    for _, c in ipairs(golden.list.statuses) do
+        local l, err = P.DecodeList(c.bytes)
+        assert(l, c.name .. ": " .. tostring(err))
+        assertEqual(l.kind, c.kind, c.name .. " kind")
+        assertEqual(l.status, c.status, c.name .. " status")
+        assertEqual(l.rev, c.rev, c.name .. " rev")
+        assertEqual(l.item, c.item, c.name .. " item")
+        assertEqual(l.offset, c.offset, c.name .. " offset")
+        assertEqual(l.total, c.total, c.name .. " total")
+        assertEqual(#l.rows, 0, c.name .. " rows")
+    end
+end)
+
+test("DecodeList rejects every truncation of the golden bodies", function()
+    local P = FreshProtocol()
+    for _, bytes in ipairs({ golden.list.index.bytes, golden.list.tracks.bytes }) do
+        for n = 0, #bytes - 1 do
+            local l, err = P.DecodeList(Slice(bytes, 1, n))
+            assertEqual(l, nil, "length " .. n .. " rejected")
+            assertEqual(type(err), "string", "length " .. n .. " has a reason")
+        end
+    end
+end)
+
+test("DecodeList rejects trailing bytes, bad fields and rows without an ok status", function()
+    local P = FreshProtocol()
+    local function with(bytes, edit)
+        local b = Slice(bytes, 1, #bytes)
+        edit(b)
+        return b
+    end
+    local idx, trk = golden.list.index.bytes, golden.list.tracks.bytes
+    assertEqual(P.DecodeList(with(idx, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
+    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 2 end)), nil, "bad kind")
+    assertEqual(P.DecodeList(with(idx, function(b) b[2] = 5 end)), nil, "bad status")
+    assertEqual(P.DecodeList(with(idx, function(b) b[2] = 1 end)), nil, "rows with a loading status")
+    assertEqual(P.DecodeList(with(idx, function(b) b[10] = 11 end)), nil, "eleven rows")
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 0 end)), nil, "row kind 0")
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 5 end)), nil, "row kind 5")
+    assertEqual(P.DecodeList(with(trk, function(b) b[13] = 0xC3 end)), nil, "invalid UTF-8")
+    assertEqual(P.DecodeList("no"), nil, "not a table")
+    assertEqual(P.DecodeList(with(trk, function(b) b[3] = 256 end)), nil, "byte out of range")
+end)
+
+test("golden list: the state vector with libraryRev applies", function()
+    local ns = FreshIngest()
+    local v = golden.list.stateLibrary
+    assertEqual(#v.bytes, #golden.state.bytes + 2, "two bytes more than the plain state")
+    assertEqual(v.bytes[#v.bytes - 1], 0x14, "tag 0x14")
+    assertEqual(ns.State.Get().libraryRev, 0, "starts at 0")
+    local ok, reason = ns.Link.Ingest.Apply(v.bytes)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().libraryRev, v.libraryRev, "libraryRev")
+    assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
 end)

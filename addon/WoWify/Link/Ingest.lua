@@ -35,6 +35,7 @@ local _, ns = ...
 --   0x0A volume   u8, 0..100 (percent)
 --   0x11 canShuffle bool      0x12 canRepeat bool
 --   0x13 queueRev u8: changes whenever the upcoming-track list may have changed
+--   0x14 libraryRev u8: revision of the browsable library, 0 = none (sent only when non-zero)
 -- A tag appearing twice, an unknown tag, a truncated value, an out-of-range
 -- value, invalid UTF-8 or trailing bytes rejects the WHOLE message; State is
 -- then untouched. A received message implies connected = true.
@@ -105,6 +106,7 @@ local FIELDS = {
     [0x11] = { "canShuffle", BOOL },
     [0x12] = { "canRepeat", BOOL },
     [0x13] = { "queueRev", U8 },
+    [0x14] = { "libraryRev", U8 },
 }
 local REPEAT_MODES = { [0] = "off", "all", "one" }
 
