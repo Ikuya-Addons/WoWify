@@ -286,11 +286,15 @@ local function PreloadArtFiles(rows)
     if not artFrame then
         artFrame = CreateFrame("Frame", nil, UIParent)
         artFrame:SetSize(1, 1)
-        artFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
-        -- UNVERIFIED: that SetTexture on a texture of a hidden frame starts the
-        -- file load. If it does not, this costs nothing and the row's own
+        -- The top right corner, well away from the link's strip in the bottom
+        -- left. Shown but fully transparent, so the client treats its textures
+        -- as in use and nothing is drawn.
+        -- UNVERIFIED: that this starts the file load before a row shows the
+        -- picture. If it does not, this costs nothing and the row's own
         -- SetTexture loads the file as it did before.
-        artFrame:Hide()
+        artFrame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", 0, 0)
+        artFrame:SetAlpha(0)
+        artFrame:EnableMouse(false)
     end
     for _, art in ipairs(fresh) do
         local texture = table.remove(artSpare) or artFrame:CreateTexture(nil, "BACKGROUND")
