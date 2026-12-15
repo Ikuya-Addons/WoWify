@@ -922,6 +922,45 @@ test("parseSearchResponse reads the GraphQL shape in section order with the caps
   assert.strictEqual(out.items.find((i) => i.kind === "playlist").sub, "Owner 0");
 });
 
+// The one mixed list a Spotify without the sectioned search query answers.
+function mixedSearch() {
+  const g = gqlSearch({ song: 3, artist: 2, album: 2, playlist: 2 }).data.searchV2;
+  const wrap = (type, inner) => (e) => ({ item: { __typename: type + "ResponseWrapper", data: Object.assign({ __typename: inner }, e.item ? e.item.data : e.data) } });
+  const songs = g.tracksV2.items.map(wrap("Track", "Track"));
+  const artists = g.artists.items.map(wrap("Artist", "Artist"));
+  const albums = g.albumsV2.items.map(wrap("Album", "Album"));
+  const lists = g.playlists.items.map(wrap("Playlist", "Playlist"));
+  const other = { item: { __typename: "EpisodeResponseWrapper", data: { __typename: "Episode", uri: "spotify:episode:" + sid(9), name: "Talk" } } };
+  return { data: { searchV2: { topResultsV2: { itemsV2: [artists[0], songs[0], other, albums[0], lists[0], songs[1], null, artists[1], lists[1], albums[1], songs[2]] } } } };
+}
+
+test("parseSearchResponse files one mixed list into songs, artists, albums and playlists", () => {
+  const out = h.parseSearchResponse(mixedSearch());
+  assert.deepStrictEqual(out.items.map((i) => i.kind), ["song", "song", "song", "artist", "artist", "album", "album", "playlist", "playlist"]);
+  assert.deepStrictEqual(out.items.map((i) => i.name).slice(0, 4), ["Song 0", "Song 1", "Song 2", "Artist 0"]);
+  assert.strictEqual(out.items[0].sub, "Band 0");
+  assert.strictEqual(out.items[0].art, true);
+  assert.ok(out.covers["spotify:track:" + sid(0)]);
+});
+
+test("a search asks each query it knows in turn, with every variable Spotify expects", async () => {
+  const seen = [];
+  const env = {
+    now: () => 0,
+    timeout: (p) => p,
+    searchDefs: ["first", "second"],
+    request: (def, vars) => { seen.push([def, vars]); return def === "first" ? Promise.reject(new Error("no")) : Promise.resolve(mixedSearch()); },
+  };
+  const out = await h.readSearchBudgeted(env, "abba", 5000);
+  assert.strictEqual(out.items.length, 9);
+  assert.deepStrictEqual(seen.map((c) => c[0]), ["first", "second"]);
+  assert.deepStrictEqual(seen[1][1], {
+    searchTerm: "abba", offset: 0, limit: 50, numberOfTopResults: 50,
+    includeAudiobooks: false, includeArtistHasConcertsField: false,
+    includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false,
+  });
+});
+
 test("parseSearchResponse keeps the cover addresses to itself and names the pictures by ck", () => {
   const out = h.parseSearchResponse(gqlSearch());
   const s = out.items[0];
