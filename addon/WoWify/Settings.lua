@@ -797,6 +797,20 @@ local function RegisterGeneralSection(category)
         ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS, true, getPreloadPlaylists, setPreloadPlaylists)
     Settings.CreateCheckbox(category, preloadSetting, ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS_TOOLTIP)
 
+    -- Searching while typing -- read by UI/Search.lua. Off unless turned on.
+    local function getSearchAsYouType()
+        return ns.db ~= nil and ns.db.searchAsYouType == true
+    end
+    local function setSearchAsYouType(value)
+        if ns.db then
+            ns.db.searchAsYouType = value and true or nil
+        end
+    end
+    local searchTypeSetting = Settings.RegisterProxySetting(
+        category, "WOWIFY_SEARCH_AS_YOU_TYPE", Settings.VarType.Boolean,
+        ns.L.WOWIFY_SETTINGS_GENERAL_SEARCH_AS_TYPE, false, getSearchAsYouType, setSearchAsYouType)
+    Settings.CreateCheckbox(category, searchTypeSetting, ns.L.WOWIFY_SETTINGS_GENERAL_SEARCH_AS_TYPE_TOOLTIP)
+
     -- Listen Along invites -- read by Link/TogetherWire.lua. On unless turned off.
     local function getTogetherInvites()
         return (ns.db == nil) or (ns.db.togetherInvites ~= false)
@@ -911,7 +925,12 @@ local function RegisterAdvancedSection(subcategory)
                 if ns.Together then
                     ns.Together.ResetPosition()
                 end
+                -- ... and the Search window.
+                if ns.Search then
+                    ns.Search.ResetPosition()
+                end
                 if ns.db then
+                    ns.db.searchAsYouType = nil
                     ns.db.showWhenDisconnected = nil
                     ns.db.alertNoCompanion = nil
                     ns.db.compactScrollTitle = nil
