@@ -963,10 +963,12 @@ local ICON_BUTTON_PRESSED_OFFSET = 1
 --   icon           { atlas = "name" } or { texture = "path" } or
 --                  { glyph = "text" } -- a plain text glyph, for a control
 --                  with no suitable Blizzard icon (mirrors CreateHeader's
---                  own close-button glyph). A glyph may come with
+--                  own close-button glyph). Any of them may come with
 --                  offsetX and offsetY, which move it right and up (or,
 --                  negative, left and down) for a character that does not
---                  sit in the middle of its line.
+--                  sit in the middle of its line or a picture that does not
+--                  sit in the middle of its file.
+--   iconSize       side of an atlas or texture icon (default: size less 8).
 --   enabled        bool, default true.
 --   active         nil | true | false. nil means "not a toggle" -- the icon
 --                  always renders in buttonIcon. true/false means "this IS
@@ -1090,8 +1092,10 @@ function Widgets.CreateIconButton(parent, opts)
     local tooltipAnchor = opts.tooltipAnchor or "ANCHOR_RIGHT"
     local hovered, pressed = false, false
 
-    local glyphOffsetX = opts.icon and opts.icon.glyph and tonumber(opts.icon.offsetX) or 0
-    local glyphOffsetY = opts.icon and opts.icon.glyph and tonumber(opts.icon.offsetY) or 0
+    local glyphOffsetX = opts.icon and tonumber(opts.icon.offsetX) or 0
+    local glyphOffsetY = opts.icon and tonumber(opts.icon.offsetY) or 0
+    button.Icon:ClearAllPoints()
+    button.Icon:SetPoint("CENTER", button, "CENTER", glyphOffsetX, glyphOffsetY)
     button.Glyph:ClearAllPoints()
     button.Glyph:SetPoint("CENTER", button, "CENTER", glyphOffsetX, glyphOffsetY)
 
@@ -1109,7 +1113,7 @@ function Widgets.CreateIconButton(parent, opts)
         end
         local dy = (live and pressed) and -ICON_BUTTON_PRESSED_OFFSET or 0
         button.Icon:ClearAllPoints()
-        button.Icon:SetPoint("CENTER", button, "CENTER", 0, dy)
+        button.Icon:SetPoint("CENTER", button, "CENTER", glyphOffsetX, dy + glyphOffsetY)
         button.Glyph:ClearAllPoints()
         button.Glyph:SetPoint("CENTER", button, "CENTER", glyphOffsetX, dy + glyphOffsetY)
     end

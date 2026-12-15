@@ -27,6 +27,7 @@ local Search = {}
 ns.Search = Search
 
 local CONTROL_HEIGHT = 22
+local SEARCH_ICON_SIZE = 12 -- the magnifying glass in the search button
 local ROW_PADDING = 6
 
 -- ============================================================================
@@ -497,7 +498,18 @@ end
 local function UpdateInput()
     local text = box:GetText() or ""
     hint:SetShown(text == "" and not box:HasFocus())
-    clearButton:SetShown(text ~= "")
+    -- The search button sits beside the box and gives way only to a shown
+    -- clear button.
+    local clearing = text ~= ""
+    if clearButton:IsShown() ~= clearing or not searchButton:GetPoint(1) then
+        clearButton:SetShown(clearing)
+        searchButton:ClearAllPoints()
+        if clearing then
+            searchButton:SetPoint("RIGHT", clearButton, "LEFT", -Metrics().stripGap, 0)
+        else
+            searchButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
+        end
+    end
 end
 
 -- The box works only while the player can search; without the extension it is
@@ -549,7 +561,9 @@ local function BuildInput()
         -- The magnifying glass of the game's own search boxes.
         -- UNVERIFIED: that this stock texture is in this client; if it is
         -- not, the button is blank and still works.
-        icon = { texture = "Interface/Common/UI-Searchbox-Icon" },
+        -- The glass is drawn up and left of the middle of its file.
+        icon = { texture = "Interface/Common/UI-Searchbox-Icon", offsetX = 2, offsetY = -2 },
+        iconSize = SEARCH_ICON_SIZE,
         tooltip = ns.L.WOWIFY_SEARCH_GO_TIP,
         onClick = function()
             Submit(box:GetText())
@@ -557,14 +571,14 @@ local function BuildInput()
         end,
     })
     searchButton:SetSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
-    searchButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
     clearButton:SetSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
-    clearButton:SetPoint("RIGHT", searchButton, "LEFT", -Metrics().stripGap, 0)
+    clearButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
+    clearButton:Hide()
 
     box = CreateFrame("EditBox", nil, inputRow)
     box:SetHeight(CONTROL_HEIGHT)
     box:SetPoint("LEFT", inputRow, "LEFT", 0, 0)
-    box:SetPoint("RIGHT", clearButton, "LEFT", -Metrics().stripGap, 0)
+    box:SetPoint("RIGHT", searchButton, "LEFT", -Metrics().stripGap, 0)
     box:SetAutoFocus(false) -- never takes the keyboard by itself
     box:SetMaxBytes(ns.Link.Protocol.MAX_SEARCH_BYTES)
     box:SetTextInsets(ROW_PADDING, ROW_PADDING, 0, 0)
