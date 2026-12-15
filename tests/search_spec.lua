@@ -414,7 +414,7 @@ test("covers of a search the user asked for outright are asked after 0.1 s on sc
     assertEqual(Next(ns, S).kind, P.LIST_SEARCH_COVERS, "kind")
 end)
 
-test("covers of a search sent while typing wait 0.7 s on screen, then are asked from the first row without one", function()
+test("covers of a search sent while typing wait 0.7 s on screen, then are asked from the first row", function()
     local ns, S = Searched(2, 5, nil, true)
     assertEqual(Next(ns, S), nil, "the clock starts when the set is first seen")
     WowStub.SetTime(100.5)
