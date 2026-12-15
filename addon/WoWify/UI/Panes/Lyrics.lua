@@ -1,6 +1,8 @@
 -- UI/Panes/Lyrics.lua -- the Lyrics tab pane for the expanded layout's tab
 -- strip. It renders ns.State.Get().lyrics, an array of { time = seconds,
--- text = string }, five lines at a time.
+-- text = string }, up to five lines at a time. A line too long for the pane's
+-- width wraps onto further rows; lines are then dropped from the far ends
+-- (Lyrics.Fit) so that what is shown fits the pane's height.
 --
 -- SYNCED lyrics (lyricsSynced ~= false) follow the song: the current line is
 -- highlighted in textAccent and centred, and the view moves on exactly when the
@@ -17,7 +19,7 @@
 -- notch, starting at the top for each song. No highlight, no timer.
 --
 -- The decisions are kept in pure functions (LineAt, NextWake, WakeDelay,
--- FirstVisible, ClampScroll, SlotText, EmptyMessageKey, ShouldTick), tested
+-- FirstVisible, ClampScroll, Fit, SlotText, EmptyMessageKey, ShouldTick), tested
 -- headlessly in tests/panes_spec.lua; the frames are checked in the simulator.
 --
 -- A non-empty string in State.lyrics is accepted and normalized to one line at
@@ -127,6 +129,51 @@ function Lyrics.ClampScroll(scroll, count, slots)
     return math.max(0, math.min(most, scroll))
 end
 
+-- ns.Panes.Lyrics.Fit(heights, anchor, available, downFirst) -> from, to, total
+--
+-- Pure: which run of lines is shown when each needs `heights[i]` of the
+-- `available` height. The run always holds `anchor` (even when that line
+-- alone is taller than the pane) and grows a line at a time while the next one
+-- still fits whole: below and above in turn, or, with `downFirst`, below until
+-- nothing more fits and only then above. A side stops growing at the first
+-- line that does not fit. Returns nil for no heights.
+function Lyrics.Fit(heights, anchor, available, downFirst)
+    local count = type(heights) == "table" and #heights or 0
+    if count == 0 then
+        return nil
+    end
+    anchor = math.max(1, math.min(count, math.floor(tonumber(anchor) or 1)))
+    available = tonumber(available) or 0
+
+    local from, to, total = anchor, anchor, heights[anchor]
+    local upOpen, downOpen, turnDown = true, true, true
+    while upOpen or downOpen do
+        local goDown
+        if downFirst then
+            goDown = downOpen
+        else
+            goDown = (turnDown and downOpen) or not upOpen
+        end
+        if goDown then
+            local height = heights[to + 1]
+            if height and total + height <= available then
+                to, total = to + 1, total + height
+            else
+                downOpen = false
+            end
+        else
+            local height = from > 1 and heights[from - 1] or nil
+            if height and total + height <= available then
+                from, total = from - 1, total + height
+            else
+                upOpen = false
+            end
+        end
+        turnDown = not turnDown
+    end
+    return from, to, total
+end
+
 -- ns.Panes.Lyrics.SlotText(text, isCurrent, pauseText) -> string
 --
 -- Pure: what a slot shows. An empty line is a pause between verses: blank,
@@ -182,7 +229,8 @@ end
 -- ============================================================================
 
 local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/below it.
-local LINE_HEIGHT = 18
+local LINE_HEIGHT = 18 -- a one-row line; a wrapped line is taller
+local LINE_PADDING = 6 -- what a line's height adds to its text's
 
 -- Settings.lua's "Enable lyrics" checkbox, read fresh on every call (there
 -- is no change notification for a plain ns.db field). Missing ns.db or a
@@ -210,21 +258,15 @@ function Lyrics.Create(parent)
         local placeholderTheme = ns.Themes.Current()
         ns.Themes.SetFont(fs, placeholderTheme, placeholderTheme.fontSizeSmall, "")
         fs:SetJustifyH("CENTER")
-        -- One line per slot: a longer line is cut by the FontString, as titles are.
-        fs:SetWordWrap(false)
-        fs:SetHeight(LINE_HEIGHT)
-        fs:SetPoint("TOP", frame, "TOP", 0, -(i - 1) * LINE_HEIGHT)
-        fs:SetPoint("LEFT", frame, "LEFT", 0, 0)
-        fs:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
+        fs:SetJustifyV("MIDDLE")
+        -- A line longer than the pane is wide wraps; Render gives the slot its
+        -- width, measures it and places it.
+        fs:SetWordWrap(true)
         fs:Hide()
         frame.Slots[i] = fs
 
         -- The slot's click target, created once.
         local button = CreateFrame("Button", nil, frame)
-        button:SetHeight(LINE_HEIGHT)
-        button:SetPoint("TOP", frame, "TOP", 0, -(i - 1) * LINE_HEIGHT)
-        button:SetPoint("LEFT", frame, "LEFT", 0, 0)
-        button:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
         button:RegisterForClicks("LeftButtonUp")
         button:SetScript("OnMouseWheel", function(_, delta)
             if onWheel then onWheel(delta) end
@@ -265,7 +307,8 @@ function Lyrics.Create(parent)
         end
     end
 
-    -- Renders the VISIBLE_SLOTS-line window (see Lyrics.FirstVisible).
+    -- Renders up to VISIBLE_SLOTS lines (see Lyrics.FirstVisible), fewer when
+    -- wrapped lines leave no room for all of them (see Lyrics.Fit).
     local function Render()
         local theme = ns.Themes.Current()
         local state = ns.State.Get()
@@ -295,33 +338,39 @@ function Lyrics.Create(parent)
         if key ~= scrollKey then
             scrollKey, scroll = key, 0
         end
-        scroll = Lyrics.ClampScroll(scroll, #lines, VISIBLE_SLOTS)
+        -- Wrapped lines can leave room for one line only, so the last line may
+        -- have to be scrolled to the top to be reached.
+        scroll = Lyrics.ClampScroll(scroll, #lines, 1)
 
         local currentIndex = nil
         if synced then
             local position = state.connected and ns.State.EffectivePosition() or nil
             currentIndex = Lyrics.LineAt(lines, position)
         end
-        local first = Lyrics.FirstVisible(#lines, currentIndex, VISIBLE_SLOTS, scroll, synced)
+        -- The candidates: VISIBLE_SLOTS lines, slot k holding line first-1+k.
+        -- Unsynced lyrics near their end keep the slots full, so the lines
+        -- above the scrolled-to one can fill the pane.
+        local first
+        if synced then
+            first = Lyrics.FirstVisible(#lines, currentIndex, VISIBLE_SLOTS, scroll, synced)
+        else
+            first = math.max(1, math.min(scroll + 1, #lines - VISIBLE_SLOTS + 1))
+        end
 
+        local width = frame:GetWidth() or 0
+        local available = frame:GetHeight() or 0
+        if available <= 0 then
+            available = VISIBLE_SLOTS * LINE_HEIGHT
+        end
+
+        -- Each candidate gets its text, font and width, then says how tall it is.
+        local heights = {}
         for slot = 1, VISIBLE_SLOTS do
             local lineIndex = first - 1 + slot
             local fs = frame.Slots[slot]
-            local button = frame.Buttons[slot]
             local line = lines[lineIndex]
-
-            if not line then
-                fs:Hide()
-                button:Hide()
-            else
+            if line then
                 local isCurrent = currentIndex ~= nil and lineIndex == currentIndex
-                fs:SetText(Lyrics.SlotText(line.text, isCurrent, ns.L.WOWIFY_PANE_LYRICS_PAUSE))
-                fs:Show()
-                button.lineIndex = lineIndex
-                button:EnableMouse(synced)
-                button:EnableMouseWheel(not synced)
-                button:Show()
-
                 if isCurrent then
                     ns.Themes.SetFont(fs, theme, theme.fontSizeBody, "")
                     fs:SetTextColor(theme.textAccent.r, theme.textAccent.g, theme.textAccent.b, theme.textAccent.a)
@@ -329,6 +378,49 @@ function Lyrics.Create(parent)
                     ns.Themes.SetFont(fs, theme, theme.fontSizeSmall, "")
                     fs:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
                 end
+                if width > 0 then
+                    fs:SetWidth(width)
+                end
+                fs:SetText(Lyrics.SlotText(line.text, isCurrent, ns.L.WOWIFY_PANE_LYRICS_PAUSE))
+                local textHeight = fs.GetStringHeight and fs:GetStringHeight() or 0
+                heights[slot] = math.max(LINE_HEIGHT, math.ceil(textHeight) + LINE_PADDING)
+            end
+        end
+
+        -- The run that fits: around the current line, or down from the
+        -- scrolled-to one.
+        local anchor = (synced and currentIndex or scroll + 1) - first + 1
+        local from, to, total = Lyrics.Fit(heights, anchor, available, not synced)
+        from, to, total = from or 1, to or 0, total or 0
+        if not synced then
+            -- The scroll is where the view really starts, so no wheel notch is
+            -- spent on a position that looks the same.
+            scroll = first - 1 + from - 1
+        end
+
+        -- Synced lyrics sit in the middle of the pane, a list starts at its top.
+        local y = synced and math.floor(math.max(0, available - total) / 2) or 0
+        for slot = 1, VISIBLE_SLOTS do
+            local fs = frame.Slots[slot]
+            local button = frame.Buttons[slot]
+            if slot < from or slot > to then
+                fs:Hide()
+                button:Hide()
+            else
+                local height = heights[slot]
+                fs:ClearAllPoints()
+                fs:SetPoint("TOP", frame, "TOP", 0, -y)
+                fs:SetHeight(height)
+                fs:Show()
+                button:ClearAllPoints()
+                button:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -y)
+                button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -y)
+                button:SetHeight(height)
+                button.lineIndex = first - 1 + slot
+                button:EnableMouse(synced)
+                button:EnableMouseWheel(not synced)
+                button:Show()
+                y = y + height
             end
         end
     end
@@ -339,7 +431,7 @@ function Lyrics.Create(parent)
         local state = ns.State.Get()
         if state.lyricsSynced ~= false or type(delta) ~= "number" or delta == 0 then return end
         local count = #NormalizeLines(state.lyrics)
-        scroll = Lyrics.ClampScroll(scroll + (delta > 0 and -1 or 1), count, VISIBLE_SLOTS)
+        scroll = Lyrics.ClampScroll(scroll + (delta > 0 and -1 or 1), count, 1)
         Render()
     end
     frame:SetScript("OnMouseWheel", function(_, delta) onWheel(delta) end)
@@ -404,6 +496,13 @@ function Lyrics.Create(parent)
         -- Unconditional: hidden must always mean "no timer".
         CancelTimer()
     end
+
+    -- A wrap depends on the pane's width, so a resized pane is laid out again.
+    frame:HookScript("OnSizeChanged", function()
+        if frame:IsVisible() then
+            Render()
+        end
+    end)
 
     frame:HookScript("OnShow", OnShow)
     frame:HookScript("OnHide", OnHide)
