@@ -1477,7 +1477,9 @@ local function BuildTabSpecs()
                     getEmptyText = function()
                         local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
                         local kind = ns.Panes.List.QueuePaneState(ns.State.Get(), fixtureRunning)
-                        return kind == "noSource" and ns.L.WOWIFY_PANE_QUEUE_NO_SOURCE or ns.L.WOWIFY_PANE_QUEUE_EMPTY
+                        if kind == "noSource" then return ns.L.WOWIFY_PANE_QUEUE_NO_SOURCE end
+                        if kind == "loading" then return ns.L.WOWIFY_PANE_QUEUE_LOADING end
+                        return ns.L.WOWIFY_PANE_QUEUE_EMPTY
                     end,
                     emptyText = ns.L.WOWIFY_PANE_QUEUE_EMPTY,
                 })

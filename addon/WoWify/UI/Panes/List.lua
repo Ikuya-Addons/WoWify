@@ -50,11 +50,12 @@ function List.RowCount(data)
     return count, count == 0
 end
 
--- ns.Panes.List.QueuePaneState(state, fixtureRunning) -> "rows" | "empty" | "noSource"
+-- ns.Panes.List.QueuePaneState(state, fixtureRunning) -> "rows" | "empty" | "noSource" | "loading"
 --
 -- Pure: what the Queue tab shows. Rows when there are any; the greyed
 -- "connect Spotify" reason when nothing supplies a queue (revision 0) and the
--- demo is not running; otherwise a deliberately empty queue.
+-- demo is not running; "loading" while the companion has announced a queue the
+-- game has not been given yet; otherwise a deliberately empty queue.
 function List.QueuePaneState(state, fixtureRunning)
     state = state or {}
     if type(state.queue) == "table" and #state.queue > 0 then
@@ -62,6 +63,9 @@ function List.QueuePaneState(state, fixtureRunning)
     end
     if (state.queueRev or 0) == 0 and not fixtureRunning then
         return "noSource"
+    end
+    if state.connected == true and (state.queueRev or 0) ~= 0 and state.queueRev ~= (state.queueHeldRev or 0) then
+        return "loading"
     end
     return "empty"
 end

@@ -388,6 +388,19 @@ test("no queue source gives the connect reason, unless the demo is running", fun
     assertEqual(List.QueuePaneState({ queueRev = 0, queue = {} }, true), "empty", "demo with an empty queue")
 end)
 
+test("a queue the companion announced but has not sent yet shows as loading", function()
+    local List = FreshList()
+    assertEqual(List.QueuePaneState({ connected = true, queueRev = 3, queueHeldRev = 0, queue = {} }, false), "loading")
+    assertEqual(List.QueuePaneState({ connected = true, queueRev = 4, queueHeldRev = 3, queue = {} }, false), "loading",
+        "a newer queue than the one held")
+    assertEqual(List.QueuePaneState({ connected = true, queueRev = 3, queueHeldRev = 3, queue = {} }, false), "empty",
+        "held and empty")
+    assertEqual(List.QueuePaneState({ connected = false, queueRev = 3, queueHeldRev = 0, queue = {} }, false), "empty",
+        "nothing will come while the link is down")
+    assertEqual(List.QueuePaneState({ connected = true, queueRev = 4, queueHeldRev = 3, queue = { {} } }, false),
+        "rows", "the rows held stay up while newer ones load")
+end)
+
 test("the queue pane state tolerates a missing snapshot", function()
     local List = FreshList()
     assertEqual(List.QueuePaneState(nil, false), "noSource")

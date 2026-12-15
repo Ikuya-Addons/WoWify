@@ -1470,13 +1470,33 @@ test("QueueWanted: the Queue tab being visible or this player hosting a session"
     assertEqual(S.QueueWanted(), true, "hosting keeps the queue fresh")
     hosting, tabVisible = false, true
     assertEqual(S.QueueWanted(), true, "tab visible")
+    local shown = true
+    ns.Player = { IsQueueTabVisible = function() return false end, IsShown = function() return shown end }
+    assertEqual(S.QueueWanted(), true, "tab hidden, player on screen: loaded ahead of time")
+    shown = false
+    assertEqual(S.QueueWanted(), false, "a hidden player loads nothing ahead")
+    shown = true
+    ns.db = { preloadPlaylists = false }
+    assertEqual(S.QueueWanted(), false, "loading ahead turned off")
+    ns.db = nil
     ns.Link.TogetherWire = {}
     ns.Player = nil
     assertEqual(S.QueueWanted(), false, "a module without the function is tolerated")
 end)
 
-test("a hidden Queue tab spends no slot on the queue", function()
+test("a hidden Queue tab on a shown player has the queue loaded ahead, once", function()
     local ns = QueueSession(3)
+    local log = Companion(ns, 20, StateAnswerer(ns, 3), function(slot)
+        AnswerQueue(ns, "0badcafe", slot, QueueBodyOf(3, QUEUE_TRACKS))
+    end)
+    assertEqual(#log.queue, 1, "one queue request, none once it is held")
+    assertEqual(ns.State.Get().queueHeldRev, 3, "held before the tab is ever opened")
+    ns.Link.Session.Stop()
+end)
+
+test("a hidden Queue tab spends no slot on the queue when loading ahead is off", function()
+    local ns = QueueSession(3)
+    ns.db = { preloadPlaylists = false }
     local log = Companion(ns, 20, StateAnswerer(ns, 3), function() end)
     assertEqual(#log.queue, 0, "no queue request")
     assert(#log.state >= 4, "heartbeats carried on")

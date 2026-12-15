@@ -62,8 +62,11 @@ local _, ns = ...
 -- through the same single-request path, so the two can never be in flight
 -- together, and a multi-chunk queue answer reserves its span like a state's.
 -- At most one per QUEUE_ASK_SECONDS, decided by ShouldRequestQueue on Tick, and
--- only when no heartbeat is due: the heartbeat keeps its schedule. Nothing is
--- asked while the tab is hidden, so an idle player spends no slot on it.
+-- only when no heartbeat is due: the heartbeat keeps its schedule. With the
+-- preload setting on (see PRELOAD) the queue is also asked for while the tab is
+-- hidden and the player is on screen, so the tab opens already filled; that
+-- costs one request per change of the queue. Nothing is asked while the player
+-- is hidden.
 --
 -- LIST REQUESTS. While the Playlists tab is visible, the library module
 -- (Link/Library.lua) says which page of the index or of an opened list it wants
@@ -459,10 +462,26 @@ local function IsHosting()
     return wire ~= nil and wire.IsHosting ~= nil and wire.IsHosting() == true
 end
 
--- Whether the queue is wanted at all: the Queue tab shows it, or the host's
--- session announces it as "Up next".
+-- Is loading ahead of time on? On unless the user turned it off.
+local function PreloadEnabled()
+    local db = ns.db
+    return type(db) ~= "table" or db.preloadPlaylists ~= false
+end
+
+-- Is there a player on screen to load the queue ahead of time for? Unlike
+-- Visible(), false when there is no player to ask.
+local function QueuePreloadWanted()
+    local player = ns.Player
+    if not player or not PreloadEnabled() then return false end
+    if player.IsVisible then return player.IsVisible() == true end
+    return player.IsShown ~= nil and player.IsShown() == true
+end
+
+-- Whether the queue is wanted at all: the Queue tab shows it, the host's
+-- session announces it as "Up next", or it is loaded ahead of time so the tab
+-- opens filled.
 function Session.QueueWanted()
-    return QueueTabVisible() or IsHosting()
+    return QueueTabVisible() or IsHosting() or QueuePreloadWanted()
 end
 
 local function RequestQueue(now)
@@ -478,13 +497,6 @@ end
 local function ListTabVisible()
     local player = ns.Player
     return player ~= nil and player.IsPlaylistsTabVisible ~= nil and player.IsPlaylistsTabVisible() == true
-end
-
--- Is the index loaded ahead of time while the Playlists tab is hidden? On
--- unless the user turned it off.
-local function PreloadEnabled()
-    local db = ns.db
-    return type(db) ~= "table" or db.preloadPlaylists ~= false
 end
 
 -- Asks for the next page of the library when the Library module wants one
