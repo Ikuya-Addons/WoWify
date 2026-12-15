@@ -1660,13 +1660,14 @@ local function EnsureBuilt()
     tabStrip = ns.Tabs.Create(expandedRegion, BuildTabSpecs())
     tabStrip:SetPoint("TOPLEFT", expandedRegion, "TOPLEFT", 0, 0)
     tabStrip:SetPoint("BOTTOMRIGHT", expandedRegion, "BOTTOMRIGHT", 0, 0)
-    tabStrip:SetCollapsed(EnsureProfile().tabsCollapsed == true, true)
+    -- Collapsed until the user opens a pane; the choice is then remembered.
+    tabStrip:SetCollapsed(EnsureProfile().tabsCollapsed ~= false, true)
     -- Collapsing or showing the panes resizes the window. Its top edge stays
     -- where it is, so the tab that was clicked does not move from under the
     -- pointer: the window is anchored by its centre, which moves by half of
     -- the change.
     tabStrip.OnCollapsedChanged = function(collapsed)
-        EnsureProfile().tabsCollapsed = collapsed or nil
+        EnsureProfile().tabsCollapsed = collapsed
         local before = panel:GetHeight()
         SavePosition()
         ApplyLayout(currentLayout)
