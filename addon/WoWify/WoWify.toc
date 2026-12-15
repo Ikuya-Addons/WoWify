@@ -16,6 +16,7 @@ State.lua
 Fixture.lua
 Link\Protocol.lua
 Link\Library.lua
+Link\Search.lua
 Link\Probe.lua
 Link\Reader.lua
 Link\Ingest.lua
@@ -32,6 +33,7 @@ UI\Player.lua
 UI\Tabs.lua
 UI\Panes\List.lua
 UI\Browser.lua
+UI\Search.lua
 UI\Together.lua
 UI\Panes\Lyrics.lua
 UI\QuickMenu.lua
