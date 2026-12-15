@@ -1072,18 +1072,73 @@ test("tracks and playList accept a well-formed album or playlist address that is
   assert.deepStrictEqual(h.validateListArg("cover", { uri: album }, lib), { ok: false, error: "unknown list" });
 });
 
-test("coverFor serves library covers first, then those of the last two searches", () => {
+test("coverFor serves library covers first, then those of the last eight searches", () => {
   const lib = [{ uri: "spotify:playlist:p", art: true }, { uri: "spotify:playlist:q", art: false }];
   const libCovers = { "spotify:playlist:p": "https://i.scdn.co/image/lib" };
-  const maps = h.rememberSearchCovers(h.rememberSearchCovers(h.rememberSearchCovers([], { a: "1" }), { b: "2" }), { c: "3" });
-  assert.deepStrictEqual(maps, [{ c: "3" }, { b: "2" }]);
+  let maps = [];
+  for (const k of ["a", "b", "c"]) maps = h.rememberSearchCovers(maps, { [k]: k.toUpperCase() });
+  assert.deepStrictEqual(maps, [{ c: "C" }, { b: "B" }, { a: "A" }]);
   assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:p" }, lib, libCovers, maps), { ok: true, address: "https://i.scdn.co/image/lib" });
-  assert.deepStrictEqual(h.coverFor({ uri: "b" }, lib, libCovers, maps), { ok: true, address: "2" });
-  assert.deepStrictEqual(h.coverFor({ uri: "c" }, lib, libCovers, maps), { ok: true, address: "3" });
+  assert.deepStrictEqual(h.coverFor({ uri: "b" }, lib, libCovers, maps), { ok: true, address: "B" });
+  assert.deepStrictEqual(h.coverFor({ uri: "a" }, lib, libCovers, maps), { ok: true, address: "A" });
+  for (const k of ["d", "e", "f", "g", "h", "i"]) maps = h.rememberSearchCovers(maps, { [k]: k.toUpperCase() });
+  assert.strictEqual(maps.length, 8);
+  assert.deepStrictEqual(h.coverFor({ uri: "b" }, lib, libCovers, maps), { ok: true, address: "B" });
   assert.deepStrictEqual(h.coverFor({ uri: "a" }, lib, libCovers, maps), { ok: false, error: "unknown list" });
   assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:q" }, lib, libCovers, maps), { ok: false, error: "no cover" });
   assert.deepStrictEqual(h.coverFor({ uri: "__proto__" }, lib, libCovers, maps), { ok: false, error: "unknown list" });
   assert.strictEqual(h.coverFor(null, lib, libCovers, maps).error, "bad argument");
+});
+
+test("a cover of the first query still resolves after artist, back, artist, back", () => {
+  // Back asks the extension nothing, so the replies are: query, artist A, artist B.
+  let maps = [];
+  for (const m of [{ q1: "Q" }, { a1: "A" }, { b1: "B" }]) maps = h.rememberSearchCovers(maps, m);
+  for (const [uri, want] of [["q1", "Q"], ["a1", "A"], ["b1", "B"]]) {
+    assert.deepStrictEqual(h.coverFor({ uri }, [], {}, maps), { ok: true, address: want });
+  }
+});
+
+function clockEnv(costs, answers) {
+  let t = 0;
+  const calls = [];
+  const env = {
+    now: () => t,
+    timeout: (p, ms) => { calls.push(ms); t += costs.shift() ?? 0; return p; },
+    searchDef: {},
+    artistDef: {},
+    request: () => { const a = answers.shift(); return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); },
+    cosmos: { get: () => { const a = answers.shift(); return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); } },
+  };
+  return { env, calls, elapsed: () => t };
+}
+
+const searchBody = restSearch();
+
+test("a search shares one 5 s budget: the first call gets 2.5 s, the fallback what is left", async () => {
+  const { env, calls, elapsed } = clockEnv([2500, 2500], [new Error("timeout"), searchBody]);
+  const out = await h.readSearchBudgeted(env, "x", 5000);
+  assert.ok(out && out.items.length > 0);
+  assert.deepStrictEqual(calls, [2500, 2500]);
+  assert.ok(elapsed() <= 5000);
+});
+
+test("a search with no budget left for the fallback fails at once instead of waiting", async () => {
+  const { env, calls } = clockEnv([5000], [new Error("timeout"), searchBody]);
+  env.timeout = (p, ms) => { calls.push(ms); env.now = () => 5000; return p; };
+  await assert.rejects(h.readSearchBudgeted(env, "x", 5000), /timeout/);
+  assert.deepStrictEqual(calls, [2500]);
+});
+
+test("an artist page never spends more than the whole budget", async () => {
+  const body = { tracks: [{ uri: "spotify:track:" + sid(1), name: "T", artists: [{ name: "A" }] }] };
+  const { env, calls, elapsed } = clockEnv([2500, 1500, 1000], [new Error("timeout"), body, new Error("timeout")]);
+  const out = await h.readArtistBudgeted(env, "spotify:artist:" + sid(2), 5000);
+  assert.ok(out && out.items.length >= 1);
+  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls[0], 2500);
+  assert.ok(calls[1] + calls[2] <= 2500);
+  assert.ok(elapsed() <= 5000);
 });
 
 test("buildState reports can.search only when it was probed", () => {
