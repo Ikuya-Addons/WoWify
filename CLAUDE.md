@@ -95,8 +95,10 @@ Go:
   it created, and runs its two embedded scripts in Spotify's page through those pipes. It opens
   no port for this and connects to none, so no other program can use the connection. It closes
   Spotify only to start it again this way (when the companion starts, on the player's Reopen
-  click, or under the automatic-reopen setting while nothing is playing), and anything else
-  that would close an attached Spotify asks first. The scripts change no Spotify file. The
+  click, or under the automatic-reopen setting while nothing is playing). A Spotify it started
+  closes when the connection ends: when the companion quits, when a start fails, or when the
+  player turns the connection off, which asks first while it is connected (as does a companion
+  update). The scripts change no Spotify file. The
   player's Spotify login stays inside Spotify's page: it is never given to the extension, the
   companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
   message bodies.

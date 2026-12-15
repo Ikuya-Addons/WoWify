@@ -312,10 +312,31 @@ test("buildHost: requests go to Spotify only, with the login added here", async 
 
 test("buildHost never hands the login to the extension", () => {
   const p = fakePlayer(song);
-  const host = d.buildHost({ PlayerAPI: p.api, AuthorizationAPI: { getState: function () { return {}; } } }, env());
-  const own = Object.keys(host).concat(Object.keys(host.Player), Object.keys(host.CosmosAsync));
-  assert.ok(!own.some(function (k) { return /token/i.test(k); }), own.join(","));
-  assert.ok(!JSON.stringify(Object.keys(host)).includes("session-token"));
+  const auth = { getState: function () { return { token: { accessToken: "session-token" } }; } };
+  const svc = { PlayerAPI: p.api, LibraryAPI: {}, RootlistAPI: {}, PlaylistAPI: {}, AuthorizationAPI: auth, UserAPI: {}, GraphQLLoader: function () {} };
+  const host = d.buildHost(svc, env({ username: "someone" }));
+  // The extension gets the named services and nothing else Spotify has.
+  assert.deepStrictEqual(Object.keys(host.Platform).sort(), d.PLATFORM_SERVICES.concat(["username", "version"]).sort());
+  assert.ok(!d.PLATFORM_SERVICES.includes("AuthorizationAPI"));
+  // Nothing reachable from the host is the service that holds the login.
+  const seen = new Set();
+  (function walk(o, depth) {
+    if (!o || (typeof o !== "object" && typeof o !== "function") || seen.has(o) || depth > 4) return;
+    seen.add(o);
+    for (const k of Object.keys(o)) walk(o[k], depth + 1);
+  })(host, 0);
+  assert.ok(!seen.has(auth), "the login service is reachable from the host");
+  assert.ok(!seen.has(svc), "the whole service table is reachable from the host");
+});
+
+test("buildHost names the signed-in user, which names their Liked Songs", () => {
+  const p = fakePlayer(song);
+  assert.strictEqual(d.buildHost({ PlayerAPI: p.api }, env({ username: "someone" })).Platform.username, "someone");
+  assert.strictEqual(d.buildHost({ PlayerAPI: p.api }, env()).Platform.username, "");
+});
+
+test("the album song lists are among the saved queries that are looked for", () => {
+  for (const n of ["queryAlbumTracks", "getAlbum"]) assert.ok(d.QUERY_NAMES.includes(n), n);
 });
 
 test("buildHost: queue editing and saved queries pass through", async () => {
@@ -439,8 +460,8 @@ function fakePage(sent) {
   return { ctx: vm.createContext(ctx), window: window, stop: function () { timers.forEach(function (t) { clearTimeout(t); clearInterval(t); }); } };
 }
 
-async function until(cond) {
-  for (let i = 0; i < 200 && !cond(); i++) await new Promise(function (r) { setTimeout(r, 10); });
+async function until(cond, tries) {
+  for (let i = 0; i < (tries || 200) && !cond(); i++) await new Promise(function (r) { setTimeout(r, 10); });
   return cond();
 }
 
@@ -463,6 +484,10 @@ async function until(cond) {
       const st = sent.find(function (m) { return m.type === "state"; });
       assert.strictEqual(st.title, "Song");
       assert.strictEqual(st.track, "spotify:track:4uLU6hMCjMI75M1A2tKUQC");
+      // The companion dropped the session and says so: the extension starts over by itself.
+      const before = sent.filter(function (m) { return m.type === "hello"; }).length;
+      page.window.__wowifyRecv(JSON.stringify({ type: "error", reason: "start over" }));
+      assert.ok(await until(function () { return sent.filter(function (m) { return m.type === "hello"; }).length > before; }, 600), "no new hello after the error");
     } finally {
       page.stop();
     }
