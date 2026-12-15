@@ -163,3 +163,28 @@ test("a search row's cover is the cell of its place in the set, on the sheet it 
     assertEqual(t, 0)
     assertEqual(b, 0.25)
 end)
+
+test("a queue click is judged by the queue's revision within 3 seconds", function()
+    local S = Fresh()
+    local before = { queueRev = 4, track = "a" }
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_QUEUE, true, before, { queueRev = 5, track = "a" }, 0.5), "added")
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_QUEUE, true, before, { queueRev = 4, track = "a" }, 2.9), "wait")
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_QUEUE, true, before, { queueRev = 4, track = "a" }, 3), "not_added")
+    local none = { queueRev = 0, track = "a" }
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_QUEUE, true, none, none, 9), "unknown", "no queue source to judge by")
+end)
+
+test("playing a song is judged by the playing track within 4 seconds; a list is not judged", function()
+    local S = Fresh()
+    local before = { queueRev = 4, track = "a" }
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_PLAY, true, before, { queueRev = 4, track = "b" }, 1), "started")
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_PLAY, true, before, { queueRev = 4, track = "a" }, 3.9), "wait")
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_PLAY, true, before, { queueRev = 4, track = "a" }, 4), "not_started")
+    assertEqual(S.ActionOutcome(P.SEARCH_ACT_PLAY, false, before, { queueRev = 4, track = "a" }, 9), "unknown")
+end)
+
+test("the no results text escapes a typed pipe once", function()
+    local S = Fresh()
+    local text = S.EmptyText({ mode = "results", rows = {}, empty = true, query = "a|cff0000b" })
+    assertEqual(text, "Nothing found for a||cff0000b")
+end)

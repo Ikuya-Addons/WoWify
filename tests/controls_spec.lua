@@ -93,7 +93,7 @@ for _, c in ipairs(golden.commands) do HEX[c.name] = c.hex end
 for _, c in ipairs(golden.listen.commands) do HEX[c.name] = c.hex end
 
 -- Fresh State + Protocol + Controls with a recording fake Session.
-local sent, running, commandResult
+local sent, running, commandResult, withdrawnResult
 local function Fresh(stateFields)
     WowStub.Reset()
     WowStub.SetTime(100)
@@ -101,12 +101,12 @@ local function Fresh(stateFields)
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
-    sent, running, commandResult = {}, true, true
+    sent, running, commandResult, withdrawnResult = {}, true, true, nil
     ns.Link.Session = {
         IsRunning = function() return running end,
-        Command = function(payload, watchKeys)
-            sent[#sent + 1] = { hex = HexOf(payload), watch = watchKeys }
-            return commandResult
+        Command = function(payload, watchKeys, kind)
+            sent[#sent + 1] = { hex = HexOf(payload), watch = watchKeys, kind = kind }
+            return commandResult, commandResult and (withdrawnResult or 0) or "refused"
         end,
     }
     assert(loadfile(base .. "Link/Controls.lua"))("WoWify", ns)
@@ -592,6 +592,16 @@ test("Search refuses without the capability, without a link, with a bad argument
     ns.State.Set({ connected = true })
     assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), false, "link not running")
     assertEqual(#sent, 1, "only the refused one reached the session")
+end)
+
+test("Search commands replace each other while waiting, and say how many were replaced", function()
+    local ns, C = Fresh({ canSearch = true })
+    local P = ns.Link.Protocol
+    withdrawnResult = 2
+    local ok, withdrawn = C.Search(P.SEARCH_OP_QUERY, 0, "abba")
+    assertEqual(ok, true)
+    assertEqual(withdrawn, 2)
+    assertEqual(sent[1].kind, "search", "one kind for every search command")
 end)
 
 test("SearchPlay sends the golden shape, watches nothing and names the set's revision", function()

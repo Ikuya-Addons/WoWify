@@ -276,16 +276,18 @@ end
 -- the results), the artist page of result row `item` (0-based) or back. The
 -- companion bumps the result revision when it acts, which is what is watched,
 -- so the command is repeated until that is seen. Refused when the player cannot
--- search.
+-- search. A search command still waiting for its turn on the strip is replaced
+-- by a newer one; returns true and how many such commands were taken back, so
+-- the caller knows how many result sets to expect.
 function Controls.Search(op, item, text)
     local reason = Unavailable()
     if reason then return false, reason end
     if ns.State.Get().canSearch ~= true then return false, "search is not available" end
     local payload = ns.Link.Protocol.EncodeSearch(op, item or 0, text)
     if not payload then return false, "not a valid search" end
-    local ok, why = ns.Link.Session.Command(payload, { "searchRev" })
-    if not ok then return false, why or "command refused" end
-    return true
+    local ok, second = ns.Link.Session.Command(payload, { "searchRev" }, "search")
+    if not ok then return false, second or "command refused" end
+    return true, tonumber(second) or 0
 end
 
 -- Plays (SEARCH_ACT_PLAY) or queues (SEARCH_ACT_QUEUE) a result: row `item`
@@ -298,6 +300,9 @@ function Controls.SearchPlay(rev, item, track, action)
     if reason then return false, reason end
     local state = ns.State.Get()
     if state.canSearch ~= true then return false, "search is not available" end
+    -- Every listener is refused, with or without control of the session: a
+    -- listener's own player follows the host, and a song request goes through the
+    -- session's "+ Add". The Playlists and Search windows say the same sentence.
     if IsListener() then return false, "listening to a session" end
     if rev ~= state.searchRev then return false, "the results changed" end
     local payload = ns.Link.Protocol.EncodeSearchPlay(rev, item, track, action)

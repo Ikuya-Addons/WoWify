@@ -31,11 +31,17 @@ local _, ns = ...
 -- A NEW SET. Submit, OpenArtist and Back send a command and drop what is held
 -- (rows are shown as loading, not dimmed). The old revision is still what State
 -- announces until the companion has acted, so nothing is asked until the
--- announced revision differs from the one at the time of the command; if it
--- never does the search is shown as failed after PENDING_SECONDS. A revision
--- that changes by itself, or a stale answer naming a newer one, drops the rows
--- in the same way and they are fetched again. Answers for any other revision
--- are ignored.
+-- announced revision differs from the one at the time of the command. The
+-- companion bumps the revision at once for every command it acts on, so a
+-- revision that has not moved after WAIT_SECONDS means the command never
+-- arrived (or was refused): the search then falls back to the set the companion
+-- still holds, with the query and depth that belonged to it, and says so in a
+-- brief notice (State `searchNotice` counts them); with no set it goes idle.
+-- Several commands sent close together expect as many revisions, and only the
+-- one after the last command is fetched and shown (see Step). A revision that
+-- changes by itself, or a stale answer naming a newer one, drops the rows in the
+-- same way and they are fetched again. Answers for any other revision are
+-- ignored.
 
 ns.Link = ns.Link or {}
 local Search = {}
@@ -51,7 +57,7 @@ local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
 local COVER_ASK_FAST_SECONDS = 0.4 -- the same while a row near the top still has no answer
 local COVER_FAST_ROWS = 10
 local COVER_MAX_ASKS = 12       -- per result set, so a companion that never answers finally is left alone
-local PENDING_SECONDS = 10
+local WAIT_SECONDS = 4
 local NONE_GRACE_SECONDS = 8
 local NONE_RETRY_SECONDS = 1
 
@@ -67,7 +73,9 @@ local noneSince      -- when the first of the current run of "none" answers came
 local coverAskedAt, coverAsks, lastWasCover = nil, 0, false
 local shownAt        -- when the current set was first seen with the window visible
 local lastVisible = 0
-local pendingFrom, pendingAt -- the announced revision at the time of a command, and when
+local pending        -- commands waiting for their revisions: see Search.NewPending
+local heldSet        -- { query, title, depth } of the settled set before the commands, to fall back to
+local noticeCount = 0
 
 local function Protocol() return ns.Link.Protocol end
 
@@ -114,15 +122,74 @@ end
 
 function Search.Reset()
     ForgetRequests()
-    pendingFrom, pendingAt = nil, nil
+    pending, heldSet = nil, nil
     if ns.State.Get().search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+end
+
+-- ---- Commands waiting for their revisions (pure) -------------------------------
+
+-- Search.NewPending(rev, now) -> the wait for the revision after one command sent
+-- while the companion announced `rev`.
+function Search.NewPending(rev, now)
+    return { from = rev, at = now, expected = 1, last = rev, changes = 0, changedAt = nil }
+end
+
+-- Search.AddCommand(p, now, withdrawn) -> the wait after one more command was
+-- handed to the session. `withdrawn` of the commands before it never reached the
+-- strip (the newer one replaced them), so the companion never saw them.
+function Search.AddCommand(p, now, withdrawn)
+    local expected = math.max(p.expected - (tonumber(withdrawn) or 0), 0) + 1
+    return { from = p.from, at = now, expected = expected, last = p.last, changes = p.changes,
+        changedAt = p.changedAt }
+end
+
+-- Search.Step(p, now, rev) -> verdict, p'
+--   "wait"    more revisions are expected, or none has come yet
+--   "settled" the revision after the last command is `rev`: fetch and show it
+--   "lost"    nothing moved for WAIT_SECONDS: the command never arrived
+-- Every change of the announced revision counts as one, though two bumps seen in
+-- one state count once; the companion then has said all it will once the
+-- revision has been still for WAIT_SECONDS.
+function Search.Step(p, now, rev)
+    local changes, last, changedAt = p.changes, p.last, p.changedAt
+    if rev ~= last then changes, last, changedAt = changes + 1, rev, now end
+    local verdict = "wait"
+    if changes >= p.expected then
+        verdict = "settled"
+    elseif changes > 0 and now - changedAt >= WAIT_SECONDS then
+        verdict = "settled"
+    elseif changes == 0 and now - p.at >= WAIT_SECONDS then
+        verdict = "lost"
+    end
+    return verdict, { from = p.from, at = p.at, expected = p.expected, last = last, changes = changes,
+        changedAt = changedAt }
+end
+
+-- Search.Unescape(text, escaped) -> the text as the user typed it. A box that
+-- reports escaped text (a typed "|" read back as "||") is collapsed.
+function Search.Unescape(text, escaped)
+    text = tostring(text or "")
+    if escaped then text = text:gsub("||", "|") end
+    return text
 end
 
 -- A new result set was asked for by a command that went out: the rows go and the
 -- search shows as loading until the companion announces the new revision.
-local function BeginSet(query, depth, title)
+-- `withdrawn` is how many earlier commands the new one replaced unsent.
+local function BeginSet(query, depth, title, withdrawn)
+    local now = GetTime()
+    if pending then
+        pending = Search.AddCommand(pending, now, withdrawn)
+    else
+        local old = ns.State.Get().search
+        if old and old.rev ~= 0 and old.status ~= "idle" then
+            heldSet = { query = old.query, title = old.title, depth = old.depth or 0 }
+        else
+            heldSet = nil
+        end
+        pending = Search.NewPending(ns.State.Get().searchRev or 0, now)
+    end
     ForgetRequests()
-    pendingFrom, pendingAt = ns.State.Get().searchRev or 0, GetTime()
     ns.State.Set({ search = { query = query, title = title, rev = 0, status = "loading", total = 0,
         rows = {}, depth = depth } })
     Poke()
@@ -130,15 +197,16 @@ end
 
 -- Sends a query. Text is clipped to what the link carries; empty text clears the
 -- results (and tells the companion to drop its set when it holds one). Returns
--- true, or false and a reason.
-function Search.Submit(text)
+-- true, or false and a reason. `escaped`: the text came from a box that reports
+-- a typed "|" as "||".
+function Search.Submit(text, escaped)
     local P = Protocol()
-    text = P.ClipSearchText(text)
+    text = P.ClipSearchText(Search.Unescape(text, escaped))
     local state = ns.State.Get()
     if text == "" then
         local had = (state.searchRev or 0) ~= 0
         ForgetRequests()
-        pendingFrom, pendingAt = nil, nil
+        pending, heldSet = nil, nil
         if state.search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
         if had then
             -- Whether the companion hears this does not matter to what is shown.
@@ -146,9 +214,9 @@ function Search.Submit(text)
         end
         return true
     end
-    local ok, why = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
-    if not ok then return false, why end
-    BeginSet(text, 0, nil)
+    local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
+    if not ok then return false, withdrawn end
+    BeginSet(text, 0, nil, withdrawn)
     return true
 end
 
@@ -158,9 +226,9 @@ function Search.OpenArtist(item)
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
     if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
-    local ok, why = ns.Link.Controls.Search(P.SEARCH_OP_ARTIST, item, "")
-    if not ok then return false, why end
-    BeginSet(s.query, 1, row.name)
+    local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_ARTIST, item, "")
+    if not ok then return false, withdrawn end
+    BeginSet(s.query, 1, row.name, withdrawn)
     return true
 end
 
@@ -190,9 +258,9 @@ function Search.Back()
         return true
     end
     if (s.depth or 0) > 0 then
-        local ok, why = ns.Link.Controls.Search(Protocol().SEARCH_OP_BACK, 0, "")
-        if not ok then return false, why end
-        BeginSet(s.query, s.depth - 1, nil)
+        local ok, withdrawn = ns.Link.Controls.Search(Protocol().SEARCH_OP_BACK, 0, "")
+        if not ok then return false, withdrawn end
+        BeginSet(s.query, s.depth - 1, nil, withdrawn)
         return true
     end
     return false, "nothing to go back from"
@@ -211,17 +279,34 @@ function Search.SetLastVisible(index)
     lastVisible = tonumber(index) or 0
 end
 
--- Pure. Should text typed into the box start a search by itself? Only with the
--- setting on, from AUTO_MIN_CHARS characters, and not for what is already shown.
-function Search.ShouldAutoSubmit(enabled, text, current)
-    if enabled ~= true or type(text) ~= "string" then return false end
-    text = Protocol().ClipSearchText(text)
+-- Characters (not bytes) in the clipped text.
+local function CountChars(text)
     local chars = 0
     for i = 1, #text do
         local c = text:byte(i)
         if c < 0x80 or c >= 0xC0 then chars = chars + 1 end
     end
-    return chars >= Search.AUTO_MIN_CHARS and text ~= current
+    return chars
+end
+
+-- Pure. Should text typed into the box start a search by itself? Only with the
+-- setting on, from AUTO_MIN_CHARS characters, and not for what is already shown.
+function Search.ShouldAutoSubmit(enabled, text, current)
+    if enabled ~= true or type(text) ~= "string" then return false end
+    text = Protocol().ClipSearchText(text)
+    return CountChars(text) >= Search.AUTO_MIN_CHARS and text ~= current
+end
+
+-- Pure. What typing does after the pause: "submit" (see ShouldAutoSubmit),
+-- "clear" (below AUTO_MIN_CHARS while a search is shown: the results go, as an
+-- empty Enter does) or nil. `current` is the shown search's query, nil for none.
+function Search.AutoAction(enabled, text, current)
+    if Search.ShouldAutoSubmit(enabled, text, current) then return "submit" end
+    if enabled == true and type(text) == "string" and current ~= nil
+        and CountChars(Protocol().ClipSearchText(text)) < Search.AUTO_MIN_CHARS then
+        return "clear"
+    end
+    return nil
 end
 
 -- Rows, from the loaded end, still wanted by an opened list?
@@ -255,22 +340,33 @@ function Search.NextRequest(now, state, windowVisible, busy)
     local s = state.search
     if not s then return nil end
     local rev = state.searchRev or 0
-    if pendingFrom ~= nil then
-        if rev ~= pendingFrom then
-            pendingFrom = nil
-        elseif now - pendingAt >= PENDING_SECONDS then
-            -- The answer never came. The set is marked as the announced one, so
-            -- it is not asked for as if it were new; a later revision is.
-            pendingFrom = nil
-            Patch({ status = "failed", rev = rev })
+    if pending ~= nil then
+        local verdict, after = Search.Step(pending, now, rev)
+        if verdict == "wait" then
+            pending = after
             return nil
-        else
-            return nil
+        end
+        pending = nil
+        if verdict == "lost" then
+            -- The companion never heard the command: what it holds is what is shown.
+            ForgetRequests()
+            noticeCount = noticeCount + 1
+            local was = heldSet
+            heldSet = nil
+            if rev == 0 then
+                ns.State.Set({ search = { query = was and was.query or "", rev = 0, status = "idle",
+                    total = 0, rows = {}, depth = 0 } })
+            else
+                ns.State.Set({ search = { query = was and was.query or "", title = was and was.title,
+                    rev = rev, status = "loading", total = 0, rows = {}, depth = was and was.depth or 0 } })
+            end
+            ns.State.Set({ searchNotice = noticeCount })
+            s = ns.State.Get().search
         end
     end
     if rev == 0 then
         -- The companion holds no set (any more): nothing to show or to ask.
-        if s.status ~= "idle" and s.status ~= "failed" then
+        if s.status ~= "idle" then
             ForgetRequests()
             ns.State.Set({ search = { query = s.query, rev = 0, status = "idle", total = 0, rows = {},
                 depth = 0 } })
@@ -458,7 +554,7 @@ end
 -- look again now rather than on the link's next tick.
 if ns.State and ns.State.Subscribe then
     ns.State.Subscribe("searchRev", function(_, state)
-        if pendingFrom ~= nil and (state.searchRev or 0) ~= pendingFrom then
+        if pending ~= nil and (state.searchRev or 0) ~= pending.last then
             C_Timer.After(0, Poke)
         end
     end)

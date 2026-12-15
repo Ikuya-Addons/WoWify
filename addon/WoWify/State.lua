@@ -68,6 +68,9 @@ local function DefaultSnapshot()
         -- nothing was searched. `canSearch` and `searchRev` (the companion's
         -- current result set, 0 = none) are set by the link, as canQueueEdit is.
         search = nil,
+        -- Counts the times a search command was lost and the search fell back to the
+        -- set the companion holds (the window says so briefly).
+        searchNotice = 0,
         lyrics = nil,
     }
 end

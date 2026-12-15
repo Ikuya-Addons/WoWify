@@ -520,15 +520,17 @@ end
 -- Takes back the commands of `kind` (see `supersedes` below) that have not
 -- reached the strip, with their follow-up requests, and stops repeating the one
 -- on the strip. A frame already shown was seen by the companion and stands.
+-- Returns how many commands were taken back before they were ever shown.
 function Session.Withdraw(kind)
-    if kind == nil then return end
+    if kind == nil then return 0 end
     if showing and showing.command and showing.command.kind == kind then
         showing.command.left = 0
     end
-    local kept, i = {}, 1
+    local kept, i, dropped = {}, 1, 0
     while i <= #queue do
         local item = queue[i]
         if item.command and item.command.kind == kind then
+            dropped = dropped + 1
             local after = queue[i + 1]
             if after and after.ask then i = i + 1 end -- its follow-up request goes with it
         else
@@ -537,6 +539,7 @@ function Session.Withdraw(kind)
         i = i + 1
     end
     queue = kept
+    return dropped
 end
 
 -- Whether Command would take a command now: true, or false and the reason.
@@ -549,7 +552,8 @@ end
 
 -- Sends a command and repeats it until one of `watchKeys` (State fields) is
 -- seen to change, or COMMAND_REPEATS repeats have been spent. A request follows
--- every showing so the effect can come back. Returns true, or false and a reason.
+-- every showing so the effect can come back. Returns true and the number of
+-- waiting commands of the same kind it took back, or false and a reason.
 --
 -- `supersedes`, when given, names a kind of command whose newest instance is
 -- the only one that matters (a seek: the bar should end where the last click
@@ -566,7 +570,7 @@ function Session.Command(payload, watchKeys, supersedes)
     -- shown once more (the companion drops the repeat by its sequence) and no
     -- further.
     local command = { left = (watchKeys and #watchKeys == 0) and 1 or COMMAND_REPEATS, kind = supersedes }
-    if supersedes ~= nil then Session.Withdraw(supersedes) end
+    local withdrawn = supersedes ~= nil and Session.Withdraw(supersedes) or 0
     local appliedAtSend = appliedCount
     local function done()
         -- Only an answer to a request shown AFTER the command's frame first
@@ -591,7 +595,7 @@ function Session.Command(payload, watchKeys, supersedes)
     queue[#queue + 1] = { ask = true } -- its slot is chosen when it is shown: see Pump
     nextHeartbeatAt = Now() + HEARTBEAT_SECONDS
     Pump()
-    return true
+    return true, withdrawn
 end
 
 -- True when the current track is within END_LEAD_SECONDS of ending by our own

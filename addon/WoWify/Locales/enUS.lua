@@ -26,6 +26,7 @@ local L = setmetatable({}, {
 
 -- UI/Widgets.lua
 L.WOWIFY_UI_CLOSE_GLYPH = "X" -- ASCII, not "\xc3\x97" (U+00D7) -- guaranteed glyph
+L.WOWIFY_UI_BACK_GLYPH = "<" -- ASCII, a back arrow every font has
 -- coverage on every locale's fallback font (see UI/Themes.lua's own
 -- ResolveFontFace comment on why this addon never assumes a Latin-only font).
 L.WOWIFY_UI_CLOSE = "Close"
@@ -302,6 +303,9 @@ L.WOWIFY_SEARCH_PLAY = "Play"
 L.WOWIFY_SEARCH_PLAY_TIP = "Play this list from the top"
 L.WOWIFY_SEARCH_MENU_PLAY = "Play now"
 L.WOWIFY_SEARCH_MENU_QUEUE = "Add to queue"
+L.WOWIFY_SEARCH_ADDED = "Added to queue"
+L.WOWIFY_SEARCH_NOT_ADDED = "Spotify did not add the song"
+L.WOWIFY_SEARCH_NOT_STARTED = "Spotify did not start the song"
 
 -- Link/Presence.lua: the one-time chat line and the status shown in settings.
 L.WOWIFY_PRESENCE_ALERT_WAITING = "WoWify: the companion app is not running. Start it to control your "

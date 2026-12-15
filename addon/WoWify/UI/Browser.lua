@@ -286,8 +286,9 @@ function Browser.NewArtFiles(rows, known)
 end
 
 -- The art files the client was told to load ahead of any row needing them: one
--- hidden 1x1 texture per file on a hidden frame of ours, so the picture is on
--- its way from disk (and decoded) by the time a row first draws it. Built on the
+-- 1x1 texture per file on a frame of ours that is shown but fully transparent,
+-- so the picture is on its way from disk (and decoded) by the time a row first
+-- draws it. Built on the
 -- first file announced; the files are forgotten with the library, so this never
 -- holds more than the files of one library (the pool is 120 sheets at most).
 local artKnown = {}  -- file number -> its holder texture
@@ -654,7 +655,7 @@ end
 
 local function BuildHeaderStrip(strip)
     strip.Back = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = "<" },
+        icon = { glyph = ns.L.WOWIFY_UI_BACK_GLYPH },
         tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_BACK_TIP,
         onClick = function() ns.Link.Library.Back() end,
     })

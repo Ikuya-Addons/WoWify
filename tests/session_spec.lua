@@ -1293,7 +1293,7 @@ test("withdrawing a kind drops the commands of it still waiting and stops repeat
     ns.Link.Session.Command({ 0x05, 0, 0, 0x10, 0 }, { "positionAt" }, "mine")
     ns.Link.Session.Command({ 0x03 }, { "title" }, "other")
     ns.Link.Session.Command({ 0x05, 0, 0, 0x20, 0 }, { "positionAt" }, "mine")
-    ns.Link.Session.Withdraw("mine")
+    assertEqual(ns.Link.Session.Withdraw("mine"), 1, "one waiting command was taken back")
     Step(4, 0.05)
     local shown, order = {}, {}
     for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
@@ -1303,6 +1303,18 @@ test("withdrawing a kind drops the commands of it still waiting and stops repeat
     assertEqual(#order, 2, "the one on the strip and the other kind's command")
     assertEqual(shown[order[1].seq], 1, "the withdrawn command already shown is not repeated")
     assertEqual(order[2].payload[1], 0x03, "the other kind's command still goes out")
+    ns.Link.Session.Stop()
+end)
+
+test("a newer command of a kind says how many waiting ones it replaced", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x10, 0 }, { "positionAt" }, "mine")
+    ns.Link.Session.Command({ 0x05, 0, 0, 0x20, 0 }, { "positionAt" }, "mine")
+    local ok, replaced = ns.Link.Session.Command({ 0x05, 0, 0, 0x30, 0 }, { "positionAt" }, "mine")
+    assertEqual(ok, true)
+    assertEqual(replaced, 1, "the second was still waiting")
     ns.Link.Session.Stop()
 end)
 

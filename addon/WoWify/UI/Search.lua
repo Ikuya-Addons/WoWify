@@ -104,6 +104,33 @@ function Search.EmptyText(view)
     return ""
 end
 
+-- Search.ActionOutcome(action, isSong, before, now, elapsed) -> what a play or
+-- queue click came to, from what the state said at the click (`before`) and says
+-- now, `elapsed` seconds later (each { queueRev, track }):
+--   "added" | "not_added"      Add to queue: the queue's revision moved within
+--                              QUEUE_CHECK_SECONDS, or did not
+--   "started" | "not_started"  Play now on a song: the playing track changed
+--                              within PLAY_CHECK_SECONDS, or did not
+--   "wait"                     not yet decided
+--   "unknown"                  nothing to judge it by (no queue source, a list)
+-- The companion refuses silently (a stale set, no support); this is the only sign.
+Search.QUEUE_CHECK_SECONDS = 3
+Search.PLAY_CHECK_SECONDS = 4
+
+function Search.ActionOutcome(action, isSong, before, now, elapsed)
+    local P = ns.Link.Protocol
+    if action == P.SEARCH_ACT_QUEUE then
+        if (before.queueRev or 0) == 0 then return "unknown" end
+        if now.queueRev ~= before.queueRev then return "added" end
+        return elapsed >= Search.QUEUE_CHECK_SECONDS and "not_added" or "wait"
+    end
+    if action == P.SEARCH_ACT_PLAY and isSong then
+        if now.track ~= before.track then return "started" end
+        return elapsed >= Search.PLAY_CHECK_SECONDS and "not_started" or "wait"
+    end
+    return "unknown"
+end
+
 -- Search.ChoosePlacement(left, right, top, screenWidth, width, height, gap, taken)
 --   -> "RIGHT" | "LEFT", "TOP" | "BOTTOM"
 --
@@ -139,7 +166,8 @@ end
 local window, body, windowHeader, list, inputRow, box, clearButton, hint
 local notice -- { layer, bg, text }
 local side, edge = "RIGHT", "TOP"
-local typingSeq, noticeSeq = 0, 0
+local typingSeq, noticeSeq, actionSeq = 0, 0, 0
+local ACTION_POLL_SECONDS = 0.5
 
 local function Link() return ns.Link.Search end
 local function Metrics() return ns.Browser.Metrics() end
@@ -254,22 +282,64 @@ local function SettingAsYouType()
     return ns.db ~= nil and ns.db.searchAsYouType == true
 end
 
+-- UNVERIFIED: that EditBox:GetText() returns a typed "|" as "||" (the wiki's
+-- EditBox:GetText page says so); the text is read back with that undone.
+local BOX_ESCAPES_PIPES = true
+
+local function BoxText()
+    return Link().Unescape(box:GetText(), BOX_ESCAPES_PIPES)
+end
+
 local function Submit(text)
     typingSeq = typingSeq + 1
-    local ok = Link().Submit(text)
+    local ok = Link().Submit(text, BOX_ESCAPES_PIPES)
     if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
 end
 
+local function ActionSnapshot()
+    local state = ns.State.Get()
+    return { queueRev = state.queueRev or 0, track = tostring(state.title) .. "\1" .. tostring(state.artist) }
+end
+
+local ACTION_NOTICE = {
+    added = "WOWIFY_SEARCH_ADDED",
+    not_added = "WOWIFY_SEARCH_NOT_ADDED",
+    not_started = "WOWIFY_SEARCH_NOT_STARTED",
+}
+
+-- After a play or queue command went out: says whether Spotify did it. Polled
+-- with a timer, dropped when a newer click comes or the window hides.
+local function WatchAction(action, isSong)
+    actionSeq = actionSeq + 1
+    local mine = actionSeq
+    local before, startedAt = ActionSnapshot(), GetTime()
+    local function Check()
+        if mine ~= actionSeq or not (window and window:IsShown()) then return end
+        local result = Search.ActionOutcome(action, isSong, before, ActionSnapshot(), GetTime() - startedAt)
+        if result == "wait" then
+            C_Timer.After(ACTION_POLL_SECONDS, Check)
+        elseif ACTION_NOTICE[result] then
+            ShowNotice(ns.L[ACTION_NOTICE[result]])
+        end
+    end
+    C_Timer.After(ACTION_POLL_SECONDS, Check)
+end
+
 -- Starts `action` on result row `item` (or song `track` of its list), unless
--- this player follows a Listen Along host: then the reason is said instead.
-local function PlayRow(item, track, action)
+-- this player follows a Listen Along host: then the reason is said instead (the
+-- Playlists window's sentence). `isSong` is whether the target is one song.
+local function PlayRow(item, track, action, isSong)
     local blocked = ns.Browser.PlayBlocked()
     if blocked then
         ShowNotice(ns.Browser.BlockedNotice(blocked))
         return
     end
     local ok = Link().Play(item, track, action)
-    if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
+    if not ok then
+        ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED)
+        return
+    end
+    WatchAction(action, isSong)
 end
 
 local function IsSong(data)
@@ -293,7 +363,7 @@ local function OnRowClick(data)
     local P = ns.Link.Protocol
     if IsSong(data) then
         local item, track = Address(data)
-        PlayRow(item, track, P.SEARCH_ACT_PLAY)
+        PlayRow(item, track, P.SEARCH_ACT_PLAY, true)
     elseif data.type == "index" then
         if data.kind == P.ROW_ARTIST then
             Link().OpenArtist(data.item)
@@ -312,10 +382,10 @@ local function OnRowRightClick(data, _, row)
     local item, track = Address(data)
     MenuUtil.CreateContextMenu(row, function(_, root)
         root:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_SEARCH_MENU_PLAY, function()
-            PlayRow(item, track, P.SEARCH_ACT_PLAY)
+            PlayRow(item, track, P.SEARCH_ACT_PLAY, true)
         end))
         root:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_SEARCH_MENU_QUEUE, function()
-            PlayRow(item, track, P.SEARCH_ACT_QUEUE)
+            PlayRow(item, track, P.SEARCH_ACT_QUEUE, true)
         end))
     end)
 end
@@ -361,7 +431,7 @@ end
 
 local function BuildHeaderStrip(strip)
     strip.Back = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = "<" },
+        icon = { glyph = ns.L.WOWIFY_UI_BACK_GLYPH },
         tooltip = ns.L.WOWIFY_SEARCH_BACK_TIP,
         onClick = function() Link().Back() end,
     })
@@ -371,7 +441,7 @@ local function BuildHeaderStrip(strip)
         tooltip = ns.L.WOWIFY_SEARCH_PLAY_TIP,
         onClick = function()
             local open = ns.State.Get().search and ns.State.Get().search.open
-            if open then PlayRow(open.item, nil, ns.Link.Protocol.SEARCH_ACT_PLAY) end
+            if open then PlayRow(open.item, nil, ns.Link.Protocol.SEARCH_ACT_PLAY, false) end
         end,
     })
     local m = Metrics()
@@ -434,10 +504,15 @@ end
 
 -- The box works only while the player can search; without the extension it is
 -- inert and the list says why.
+local function PaintBoxText(t)
+    local c = ns.State.Get().canSearch == true and t.textBody or t.buttonIconDim
+    box:SetTextColor(c.r, c.g, c.b, c.a)
+end
+
 local function ApplyEnabled()
     local can = ns.State.Get().canSearch == true
     box:EnableMouse(can)
-    box:SetAlpha(can and 1 or 0.5)
+    PaintBoxText(ns.Themes.Current())
     if not can then box:ClearFocus() end
 end
 
@@ -446,12 +521,13 @@ local function OnTextChanged(_, userInput)
     typingSeq = typingSeq + 1
     if not userInput then return end
     local state = ns.State.Get()
-    local text = box:GetText() or ""
-    if Link().ShouldAutoSubmit(SettingAsYouType(), text, state.search and state.search.query) then
+    local text = BoxText()
+    local action = Link().AutoAction(SettingAsYouType(), text, state.search and state.search.query)
+    if action then
         local mine = typingSeq
         C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
             if mine == typingSeq and window and window:IsShown() then
-                Submit(box:GetText())
+                Submit(action == "clear" and "" or box:GetText())
             end
         end)
     end
@@ -500,7 +576,7 @@ local function BuildInput()
 
     ns.Widgets.AttachThemeAutoRestyle(inputRow, function(t)
         box:SetFont(t.fontFace, t.fontSizeBody, "")
-        box:SetTextColor(t.textBody.r, t.textBody.g, t.textBody.b, t.textBody.a)
+        PaintBoxText(t)
         hint:SetFont(t.fontFace, t.fontSizeBody, "")
         hint:SetTextColor(t.textMuted.r, t.textMuted.g, t.textMuted.b, t.textMuted.a)
         box.Bg:SetColorTexture(t.barBg.r, t.barBg.g, t.barBg.b, t.barBg.a)
@@ -585,7 +661,8 @@ local function EnsureBuilt()
     BuildNotice()
 
     -- The box follows whether the player can search while the window is open.
-    local unsubscribe
+    local unsubscribe, unsubscribeNotice
+    local seenNotice = 0
     window:HookScript("OnShow", function()
         Search.Reposition()
         RefreshPlayerTabs()
@@ -593,16 +670,29 @@ local function EnsureBuilt()
         if not unsubscribe then
             unsubscribe = ns.State.Subscribe("canSearch", ApplyEnabled)
         end
+        if not unsubscribeNotice then
+            seenNotice = ns.State.Get().searchNotice or 0
+            -- A search command that was lost: the search fell back (Link/Search.lua).
+            unsubscribeNotice = ns.State.Subscribe("searchNotice", function(_, state)
+                if (state.searchNotice or 0) > seenNotice then ShowNotice(ns.L.WOWIFY_SEARCH_FAILED) end
+                seenNotice = state.searchNotice or 0
+            end)
+        end
     end)
     -- The box never keeps the keyboard while the window is hidden, and a search
     -- waiting on a typing pause is dropped.
     window:HookScript("OnHide", function()
         RefreshPlayerTabs()
         typingSeq = typingSeq + 1
+        actionSeq = actionSeq + 1 -- a play or queue check still waiting is dropped
         box:ClearFocus()
         if unsubscribe then
             unsubscribe()
             unsubscribe = nil
+        end
+        if unsubscribeNotice then
+            unsubscribeNotice()
+            unsubscribeNotice = nil
         end
     end)
     return true
