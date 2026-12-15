@@ -26,7 +26,8 @@ local function Load(db)
     local ns = { Link = {}, L = STRINGS, db = db }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
-    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Library", "Search", "Ingest", "Strip", "Session" }) do
+    local files = { "Protocol", "Probe", "Reader", "Library", "Search", "Lyrics", "Ingest", "Strip", "Session" }
+    for _, f in ipairs(files) do
         assert(loadfile(base .. "Link/" .. f .. ".lua"))("WoWify", ns)
     end
     return ns
@@ -1656,7 +1657,7 @@ end
 
 -- Runs a companion for `seconds`, answering heartbeats with the library
 -- revision and handing every list request's parameters to `onList(slot, req)`.
-local function ListCompanion(ns, seconds, rev, onList, searchRev)
+local function ListCompanion(ns, seconds, rev, onList, searchRev, lyricsRev)
     local P = ns.Link.Protocol
     local seen, requests, states = {}, {}, {}
     for _ = 1, seconds * 20 do
@@ -1672,6 +1673,12 @@ local function ListCompanion(ns, seconds, rev, onList, searchRev)
                 if searchRev then
                     -- The search tags: can search, and the revision of its set.
                     for _, v in ipairs({ 0x19, 1, 0x1A, searchRev }) do b[#b + 1] = v end
+                end
+                if lyricsRev then
+                    -- The lyrics revision tag.
+                    for _, v in ipairs({ 0x1B, type(lyricsRev) == "function" and lyricsRev() or lyricsRev }) do
+                        b[#b + 1] = v
+                    end
                 end
                 Answer(ns, nil, "0badcafe", GenOf(f), b)
             elseif f.msgType == P.MSG_LIST_REQUEST then
@@ -1946,5 +1953,112 @@ test("losing the companion forgets the search", function()
     assertEqual(ns.State.Get().connected, false, "stale")
     assertEqual(ns.State.Get().search, nil, "search gone")
     assertEqual(ns.State.Get().searchRev, 0, "searchRev reset")
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- Lyrics requests
+-- ---------------------------------------------------------------------------
+
+-- A session whose Lyrics pane is open (or not); the heartbeats announce lyrics
+-- revision 6 (see ListCompanion's last argument).
+local function LyricsSession(open)
+    local ns, tab = LibrarySession(2)
+    tab.lyrics = open
+    ns.Player.IsLyricsTabVisible = function() return tab.lyrics end
+    -- Announced before the first heartbeat of the run below.
+    ns.State.Set({ lyricsRev = 6 })
+    return ns, tab
+end
+
+-- Answers lyrics requests with `total` lines, LYRIC_PAGE at a time (what fits
+-- the one frame AnswerList writes), and library pages.
+local LYRIC_PAGE = 4
+local function LyricsAnswerer(ns, total, rev)
+    return function(slot, req)
+        if req.kind == 7 then
+            local b = { 7, 0, rev, 0, 0, math.floor(req.offset / 256), req.offset % 256,
+                math.floor(total / 256), total % 256, 0 }
+            local count = 0
+            for i = req.offset + 1, math.min(req.offset + LYRIC_PAGE, total) do
+                local text = "L" .. i
+                for _, v in ipairs({ 0, 0, 0, i * 10, 0, #text }) do b[#b + 1] = v end
+                for k = 1, #text do b[#b + 1] = text:byte(k) end
+                count = count + 1
+            end
+            b[10] = count
+            AnswerList(ns, "0badcafe", slot, b)
+        elseif req.kind == 0 then
+            PagesOf(ns, 10, 2)(slot, req)
+        end
+    end
+end
+
+test("lyrics are asked page after page ahead of the library's hidden preloading", function()
+    local ns = LyricsSession(true)
+    local requests = ListCompanion(ns, 8, 2, LyricsAnswerer(ns, 10, 6), nil, 6)
+    assertEqual(requests[1].kind, 7, "the lyrics first")
+    assertEqual(requests[1].rev, 6, "for the announced revision")
+    assertEqual(requests[1].item, 0, "item 0")
+    assertEqual(requests[1].offset, 0, "from the top")
+    assertEqual(requests[2].kind, 7, "then the next page")
+    assertEqual(requests[2].offset, LYRIC_PAGE, "after the lines held")
+    local firstIndex
+    for i, r in ipairs(requests) do
+        if r.kind == 0 then firstIndex = i break end
+    end
+    assertEqual(firstIndex, 4, "the index waits for all three pages of lyrics")
+    local s = ns.State.Get()
+    assertEqual(#s.lyrics, 10, "every line held")
+    assertEqual(s.lyrics[2].text, "L2", "text")
+    assertEqual(s.lyrics[2].time, 0.02, "seconds")
+    assertEqual(s.lyricsStatus, "ok")
+    assertEqual(s.lyricsSynced, true)
+    assertEqual(s.lyricsHeldRev, 6)
+    ns.Link.Session.Stop()
+end)
+
+test("a visible Playlists tab is served before the lyrics, a heartbeat still goes first", function()
+    local ns, tab = LyricsSession(true)
+    tab.visible = true
+    local requests, states = ListCompanion(ns, 8, 2, LyricsAnswerer(ns, 10, 6), nil, 6)
+    assertEqual(requests[1].kind, 0, "the visible library first")
+    local lyricsAt
+    for i, r in ipairs(requests) do
+        if r.kind == 7 then lyricsAt = i break end
+    end
+    assertEqual(lyricsAt ~= nil and lyricsAt > 1, true, "the lyrics follow")
+    for i = 2, #states do
+        assertEqual(states[i] - states[i - 1] <= 4.2, true, "heartbeat " .. i .. " on time")
+    end
+    ns.Link.Session.Stop()
+end)
+
+test("nothing is asked for lyrics while the pane is hidden or lyrics are off", function()
+    local ns = LyricsSession(false)
+    local requests = ListCompanion(ns, 5, 2, LyricsAnswerer(ns, 10, 6), nil, 6)
+    for _, r in ipairs(requests) do
+        assertEqual(r.kind, 0, "only the library's preload goes out")
+    end
+    ns.Link.Session.Stop()
+    ns = LyricsSession(true)
+    ns.db.lyricsEnabled = false
+    requests = ListCompanion(ns, 5, 2, LyricsAnswerer(ns, 10, 6), nil, 6)
+    for _, r in ipairs(requests) do
+        assertEqual(r.kind, 0, "the setting off: nothing for lyrics")
+    end
+    ns.Link.Session.Stop()
+end)
+
+test("losing the companion forgets the lyrics", function()
+    local ns = LyricsSession(true)
+    ListCompanion(ns, 5, 2, LyricsAnswerer(ns, 6, 6), nil, 6)
+    assertEqual(#ns.State.Get().lyrics, 6, "precondition: lines held")
+    Step(20)
+    local s = ns.State.Get()
+    assertEqual(s.connected, false, "stale")
+    assertEqual(s.lyrics, nil, "lines gone")
+    assertEqual(s.lyricsStatus, nil, "status gone")
+    assertEqual(s.lyricsRev, 0, "lyricsRev reset")
     ns.Link.Session.Stop()
 end)

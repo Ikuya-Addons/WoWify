@@ -93,6 +93,11 @@ local _, ns = ...
 -- queue and ahead of the library, hidden preloading included: a person types and
 -- waits. Nothing is asked while the window is hidden.
 --
+-- LYRICS REQUESTS. The Lyrics pane (Link/Lyrics.lua) asks for the playing song's
+-- lines, a page at a time, through the same frame. They sit after the Search
+-- window's and the visible Playlists window's requests and before hidden
+-- preloading. Nothing is asked while the pane is hidden.
+--
 -- Reader.Expect is called when a request frame is actually SHOWN on the strip,
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
@@ -482,10 +487,10 @@ end
 -- Asks for the next page of the library when the Library module wants one
 -- (see Link/Library.lua). The request's parameters are fixed here, in the
 -- frame, and remembered by the library, so what is shown is what is matched.
-local function RequestList(now, state)
+local function RequestList(now, state, preload)
     local Library = ns.Link.Library
     local busy = HasQueuedRequest() or ns.Link.Reader.HasPending()
-    local want = Library.NextRequest(now, state, ListTabVisible(), busy, PreloadEnabled())
+    local want = Library.NextRequest(now, state, ListTabVisible(), busy, preload and PreloadEnabled())
     if not want then return false end
     local P = ns.Link.Protocol
     local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
@@ -513,6 +518,28 @@ local function RequestSearch(now, state)
     local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
     if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
     Search.MarkAsked(now, want)
+    Pump()
+    return true
+end
+
+-- Is the Lyrics pane on screen? Absent until the player offers it.
+local function LyricsTabVisible()
+    local player = ns.Player
+    return player ~= nil and player.IsLyricsTabVisible ~= nil and player.IsLyricsTabVisible() == true
+end
+
+-- Asks for the next page of the playing song's lyrics when the Lyrics module
+-- wants one (see Link/Lyrics.lua). Same path as a list request.
+local function RequestLyrics(now, state)
+    local Lyrics = ns.Link.Lyrics
+    if not Lyrics then return false end
+    local busy = HasQueuedRequest() or ns.Link.Reader.HasPending()
+    local want = Lyrics.NextRequest(now, state, LyricsTabVisible(), busy)
+    if not want then return false end
+    local P = ns.Link.Protocol
+    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
+    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    Lyrics.MarkAsked(now, want)
     Pump()
     return true
 end
@@ -720,10 +747,13 @@ AskNext = function(now, state)
     elseif Session.ShouldRequestQueue(now, state, Session.QueueWanted(), lastQueueAskAt,
         HasQueuedRequest() or ns.Link.Reader.HasPending()) then
         RequestQueue(now)
-    elseif not RequestSearch(now, state) then
-        -- Search is a person waiting, so it goes ahead of the library, hidden
-        -- preloading included.
-        RequestList(now, state)
+    elseif not RequestSearch(now, state)
+        -- Search is a person waiting, so it goes ahead of the library. The
+        -- Playlists window comes next, then the lyrics of the Lyrics pane on
+        -- screen, then hidden preloading of the index.
+        and not RequestList(now, state, false)
+        and not RequestLyrics(now, state) then
+        RequestList(now, state, true)
     end
 end
 
@@ -965,9 +995,11 @@ function Session.Start(fixedNonce)
             ns.Link.Reader.FlushQueue()
             -- The list belongs to the companion that went away; a returning
             -- one announces its own revision.
-            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0, libraryRev = 0, searchRev = 0 })
+            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0, libraryRev = 0, searchRev = 0,
+                lyricsRev = 0 })
             ns.Link.Library.Reset()
             if ns.Link.Search then ns.Link.Search.Reset() end
+            if ns.Link.Lyrics then ns.Link.Lyrics.Reset() end
         end
     end)
 
