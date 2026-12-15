@@ -377,8 +377,7 @@ test("a label scrolls only text that does not fit, and stops when told to cut it
     local Widgets = FreshThemesAndWidgets()
     local label = Widgets.CreateLabel(CreateFrame("Frame"), "title")
     label.GetWidth = function() return 100 end -- the stub measures 10 units a byte
-    -- A label that is not cut asks the tooltip whether it is its owner.
-    rawset(_G, "GameTooltip", { GetOwner = function() end, Hide = function() end })
+    label.IsMouseOver = function() return false end
 
     label:SetTextScrolling("short")
     assertEqual(label.scrollMode, false, "text that fits is not scrolled")
@@ -386,7 +385,7 @@ test("a label scrolls only text that does not fit, and stops when told to cut it
 
     label:SetTextScrolling("a title far too long for it")
     assertEqual(label.scrollMode, true)
-    assertEqual(label.wasTruncated, true, "the tooltip still offers the whole text")
+    assertEqual(label.wasTruncated, true)
     assertEqual(label.scrollOverflow, 170)
     assert(label.scripts.OnUpdate, "scrolling runs from OnUpdate")
 
@@ -398,5 +397,42 @@ test("a label scrolls only text that does not fit, and stops when told to cut it
     label:SetTextTruncated("a title far too long for it")
     assertEqual(label.scrollMode, false)
     assertEqual(label.scripts.OnUpdate, nil)
-    rawset(_G, "GameTooltip", nil)
+end)
+
+test("a label cut short scrolls while the pointer is over it and is cut again when it leaves", function()
+    local Widgets = FreshThemesAndWidgets()
+    local label = Widgets.CreateLabel(CreateFrame("Frame"), "title")
+    label.GetWidth = function() return 100 end -- the stub measures 10 units a byte
+    label.IsMouseOver = function() return false end
+
+    label:SetTextTruncated("fits")
+    assertEqual(label.scripts.OnEnter, nil, "text that fits takes no pointer")
+
+    label:SetTextTruncated("a title far too long for it")
+    local cut = label.Text.text
+    assert(label.scripts.OnEnter, "a cut text listens for the pointer")
+    assertEqual(label.scripts.OnUpdate, nil, "nothing moves until the pointer is over it")
+
+    label.scripts.OnEnter(label)
+    assertEqual(label.hoverScroll, true)
+    assertEqual(label.Text.text, "a title far too long for it", "the whole text is shown to scroll")
+    assertEqual(label.scrollOverflow, 170)
+    label.scripts.OnUpdate(label, 1.4) -- the short wait, then one second of travel
+    assertEqual(label.scrollOffset, 25)
+
+    label:SetTextTruncated("a title far too long for it")
+    assertEqual(label.hoverScroll, true, "the same text again does not stop the scroll")
+
+    label.scripts.OnLeave(label)
+    assertEqual(label.hoverScroll, false)
+    assertEqual(label.scripts.OnUpdate, nil)
+    assertEqual(label.Text.text, cut, "cut short again")
+
+    -- A new text arriving under the pointer scrolls on.
+    label.IsMouseOver = function() return true end
+    label:SetTextTruncated("another title far too long for it")
+    assertEqual(label.hoverScroll, true)
+    label:SetTextTruncated("fits")
+    assertEqual(label.hoverScroll, false)
+    assertEqual(label.scripts.OnUpdate, nil)
 end)

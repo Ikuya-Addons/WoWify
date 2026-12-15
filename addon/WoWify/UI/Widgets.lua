@@ -1613,6 +1613,7 @@ local LABEL_ROLE_TOKENS = {
 -- its start, slides left until its end shows, rests there, then slides back.
 local MARQUEE_PAUSE_SECONDS = 2
 local MARQUEE_SPEED = 25 -- UI units per second
+local HOVER_SCROLL_DELAY = 0.4 -- before a text under the pointer starts to move
 
 -- MarqueeOffset(elapsed, overflow) returns how far left the text is shifted
 -- `elapsed` seconds into scrolling, where `overflow` is how much wider the
@@ -1695,29 +1696,60 @@ function Widgets.CreateLabel(parent, role)
         end
     end
 
+    -- A text cut short scrolls to its end and back while the pointer is over
+    -- it, and is cut short again when the pointer leaves.
+    local function StopHoverScroll()
+        if not label.hoverScroll then
+            return
+        end
+        label.hoverScroll = false
+        label:SetScript("OnUpdate", nil)
+        if label.SetClipsChildren then
+            label:SetClipsChildren(false)
+        end
+        label.Text:ClearAllPoints()
+        label.Text:SetPoint("LEFT", label, "LEFT", 0, 0)
+        label.Text:SetPoint("RIGHT", label, "RIGHT", 0, 0)
+        if label.truncateMode and label.fullText ~= nil then
+            label.Text:SetText((Widgets.Truncate(label.fullText, label:GetWidth(), label.Text)))
+        end
+    end
+
+    local function StartHoverScroll()
+        if label.hoverScroll or not label.truncateMode or not label.wasTruncated or label.fullText == nil then
+            return
+        end
+        label.Text:SetText(label.fullText)
+        local overflow = (label.Text:GetStringWidth() or 0) - label:GetWidth()
+        if overflow <= 0 then
+            label.Text:SetText((Widgets.Truncate(label.fullText, label:GetWidth(), label.Text)))
+            return
+        end
+        label.hoverScroll = true
+        -- Most of the opening pause is skipped: the pointer asked for it.
+        label.scrollElapsed = MARQUEE_PAUSE_SECONDS - HOVER_SCROLL_DELAY
+        label.scrollOverflow, label.scrollOffset = overflow, 0
+        if label.SetClipsChildren then
+            label:SetClipsChildren(true)
+        end
+        label.Text:ClearAllPoints()
+        label.Text:SetPoint("LEFT", label, "LEFT", 0, 0)
+        label:SetScript("OnUpdate", OnScrollUpdate)
+    end
+
+    -- Takes the mouse only while the text is cut short, so a label that fits
+    -- lets clicks and the wheel through to what is behind it.
     function label:RefreshTooltip()
-        if self.wasTruncated and self.fullText then
+        if self.truncateMode and self.wasTruncated and self.fullText then
             self:EnableMouse(true)
-            self:SetScript("OnEnter", function(owner)
-                GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-                GameTooltip:SetText(owner.fullText, 1, 1, 1, 1, true)
-                GameTooltip:Show()
-            end)
-            self:SetScript("OnLeave", function()
-                GameTooltip:Hide()
-            end)
-        else
-            -- A label that stops
-            -- being truncated (a theme switch shrinks the font, a longer
-            -- label width frees up, etc.) WHILE the cursor is already
-            -- over it used to leave whatever tooltip OnEnter had opened
-            -- stuck on screen -- SetScript("OnEnter", nil) only stops a
-            -- FUTURE OnEnter from firing, it does not retroactively close
-            -- one already open. Owner-checked (GetOwner() == self) so this
-            -- never hides a tooltip some OTHER frame opened in between.
-            if GameTooltip:GetOwner() == self then
-                GameTooltip:Hide()
+            self:SetScript("OnEnter", StartHoverScroll)
+            self:SetScript("OnLeave", StopHoverScroll)
+            -- The text changed under the pointer (the next song): scroll on.
+            if self.IsMouseOver and self:IsVisible() and self:IsMouseOver() then
+                StartHoverScroll()
             end
+        else
+            StopHoverScroll()
             self:EnableMouse(false)
             self:SetScript("OnEnter", nil)
             self:SetScript("OnLeave", nil)
@@ -1725,6 +1757,7 @@ function Widgets.CreateLabel(parent, role)
     end
 
     function label:SetText(text)
+        StopHoverScroll()
         StopScrolling()
         self.truncateMode = false
         self.fullText = text
@@ -1760,6 +1793,7 @@ function Widgets.CreateLabel(parent, role)
             return
         end
 
+        StopHoverScroll()
         StopScrolling()
         self.truncateMode = true
         self.fullText = text
@@ -1792,6 +1826,7 @@ function Widgets.CreateLabel(parent, role)
             return
         end
 
+        StopHoverScroll()
         StopScrolling()
         self.Text:SetText(text or "")
         local overflow = (self.Text:GetStringWidth() or 0) - width
@@ -1851,7 +1886,7 @@ function Widgets.CreateLabel(parent, role)
         end
     end
 
-    AttachThemeAutoRestyle(label, ApplyStyle)
+    AttachThemeAutoRestyle(label, ApplyStyle, nil, StopHoverScroll)
 
     return label
 end
