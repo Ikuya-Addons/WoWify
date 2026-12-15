@@ -690,7 +690,7 @@ function Browser.FitButton(button, text)
     end
     button.fitKey = key
     local glyph = button.Glyph
-    glyph:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    ns.Themes.SetFont(glyph, theme, theme.fontSizeBody, "")
     glyph:SetText(text)
     button:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
 end
@@ -734,7 +734,7 @@ local function EnsureRowTexts(button)
     local theme = ns.Themes.Current()
     local function Make(justify)
         local text = button:CreateFontString(nil, "OVERLAY")
-        text:SetFont(theme.fontFace, theme.fontSizeSmall, "") -- a font before any text
+        ns.Themes.SetFont(text, theme, theme.fontSizeSmall, "") -- a font before any text
         text:SetWordWrap(false)
         text:SetJustifyH(justify)
         return text
@@ -819,7 +819,7 @@ local function EnsurePickChips(button)
     local function Make()
         local chip = { Bg = button:CreateTexture(nil, "ARTWORK") }
         chip.Text = button:CreateFontString(nil, "OVERLAY")
-        chip.Text:SetFont(theme.fontFace, theme.fontSizeSmall, "") -- a font before any text
+        ns.Themes.SetFont(chip.Text, theme, theme.fontSizeSmall, "") -- a font before any text
         return chip
     end
     button.BrowserChipPlay = Make()
@@ -839,7 +839,7 @@ end
 local function ShowPickChips(button, theme)
     EnsurePickChips(button)
     local function Place(chip, text)
-        chip.Text:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+        ns.Themes.SetFont(chip.Text, theme, theme.fontSizeSmall, "")
         SetColor(chip.Text, theme.textAccent)
         chip.Text:SetText(text)
         local width = math.ceil(ns.Widgets.NaturalTextWidth(chip.Text)) + 2 * PICK_CHIP_PADDING
@@ -870,7 +870,7 @@ local function RenderRowFor(button, data, picking)
     local top, bottom, right = button.BrowserTop, button.BrowserBottom, button.BrowserRight
     HidePickChips(button) -- shown again below for a song row while picking
 
-    top:SetFont(theme.fontFace, texts.role == "heading" and theme.fontSizeSmall or theme.fontSizeBody, "")
+    ns.Themes.SetFont(top, theme, texts.role == "heading" and theme.fontSizeSmall or theme.fontSizeBody, "")
     if texts.role == "heading" then
         SetColor(top, theme.textAccent)
     elseif texts.role == "status" then
@@ -883,7 +883,7 @@ local function RenderRowFor(button, data, picking)
 
     local reserve = 0
     if texts.layout == "two" then
-        bottom:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+        ns.Themes.SetFont(bottom, theme, theme.fontSizeSmall, "")
         SetColor(bottom, theme.textMuted)
         bottom:SetText(texts.bottom)
         bottom:Show()
@@ -892,7 +892,7 @@ local function RenderRowFor(button, data, picking)
             right:Hide()
             reserve = ShowPickChips(button, theme) + ROW_TEXT_GAP
         elseif texts.right ~= "" then
-            right:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+            ns.Themes.SetFont(right, theme, theme.fontSizeSmall, "")
             SetColor(right, theme.textMuted)
             right:SetText(texts.right)
             local width = math.max(ns.Widgets.NaturalTextWidth(right), 1)

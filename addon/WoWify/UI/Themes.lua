@@ -28,7 +28,7 @@
 --   "string"   a non-empty resource-identifier string (a font or texture
 --              path) restricted to a safe charset -- see SAFE_STRING_PATTERN.
 
-local _, ns = ...
+local addonName, ns = ...
 
 -- ============================================================================
 -- Colour helpers -- used once, below, to build the preset tables from the
@@ -747,6 +747,79 @@ local Themes = {}
 ns.Themes = Themes
 
 Themes.presets = PRESETS
+
+-- ============================================================================
+-- Fonts for every script
+-- ============================================================================
+-- A single font file has the letters of one script, so a song title in
+-- Korean, Chinese, Japanese or Russian drawn with the Latin face shows boxes.
+-- The game's own text avoids that with font families: one font object holding
+-- a file per alphabet, from which the text's script picks. Themes.SetFont
+-- gives a text such a family, made from the theme's face for Latin text and,
+-- for the other alphabets, the files the game's own chat font uses (asked of
+-- the game, so no file name is assumed here). Where the client cannot do this
+-- the theme's face is set alone, as before.
+
+-- UNVERIFIED: the alphabet names, as mainline's font definitions spell them.
+-- A name the client does not know is skipped (see MemberFile).
+local ALPHABETS = { "roman", "korean", "simplifiedchinese", "traditionalchinese", "russian" }
+
+local families = {} -- "face\nsize\nflags" -> font family, or false when it cannot be made
+local familyCount = 0
+
+-- The font file the game's own text uses for an alphabet, or nil.
+local function MemberFile(alphabet)
+    local base = _G.ChatFontNormal or _G.GameFontNormal
+    if not base or type(base.GetFontObjectForAlphabet) ~= "function" then return nil end
+    local ok, member = pcall(base.GetFontObjectForAlphabet, base, alphabet)
+    if not ok or not member or type(member.GetFont) ~= "function" then return nil end
+    local okFile, file = pcall(member.GetFont, member)
+    if okFile and type(file) == "string" and file ~= "" then return file end
+    return nil
+end
+
+-- The font family for a face, size and flags: made once, then reused. Nil
+-- when the client has no font families or refuses this one.
+local function Family(face, size, flags)
+    local create = _G.CreateFontFamily
+    if type(create) ~= "function" then return nil end
+    local key = face .. "\n" .. tostring(size) .. "\n" .. flags
+    local known = families[key]
+    if known ~= nil then return known or nil end
+    local members = {}
+    for _, alphabet in ipairs(ALPHABETS) do
+        local file = alphabet == "roman" and face or MemberFile(alphabet)
+        if file then
+            members[#members + 1] = { alphabet = alphabet, file = file, height = size, flags = flags }
+        end
+    end
+    families[key] = false
+    if #members < 2 then return nil end -- only the Latin face: a family adds nothing
+    familyCount = familyCount + 1
+    -- A font object needs a name of its own; the engine keeps it by that name.
+    local ok, family = pcall(create, addonName .. "Font" .. familyCount, members)
+    if ok and family then
+        families[key] = family
+        return family
+    end
+    return nil
+end
+
+-- Themes.SetFont(text, theme, size, flags): gives a FontString or EditBox the
+-- theme's font at this size. The text's colour is kept: a font object brings
+-- its own, and callers colour their text separately.
+function Themes.SetFont(text, theme, size, flags)
+    flags = flags or ""
+    local family = Family(theme.fontFace, size, flags)
+    if not family or type(text.SetFontObject) ~= "function" then
+        text:SetFont(theme.fontFace, size, flags)
+        return
+    end
+    local r, g, b, a
+    if type(text.GetTextColor) == "function" then r, g, b, a = text:GetTextColor() end
+    text:SetFontObject(family)
+    if r then text:SetTextColor(r, g, b, a) end
+end
 
 local baseTokens = PRESETS.azeroth
 local overrides = {}

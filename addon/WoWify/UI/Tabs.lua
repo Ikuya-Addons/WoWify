@@ -77,7 +77,7 @@ local function BuildTabButton(tabRow, spec)
     -- created FontString throws on :SetText() with no font ever set, and
     -- the real font is only applied once this strip becomes visible.
     local placeholderTheme = ns.Themes.Current()
-    button.Label:SetFont(placeholderTheme.fontFace, placeholderTheme.fontSizeSmall, "")
+    ns.Themes.SetFont(button.Label, placeholderTheme, placeholderTheme.fontSizeSmall, "")
     button.Label:SetPoint("CENTER", button, "CENTER", 0, 0)
     button.Label:SetText(spec.label or spec.id or "")
 
@@ -96,7 +96,7 @@ end
 -- guarantees that stays true).
 local function ApplyButtonStyle(theme, button, isActive, isLit)
     local color = (isActive or isLit) and theme.textAccent or theme.textMuted
-    button.Label:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+    ns.Themes.SetFont(button.Label, theme, theme.fontSizeSmall, "")
     button.Label:SetTextColor(color.r, color.g, color.b, color.a)
     button:SetWidth(button.Label:GetStringWidth() + TAB_PAD_X * 2)
 

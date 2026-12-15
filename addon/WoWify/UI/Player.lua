@@ -1214,7 +1214,7 @@ local LIST_ROW_PADDING = 6
 -- reuses row buttons across unrelated data as the list scrolls.
 local function SetRowPlaceholderFont(fontString)
     local theme = ns.Themes.Current()
-    fontString:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+    ns.Themes.SetFont(fontString, theme, theme.fontSizeSmall, "")
 end
 
 -- A list row is a main text on the left and a detail on the right. Laid out
@@ -1275,9 +1275,9 @@ local function RenderQueueRow(button, data, index, isFirstBind)
     end
 
     local theme = ns.Themes.Current()
-    button.TitleText:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    ns.Themes.SetFont(button.TitleText, theme, theme.fontSizeBody, "")
     button.TitleText:SetTextColor(theme.textBody.r, theme.textBody.g, theme.textBody.b, theme.textBody.a)
-    button.ArtistText:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+    ns.Themes.SetFont(button.ArtistText, theme, theme.fontSizeSmall, "")
     button.ArtistText:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
 
     button.TitleText:SetText((data and data.title) or "")

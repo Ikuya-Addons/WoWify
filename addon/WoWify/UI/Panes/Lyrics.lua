@@ -208,7 +208,7 @@ function Lyrics.Create(parent)
         -- created FontString throws on :SetText() if no font was ever set, and
         -- the real font below only gets applied in Render.
         local placeholderTheme = ns.Themes.Current()
-        fs:SetFont(placeholderTheme.fontFace, placeholderTheme.fontSizeSmall, "")
+        ns.Themes.SetFont(fs, placeholderTheme, placeholderTheme.fontSizeSmall, "")
         fs:SetJustifyH("CENTER")
         -- One line per slot: a longer line is cut by the FontString, as titles are.
         fs:SetWordWrap(false)
@@ -323,10 +323,10 @@ function Lyrics.Create(parent)
                 button:Show()
 
                 if isCurrent then
-                    fs:SetFont(theme.fontFace, theme.fontSizeBody, "")
+                    ns.Themes.SetFont(fs, theme, theme.fontSizeBody, "")
                     fs:SetTextColor(theme.textAccent.r, theme.textAccent.g, theme.textAccent.b, theme.textAccent.a)
                 else
-                    fs:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+                    ns.Themes.SetFont(fs, theme, theme.fontSizeSmall, "")
                     fs:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
                 end
             end

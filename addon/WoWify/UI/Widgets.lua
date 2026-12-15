@@ -319,7 +319,7 @@ end
 -- ApplyStyle ever runs at all.
 local function SetPlaceholderFont(fontString)
     local theme = ns.Themes.Current()
-    fontString:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+    ns.Themes.SetFont(fontString, theme, theme.fontSizeSmall, "")
 end
 
 -- Wires `frame` to re-run `applyStyle(theme)` on every theme change while
@@ -892,7 +892,7 @@ function Widgets.CreateHeader(panel, titleText)
             PaintColor(header.Plate.BorderLeft, theme.headerBorder)
             PaintColor(header.Plate.BorderRight, theme.headerBorder)
 
-            header.Plate.Text:SetFont(theme.fontFace, theme.fontSizeSmall, "")
+            ns.Themes.SetFont(header.Plate.Text, theme, theme.fontSizeSmall, "")
             header.Plate.Text:SetTextColor(
                 theme.textAccent.r, theme.textAccent.g, theme.textAccent.b, theme.textAccent.a)
             -- Sized to fit the (localized) title text rather than a fixed
@@ -1160,9 +1160,9 @@ function Widgets.CreateIconButton(parent, opts)
         end
 
         button.Icon:SetVertexColor(color.r, color.g, color.b, color.a)
-        button.Glyph:SetFont(theme.fontFace, theme.fontSizeBody, "")
+        ns.Themes.SetFont(button.Glyph, theme, theme.fontSizeBody, "")
         button.Glyph:SetTextColor(color.r, color.g, color.b, color.a)
-        button.Badge:SetFont(theme.fontFace, theme.fontSizeSmall, "OUTLINE")
+        ns.Themes.SetFont(button.Badge, theme, theme.fontSizeSmall, "OUTLINE")
         button.Badge:SetTextColor(color.r, color.g, color.b, color.a)
         ApplyFeedback()
     end
@@ -1838,7 +1838,7 @@ function Widgets.CreateLabel(parent, role)
     local function ApplyStyle(theme)
         local color = theme[spec.color]
         local size = theme[spec.size]
-        label.Text:SetFont(theme.fontFace, size, "")
+        ns.Themes.SetFont(label.Text, theme, size, "")
         label.Text:SetTextColor(color.r, color.g, color.b, color.a)
 
         -- A theme switch can change fontSize*, which moves the real cut

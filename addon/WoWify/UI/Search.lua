@@ -556,12 +556,12 @@ local function BuildInput()
     box:SetMaxBytes(ns.Link.Protocol.MAX_SEARCH_BYTES)
     box:SetTextInsets(ROW_PADDING, ROW_PADDING, 0, 0)
     local theme = ns.Themes.Current()
-    box:SetFont(theme.fontFace, theme.fontSizeBody, "") -- a font before any text
+    ns.Themes.SetFont(box, theme, theme.fontSizeBody, "") -- a font before any text
     box.Bg = box:CreateTexture(nil, "BACKGROUND")
     box.Bg:SetAllPoints(box)
     box.Border = MakeBorder(box)
     hint = box:CreateFontString(nil, "OVERLAY")
-    hint:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    ns.Themes.SetFont(hint, theme, theme.fontSizeBody, "")
     hint:SetPoint("LEFT", box, "LEFT", ROW_PADDING, 0)
     hint:SetText(ns.L.WOWIFY_SEARCH_PLACEHOLDER)
 
@@ -575,9 +575,9 @@ local function BuildInput()
     box:SetScript("OnTextChanged", OnTextChanged)
 
     ns.Widgets.AttachThemeAutoRestyle(inputRow, function(t)
-        box:SetFont(t.fontFace, t.fontSizeBody, "")
+        ns.Themes.SetFont(box, t, t.fontSizeBody, "")
         PaintBoxText(t)
-        hint:SetFont(t.fontFace, t.fontSizeBody, "")
+        ns.Themes.SetFont(hint, t, t.fontSizeBody, "")
         hint:SetTextColor(t.textMuted.r, t.textMuted.g, t.textMuted.b, t.textMuted.a)
         box.Bg:SetColorTexture(t.barBg.r, t.barBg.g, t.barBg.b, t.barBg.a)
         for _, line in ipairs(box.Border) do
