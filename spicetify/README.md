@@ -3,14 +3,15 @@
 An optional extension for the Spotify desktop app. WoWify works with Spotify without it, by
 reading what Windows knows about the playing track. This extension adds what Windows does
 not offer: liking the current track from the game, a list of the upcoming queue and editing it,
-Spotify's volume, and browsing and starting your playlists and albums.
+Spotify's volume, browsing and starting your playlists and albums, and searching Spotify.
 
 Spicetify modifies the Spotify app, which Spotify's terms do not allow.
 
 ## What it sends, and where
 
 It sends only to `ws://127.0.0.1` (ports 47611 to 47615), that is, to the WoWify companion on
-the same PC. Its only other network request is the cover picture read described below. It sends:
+the same PC. Its only other network requests are the cover picture read and the search described below,
+both to Spotify itself. It sends:
 
 - the current track's title, artist and album, whether it is playing, its length and position,
   shuffle, repeat, and whether it is liked;
@@ -25,24 +26,31 @@ the same PC. Its only other network request is the cover picture read described 
   and adverts have none);
 - on request, one page (up to 50) of songs, with title, artist and length, of a playlist, album
   or Liked Songs that it listed;
-- on request, a small 128 by 128 picture of a playlist's cover, so the game can show it.
+- on request, a small 128 by 128 picture of a playlist's cover, so the game can show it;
+- when you search from the game, the matching songs, artists, albums and playlists (names, first
+  artist or owner, song length and Spotify address, at most 25 rows), and for an artist you open,
+  their top songs and albums. It does not search unless you do from the game. The text you typed
+  is looked up through Spotify's own search, Spotify's client asking Spotify as it does for your
+  library, and is used for that one request and kept nowhere. Covers of results are read like
+  playlist covers.
 
 To make that picture it reads the playlist's cover from Spotify's own image servers (addresses
 ending in `.scdn.co` or `.spotifycdn.com`), the same pictures Spotify itself shows. It reads
-nothing from anywhere else, and only for playlists it has listed. The library list only says
-whether a playlist has a cover; the picture's address is never sent to the companion.
+nothing from anywhere else, and only for playlists or search results it has listed. The lists
+only say whether there is a cover; the picture's address is never sent to the companion.
 
-The companion can ask it for exactly fifteen things: play, pause, next, previous, seek, shuffle,
-repeat and like (eight); read a page of songs of a listed playlist or album; start a listed
-playlist or album (from the top or from a chosen song); `cover` (the small picture of a listed
-playlist); `playTrack` and `queueTrack` (start one track and move into it, or add it to the
+The companion can ask it for exactly seventeen things: play, pause, next, previous, seek, shuffle,
+repeat and like (eight); read a page of songs of a playlist or album; start a playlist or album
+(from the top or from a chosen song), listed in your library or found by a search from the game;
+`cover` (the small picture of a listed playlist or of a search result); `search` (look up the text
+you typed in the game) and `artist` (an artist's top songs and albums); `playTrack` and `queueTrack` (start one track and move into it, or add it to the
 queue); `setVolume` (set Spotify's volume); and `queueEdit` (remove a queued song, play it now,
 move it up or down, or clear the songs you queued yourself). `playTrack` is answered at once and
 finished in the background; a newer one replaces an older one still running. The companion asks
 for `playTrack` and `queueTrack` only in a Listen Along session you joined or are hosting. Volume
 and queue edits happen only when you ask from the game, and a queue edit is refused unless the
-song at that position is still the one the game showed. Anything not in your library is refused.
-Nothing else is run. The file is one short script you can read in full: `wowify.js`.
+song at that position is still the one the game showed. Songs, playlists and albums are read or
+started only by a well-formed Spotify address. Nothing else is run. The file is one short script you can read in full: `wowify.js`.
 
 The pairing token is kept in Spotify's local storage, which other Spicetify extensions can read.
 They can already read and control your playback directly, so it gives them nothing new.

@@ -31,7 +31,7 @@ test("buildState from a full Player.data", () => {
     shuffle: true,
     repeat: 2,
     liked: true,
-    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false },
+    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false },
   });
 });
 
@@ -50,7 +50,7 @@ test("buildState with missing metadata gives empty strings", () => {
     assert.strictEqual(s.positionMs, 0);
     assert.strictEqual(s.playing, false);
     assert.strictEqual(s.liked, false);
-    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false, volume: false, queueEdit: false });
+    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false });
     assert.ok(!("track" in s));
   }
 });
@@ -335,7 +335,9 @@ test("the file has no dynamic code and no URL but the companion's and Spotify's 
   for (const bad of ["eval(", "new Function", "innerHTML", "http://", "import("]) {
     assert.ok(!src.includes(bad), "wowify.js must not contain " + bad);
   }
-  const allowed = ["ws://127.0.0.1", "https://i.scdn.co/image/", "https://mosaic.scdn.co/300/"];
+  // api.spotify.com is Spotify's own Web API, asked through Spotify's client (Spicetify.CosmosAsync)
+  // only as the fallback of a search the user made from the game.
+  const allowed = ["ws://127.0.0.1", "https://i.scdn.co/image/", "https://mosaic.scdn.co/300/", "https://api.spotify.com/v1/"];
   for (const m of src.matchAll(/\b[a-z]+:\/\/[^"'\s]*/g)) {
     assert.ok(allowed.some((a) => m[0].startsWith(a)), "unexpected URL " + m[0]);
   }
@@ -874,4 +876,222 @@ test("queue editor: a throwing or hanging call rejects, so the command acks once
   await assert.rejects(ed.run({ op: "remove", index: 0, to: 0, uri: T1 }));
   const slow = h.createQueueEditor({ removeFromQueue: () => new Promise(() => {}) }, () => rowsOf(), (fn) => h.withTimeout(call(fn), 20));
   await assert.rejects(slow.run({ op: "remove", index: 0, to: 0, uri: T1 }), /timeout/);
+});
+
+// ---- Search ----
+
+const sid = (n) => String(n).padStart(22, "0");
+const gqlImg = (name) => ({ sources: [{ url: "https://i.scdn.co/image/" + name + "64", width: 64 }, { url: "https://i.scdn.co/image/" + name + "300", width: 300 }, { url: "https://i.scdn.co/image/" + name + "640", width: 640 }] });
+
+function gqlSearch(counts) {
+  const n = Object.assign({ song: 12, artist: 7, album: 7, playlist: 7 }, counts);
+  const list = (k, f) => Array.from({ length: n[k] }, (_, i) => f(i));
+  return {
+    data: {
+      searchV2: {
+        tracksV2: { items: list("song", (i) => ({ item: { data: { uri: "spotify:track:" + sid(i), name: "Song " + i, duration: { totalMilliseconds: 215400 + i }, artists: { items: [{ profile: { name: "Band " + i } }, { profile: { name: "Other" } }] }, albumOfTrack: { coverArt: gqlImg("t" + i) } } } })) },
+        artists: { items: list("artist", (i) => ({ data: { uri: "spotify:artist:" + sid(100 + i), profile: { name: "Artist " + i }, visuals: { avatarImage: gqlImg("a" + i) } } })) },
+        albumsV2: { items: list("album", (i) => ({ data: { uri: "spotify:album:" + sid(200 + i), name: "Album " + i, artists: { items: [{ profile: { name: "Maker " + i } }] }, coverArt: gqlImg("b" + i) } })) },
+        playlists: { items: list("playlist", (i) => ({ data: { uri: "spotify:playlist:" + sid(300 + i), name: "List " + i, ownerV2: { data: { name: "Owner " + i } }, images: { items: [gqlImg("p" + i)] } } })) },
+      },
+    },
+  };
+}
+
+function restSearch() {
+  return {
+    tracks: { items: [{ uri: "spotify:track:" + sid(1), name: "Rest Song", duration_ms: 61000, artists: [{ name: "Rest Band" }], album: { images: [{ url: "https://i.scdn.co/image/r640", width: 640 }, { url: "https://i.scdn.co/image/r300", width: 300 }, { url: "https://i.scdn.co/image/r64", width: 64 }] } }] },
+    artists: { items: [{ uri: "spotify:artist:" + sid(2), name: "Rest Artist", images: [{ url: "https://i.scdn.co/image/ra" }] }] },
+    albums: { items: [{ uri: "spotify:album:" + sid(3), name: "Rest Album", artists: [{ name: "Rest Maker" }], images: [{ url: "https://i.scdn.co/image/rb" }] }] },
+    playlists: { items: [null, { uri: "spotify:playlist:" + sid(4), name: "Rest List", owner: { display_name: "Rest Owner" }, images: [] }] },
+  };
+}
+
+test("parseSearchResponse reads the GraphQL shape in section order with the caps", () => {
+  const out = h.parseSearchResponse(gqlSearch());
+  const kinds = out.items.map((i) => i.kind);
+  assert.deepStrictEqual(kinds, [].concat(Array(10).fill("song"), Array(5).fill("artist"), Array(5).fill("album"), Array(5).fill("playlist")));
+  assert.deepStrictEqual(
+    { kind: out.items[0].kind, name: out.items[0].name, sub: out.items[0].sub, count: out.items[0].count, uri: out.items[0].uri, art: out.items[0].art },
+    { kind: "song", name: "Song 0", sub: "Band 0", count: 215, uri: "spotify:track:" + sid(0), art: true }
+  );
+  const artist = out.items.find((i) => i.kind === "artist");
+  assert.strictEqual(artist.sub, "");
+  assert.strictEqual(artist.count, 0);
+  assert.strictEqual(out.items.find((i) => i.kind === "album").sub, "Maker 0");
+  assert.strictEqual(out.items.find((i) => i.kind === "playlist").sub, "Owner 0");
+});
+
+test("parseSearchResponse keeps the cover addresses to itself and names the pictures by ck", () => {
+  const out = h.parseSearchResponse(gqlSearch());
+  const s = out.items[0];
+  assert.strictEqual(out.covers[s.uri], "https://i.scdn.co/image/t0300"); // the smallest picture at least 128 wide
+  assert.strictEqual(s.ck, h.coverKey("https://i.scdn.co/image/t0300"));
+  assert.match(s.ck, /^[0-9a-f]{12}$/);
+  assert.ok(!JSON.stringify(out.items).includes("scdn.co"), "an address went into the wire items");
+  assert.strictEqual(Object.keys(out.covers).length, out.items.length);
+});
+
+test("parseSearchResponse reads the Web API shape and skips rows it cannot use", () => {
+  const out = h.parseSearchResponse(restSearch());
+  assert.deepStrictEqual(out.items.map((i) => [i.kind, i.name, i.sub, i.count]), [
+    ["song", "Rest Song", "Rest Band", 61],
+    ["artist", "Rest Artist", "", 0],
+    ["album", "Rest Album", "Rest Maker", 0],
+    ["playlist", "Rest List", "Rest Owner", 0],
+  ]);
+  assert.strictEqual(out.covers["spotify:track:" + sid(1)], "https://i.scdn.co/image/r300");
+  assert.strictEqual(out.items[3].art, undefined); // no pictures: no art, no ck
+  assert.strictEqual(out.items[3].ck, undefined);
+});
+
+test("parseSearchResponse tolerates missing fields and refuses what is not a search answer", () => {
+  const resp = gqlSearch({ song: 0, artist: 0, album: 0, playlist: 0 });
+  resp.data.searchV2.tracksV2.items = [
+    null, 5, {}, { item: { data: { uri: "spotify:track:" + sid(1) } } }, // no name
+    { item: { data: { name: "No address" } } },
+    { item: { data: { uri: "spotify:track:short", name: "Short" } } },
+    { item: { data: { uri: "spotify:episode:" + sid(2), name: "Episode" } } },
+    { item: { data: { uri: "spotify:track:" + sid(3), name: "Bare" } } },
+  ];
+  resp.data.searchV2.artists = undefined;
+  const out = h.parseSearchResponse(resp);
+  assert.deepStrictEqual(out.items, [{ kind: "song", name: "Bare", sub: "", count: 0, uri: "spotify:track:" + sid(3) }]);
+  assert.deepStrictEqual(out.covers, {});
+  assert.strictEqual(h.parseSearchResponse(null), null);
+  assert.strictEqual(h.parseSearchResponse({}), null);
+  assert.strictEqual(h.parseSearchResponse({ data: { errors: [] } }), null);
+  assert.deepStrictEqual(h.parseSearchResponse({ tracks: { items: [] } }).items, []);
+});
+
+test("search rows are clipped like the library's and a picture from another host is dropped", () => {
+  const resp = gqlSearch({ song: 1, artist: 0, album: 0, playlist: 0 });
+  const d = resp.data.searchV2.tracksV2.items[0].item.data;
+  d.name = "é".repeat(100);
+  d.artists.items[0].profile.name = "x".repeat(100);
+  d.albumOfTrack.coverArt = { sources: [{ url: "https://evil.example/c.jpg", width: 300 }] };
+  const out = h.parseSearchResponse(resp);
+  assert.ok(h.byteLen(out.items[0].name) <= 64);
+  assert.ok(h.byteLen(out.items[0].sub) <= 40);
+  assert.strictEqual(out.items[0].art, undefined);
+  assert.deepStrictEqual(out.covers, {});
+});
+
+test("a search reply stays under the message limit", () => {
+  const resp = gqlSearch();
+  for (const sec of ["tracksV2", "artists", "albumsV2", "playlists"]) {
+    for (const e of resp.data.searchV2[sec].items) (e.item || e).data.name = "é".repeat(200);
+  }
+  const out = h.parseSearchResponse(resp);
+  assert.ok(JSON.stringify({ type: "search", id: Number.MAX_SAFE_INTEGER, items: out.items }).length < 60000);
+});
+
+test("parseArtistResponse reads top songs and albums from the GraphQL shape", () => {
+  const resp = {
+    data: { artistUnion: { profile: { name: "The Artist" }, discography: {
+      topTracks: { items: Array.from({ length: 12 }, (_, i) => ({ uid: "u" + i, track: { uri: "spotify:track:" + sid(i), name: "Top " + i, duration: { totalMilliseconds: 180000 }, albumOfTrack: { coverArt: gqlImg("x" + i) } } })) },
+      popularReleasesAlbums: { items: [{ uri: "spotify:album:" + sid(50), name: "Popular", coverArt: gqlImg("pop") }] },
+      albums: { items: [
+        { releases: { items: [{ uri: "spotify:album:" + sid(51), name: "Release A", coverArt: gqlImg("ra") }] } },
+        { releases: { items: [{ uri: "spotify:album:" + sid(50), name: "Popular", coverArt: gqlImg("pop") }] } }, // already listed
+        { releases: { items: [] } },
+      ] },
+    } } },
+  };
+  const out = h.parseArtistResponse(resp);
+  assert.strictEqual(out.items.filter((i) => i.kind === "song").length, 10);
+  assert.deepStrictEqual(out.items.filter((i) => i.kind === "album").map((i) => [i.name, i.sub]), [["Popular", "The Artist"], ["Release A", "The Artist"]]);
+  assert.strictEqual(out.items[0].kind, "song");
+  assert.strictEqual(out.items[0].sub, "The Artist"); // the page's own artist stands in
+  assert.strictEqual(out.items[0].count, 180);
+  assert.ok(out.covers["spotify:album:" + sid(51)]);
+  assert.strictEqual(h.parseArtistResponse({ data: {} }), null);
+  assert.deepStrictEqual(h.parseArtistResponse({ data: { artistUnion: {} } }).items, []);
+});
+
+test("parseArtistResponse caps albums at ten and reads the Web API pair", () => {
+  const albums = Array.from({ length: 14 }, (_, i) => ({ uri: "spotify:album:" + sid(i), name: "Al " + i, images: [] }));
+  const out = h.parseArtistResponse({ data: { artistUnion: { discography: { popularReleasesAlbums: { items: albums } } } } });
+  assert.strictEqual(out.items.length, 10);
+  const rest = h.parseArtistResponse({ tracks: [{ uri: "spotify:track:" + sid(1), name: "T", artists: [{ name: "A" }] }], albums: { items: [{ uri: "spotify:album:" + sid(2), name: "Al", artists: [{ name: "A" }] }] } });
+  assert.deepStrictEqual(rest.items.map((i) => [i.kind, i.name, i.sub]), [["song", "T", "A"], ["album", "Al", "A"]]);
+});
+
+test("validateSearchArg clips the query on a character boundary and refuses the empty one", () => {
+  assert.deepStrictEqual(h.validateSearchArg("search", { query: "  daft punk " }), { ok: true, query: "daft punk" });
+  const long = "é".repeat(40); // 80 bytes
+  const v = h.validateSearchArg("search", { query: long });
+  assert.strictEqual(v.ok, true);
+  assert.strictEqual(h.byteLen(v.query), 58);
+  assert.strictEqual(h.SEARCH_QUERY_BYTES, 58);
+  for (const bad of [undefined, null, "x", {}, { query: 5 }, { query: "   " }, { query: "" }]) {
+    assert.strictEqual(h.validateSearchArg("search", bad).ok, false, JSON.stringify(bad));
+  }
+  assert.deepStrictEqual(h.validateSearchArg("artist", { uri: "spotify:artist:" + sid(1) }), { ok: true, uri: "spotify:artist:" + sid(1) });
+  for (const bad of [{}, { uri: "spotify:album:" + sid(1) }, { uri: "spotify:artist:short" }, { uri: 5 }]) {
+    assert.strictEqual(h.validateSearchArg("artist", bad).ok, false, JSON.stringify(bad));
+  }
+});
+
+test("runLatest answers only the newest request and the older ones with superseded", async () => {
+  const latest = h.createLatest();
+  const gates = [];
+  const work = (v) => () => new Promise((resolve) => gates.push(() => resolve(v)));
+  const first = h.runLatest(latest, work("old"));
+  const second = h.runLatest(latest, work("new"));
+  gates[1]();
+  gates[0]();
+  assert.strictEqual(await second, "new");
+  await assert.rejects(first, /superseded/);
+  // An older request that fails is superseded too; the newest one's failure is its own.
+  const a = h.runLatest(latest, () => Promise.reject(new Error("boom")));
+  const b = h.runLatest(latest, () => Promise.reject(new Error("boom")));
+  await assert.rejects(a, /superseded/);
+  await assert.rejects(b, /boom/);
+  // A request begun after the last one finished is simply current.
+  assert.strictEqual(await h.runLatest(latest, async () => 7), 7);
+  // Bumping the generation (a connection ended) supersedes one in flight.
+  const c = h.runLatest(latest, work("late"));
+  latest.start();
+  gates[gates.length - 1]();
+  await assert.rejects(c, /superseded/);
+});
+
+test("tracks and playList accept a well-formed album or playlist address that is not in the library", () => {
+  const lib = [{ uri: "spotify:playlist:mine" }];
+  const album = "spotify:album:" + sid(9);
+  const list = "spotify:playlist:" + sid(8);
+  assert.deepStrictEqual(h.validateListArg("tracks", { uri: album, offset: 0, limit: 10 }, lib), { ok: true, uri: album, offset: 0, limit: 10 });
+  assert.deepStrictEqual(h.validateListArg("playList", { uri: list, index: 3 }, lib), { ok: true, uri: list, index: 3 });
+  assert.deepStrictEqual(h.validateListArg("playList", { uri: album }, null), { ok: true, uri: album, index: -1 });
+  for (const bad of ["spotify:album:short", "spotify:playlist:" + sid(8) + "x", "spotify:artist:" + sid(1), "spotify:track:" + sid(1), "spotify:user:me:collection", "https://x", "spotify:album:" + "é".repeat(22)]) {
+    assert.deepStrictEqual(h.validateListArg("tracks", { uri: bad }, lib), { ok: false, error: "unknown list" }, bad);
+    assert.strictEqual(h.validateListArg("playList", { uri: bad }, lib).ok, false, bad);
+  }
+  // A cover is only ever for something the extension itself listed.
+  assert.deepStrictEqual(h.validateListArg("cover", { uri: album }, lib), { ok: false, error: "unknown list" });
+});
+
+test("coverFor serves library covers first, then those of the last two searches", () => {
+  const lib = [{ uri: "spotify:playlist:p", art: true }, { uri: "spotify:playlist:q", art: false }];
+  const libCovers = { "spotify:playlist:p": "https://i.scdn.co/image/lib" };
+  const maps = h.rememberSearchCovers(h.rememberSearchCovers(h.rememberSearchCovers([], { a: "1" }), { b: "2" }), { c: "3" });
+  assert.deepStrictEqual(maps, [{ c: "3" }, { b: "2" }]);
+  assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:p" }, lib, libCovers, maps), { ok: true, address: "https://i.scdn.co/image/lib" });
+  assert.deepStrictEqual(h.coverFor({ uri: "b" }, lib, libCovers, maps), { ok: true, address: "2" });
+  assert.deepStrictEqual(h.coverFor({ uri: "c" }, lib, libCovers, maps), { ok: true, address: "3" });
+  assert.deepStrictEqual(h.coverFor({ uri: "a" }, lib, libCovers, maps), { ok: false, error: "unknown list" });
+  assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:q" }, lib, libCovers, maps), { ok: false, error: "no cover" });
+  assert.deepStrictEqual(h.coverFor({ uri: "__proto__" }, lib, libCovers, maps), { ok: false, error: "unknown list" });
+  assert.strictEqual(h.coverFor(null, lib, libCovers, maps).error, "bad argument");
+});
+
+test("buildState reports can.search only when it was probed", () => {
+  assert.strictEqual(h.buildState(playerData, false, { ...allCaps, search: true }).can.search, true);
+  assert.strictEqual(h.buildState(playerData, false, allCaps).can.search, false);
+});
+
+test("the search code logs nothing and the file stays free of console output", () => {
+  const src = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
+  assert.ok(!/console\./.test(src), "wowify.js must not log");
 });
