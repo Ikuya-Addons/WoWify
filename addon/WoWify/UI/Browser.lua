@@ -1210,6 +1210,7 @@ local function EnsureBuilt()
     window = ns.Widgets.CreatePanel(host, { width = WINDOW_WIDTH, height = WINDOW_HEIGHT })
     window:Hide() -- build every child while it is not on screen, as the player does
     window:EnableMouse(true) -- clicks on the window must not fall through to the world
+    ns.Widgets.StackWindow(window)
 
     -- The header drags the window (left button). When the drag ends the new place
     -- is saved and applied again, which also re-anchors the window to the screen

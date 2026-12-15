@@ -930,6 +930,19 @@ function Widgets.HeaderHeight(theme)
     return HeaderBandHeight(theme)
 end
 
+-- StackWindow(window) -- for the windows that open beside the player and can
+-- cover one another: the one opened or clicked last is drawn over the others.
+-- Toplevel does that for a click anywhere in the window, its children
+-- included; the hooks cover opening it and a click on its own background.
+function Widgets.StackWindow(window)
+    window:SetToplevel(true)
+    window:HookScript("OnShow", function(self) self:Raise() end)
+    window:HookScript("OnMouseDown", function(self) self:Raise() end)
+    if window:IsShown() then
+        window:Raise()
+    end
+end
+
 -- ============================================================================
 -- CreateIconButton
 -- ============================================================================
