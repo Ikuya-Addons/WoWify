@@ -1337,15 +1337,16 @@ function fakeTopBar(withGroup) {
 test("placeBadge puts the mark first among the top bar's buttons, once", () => {
   const t = fakeTopBar(true);
   const notif = t.group.children[0];
-  const el = h.placeBadge(t.doc, true, "WoWify is connected");
+  const el = h.placeBadge(t.doc, true, "WoWify companion connected");
   assert.strictEqual(el.id, h.BADGE_ID);
   assert.strictEqual(t.group.children[0], el);
   assert.strictEqual(t.group.children[1], notif, "the mark sits left of the first button");
   assert.strictEqual(el.getAttribute("role"), "img");
-  assert.strictEqual(el.getAttribute("aria-label"), "WoWify is connected");
+  assert.strictEqual(el.getAttribute("aria-label"), "WoWify companion connected");
+  assert.strictEqual(el.getAttribute("title"), "WoWify companion connected", "the hover tooltip");
   assert.strictEqual(el.children[0].tagName, "SVG");
   assert.strictEqual(el.children[0].ns, "http://www.w3.org/2000/svg");
-  assert.strictEqual(h.placeBadge(t.doc, true, "WoWify is connected"), el);
+  assert.strictEqual(h.placeBadge(t.doc, true, "WoWify companion connected"), el);
   assert.strictEqual(t.group.children.length, 3);
 });
 
