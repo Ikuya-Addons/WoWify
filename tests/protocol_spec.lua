@@ -630,7 +630,7 @@ test("DecodeList rejects trailing bytes, bad fields and rows without an ok statu
     end
     local idx, trk = golden.list.index.bytes, golden.list.tracks.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
-    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 7 end)), nil, "bad kind")
+    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 8 end)), nil, "bad kind")
     local cov = golden.list.covers.bytes
     assertEqual(P.DecodeList(with(cov, function(b) b[#b + 1] = 0 end)), nil, "covers trailing byte")
     assertEqual(P.DecodeList(with(cov, function(b) b[2] = 1 end)), nil, "covers with a loading status")
@@ -732,7 +732,7 @@ test("golden listen: DecodeList rejects broken track id answers", function()
     assertEqual(P.DecodeList(with(bytes, function(b) b[10] = 2 end)), nil, "two rows")
     assertEqual(P.DecodeList(with(bytes, function(b) b[#b] = 0x2d end)), nil, "bad character")
     assertEqual(P.DecodeList(with(bytes, function(b) b[12] = 21; b[#b] = nil end)), nil, "short id")
-    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 7 end)), nil, "kind 7")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 8 end)), nil, "kind 8")
 end)
 
 test("golden listen: the state vector with both tags applies", function()
@@ -995,7 +995,7 @@ test("DecodeList rejects broken search answers", function()
         end
         assertEqual(P.DecodeList(with(bytes, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
         assertEqual(P.DecodeList(with(bytes, function(b) b[2] = 1 end)), nil, "rows with a loading status")
-        assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 7 end)), nil, "kind 7")
+        assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 8 end)), nil, "kind 8")
     end
     local idx = golden.search.indexAnswer.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[11] = 7 end)), nil, "search row kind 7")
@@ -1055,4 +1055,142 @@ test("a search answer goes to the search module, never to the library", function
     assertEqual(libraryGot, nil, "the library was never handed a search answer")
     ns.Link.Ingest.ApplyList(golden.list.index.bytes)
     assertEqual(libraryGot, true, "a library answer still reaches the library")
+end)
+
+-- Lyrics: golden.lyrics is read by lyrics_test.go on the other side.
+
+test("golden lyrics: constants agree with the file", function()
+    local P = FreshProtocol()
+    local g = golden.lyrics
+    assert(g, "golden.json has no lyrics section")
+    assertEqual(P.LIST_LYRICS, 7, "the lyrics list kind")
+    assertEqual(P.MAX_LYRIC_ROWS, g.maxRows, "rows per answer")
+    assertEqual(P.LYRIC_LINE_BYTES, g.lineBytes, "line bytes")
+    assertEqual(P.MAX_LYRIC_LINES, g.maxLines, "lines per song")
+end)
+
+test("golden lyrics: the request is the usual list request with the lyrics kind", function()
+    local P = FreshProtocol()
+    local r = golden.lyrics.request
+    assertEqual(r.kind, P.LIST_LYRICS, "kind")
+    assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), "tail")
+end)
+
+test("golden lyrics: the state vector carries the revision, a plain state reads 0", function()
+    local ns = FreshIngest()
+    local g = golden.lyrics
+    assertEqual(g.stateRev[#g.stateRev - 1], 0x1B, "tag 0x1B last")
+    assertEqual(g.stateRev[#g.stateRev], g.lyricsRev, "the revision byte")
+    for i, v in ipairs(golden.state.bytes) do
+        assertEqual(g.stateRev[i], v, "the plain state's byte " .. i)
+    end
+    local ok, reason = ns.Link.Ingest.Apply(g.stateRev)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().lyricsRev, g.lyricsRev, "lyricsRev")
+    assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
+    ok, reason = ns.Link.Ingest.Apply(golden.state.bytes)
+    assertEqual(ok, true, "plain applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().lyricsRev, 0, "absent means 0")
+    local twice = {}
+    for i, v in ipairs(g.stateRev) do twice[i] = v end
+    for _, v in ipairs({ 0x1B, 1 }) do twice[#twice + 1] = v end
+    assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
+end)
+
+test("golden lyrics: DecodeList reads the answer", function()
+    local P = FreshProtocol()
+    local g = golden.lyrics.answer
+    local l, err = P.DecodeList(g.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_LYRICS, "kind")
+    assertEqual(l.status, P.LIST_OK, "status")
+    assertEqual(l.rev, g.rev, "rev")
+    assertEqual(l.item, g.item, "item")
+    assertEqual(l.offset, g.offset, "offset")
+    assertEqual(l.total, g.total, "total")
+    assertEqual(#l.rows, #g.lines, "row count")
+    for i, want in ipairs(g.lines) do
+        assertEqual(l.rows[i].timeMs, want.timeMs, "line " .. i .. " time")
+        assertEqual(l.rows[i].text, want.text, "line " .. i .. " text")
+    end
+    assertEqual(l.rows[2].timeMs, 65432, "a time past 16 bits")
+end)
+
+test("golden lyrics: the answers without lines decode to their status", function()
+    local P = FreshProtocol()
+    local g = golden.lyrics
+    local function decode(bytes)
+        local l, err = P.DecodeList(bytes)
+        assert(l, err)
+        assertEqual(l.kind, P.LIST_LYRICS, "kind")
+        assertEqual(#l.rows, 0, "no rows")
+        return l
+    end
+    local l = decode(g.noLyricsAnswer.bytes)
+    assertEqual(l.status, P.LIST_OK, "no lyrics is ok")
+    assertEqual(l.total, 0, "with a total of 0")
+    assertEqual(l.rev, g.noLyricsAnswer.rev, "rev")
+    l = decode(g.loadingAnswer.bytes)
+    assertEqual(l.status, P.LIST_LOADING, "loading")
+    assertEqual(l.rev, g.loadingAnswer.rev, "loading rev")
+    l = decode(g.staleAnswer.bytes)
+    assertEqual(l.status, P.LIST_STALE, "stale")
+    assertEqual(l.rev, g.staleAnswer.rev, "the current revision")
+    l = decode(g.noneAnswer.bytes)
+    assertEqual(l.status, P.LIST_NONE, "none")
+    assertEqual(l.rev, 0, "none carries revision 0")
+    l = decode(g.failedAnswer.bytes)
+    assertEqual(l.status, P.LIST_FAILED, "failed")
+    assertEqual(l.offset, g.failedAnswer.offset, "the offset of the request is echoed")
+end)
+
+test("DecodeList rejects every truncation and the faults of a lyrics body", function()
+    local P = FreshProtocol()
+    local bytes = golden.lyrics.answer.bytes
+    local function with(edit)
+        local b = Slice(bytes, 1, #bytes)
+        edit(b)
+        return b
+    end
+    for n = 0, #bytes - 1 do
+        assertEqual(P.DecodeList(Slice(bytes, 1, n)), nil, "length " .. n .. " rejected")
+    end
+    assertEqual(P.DecodeList(with(function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
+    assertEqual(P.DecodeList(with(function(b) b[2] = 1 end)), nil, "rows with a loading status")
+    assertEqual(P.DecodeList(with(function(b) b[10] = 25 end)), nil, "twenty-five rows")
+    assertEqual(P.DecodeList(with(function(b) b[#b] = 0x2d end)), nil, "bad character")
+    assertEqual(P.DecodeList(with(function(b) b[1] = 8 end)), nil, "kind 8")
+    local many = { 7, 0, 9, 0, 0, 0, 0, 0, 24, 24 }
+    for _ = 1, 24 do
+        for _, v in ipairs({ 0, 0, 0, 1, 0, 0 }) do many[#many + 1] = v end
+    end
+    local l, err = P.DecodeList(many)
+    assert(l, err)
+    assertEqual(#l.rows, 24, "twenty-four empty lines are the most a body carries")
+end)
+
+test("a lyrics answer goes to the lyrics module, display-safe, never to search or the library", function()
+    local ns = FreshIngest()
+    local lyricsGot, searchGot, libraryGot
+    ns.Link.Library = { Apply = function() libraryGot = true return true end }
+    ns.Link.Search = { Apply = function() searchGot = true return true end }
+    local ok, reason = ns.Link.Ingest.ApplyList(golden.lyrics.answer.bytes)
+    assertEqual(ok, false, "dropped while there is no lyrics module")
+    assertEqual(type(reason), "string", "with a reason")
+    ns.Link.Lyrics = { Apply = function(list) lyricsGot = list return true end }
+    assertEqual(ns.Link.Ingest.ApplyList(golden.lyrics.answer.bytes), true, "applied")
+    assertEqual(lyricsGot.kind, ns.Link.Protocol.LIST_LYRICS, "kind")
+    assertEqual(lyricsGot.rows[1].time, 1.5, "seconds")
+    assertEqual(lyricsGot.rows[1].text, "Hello, traveler", "text")
+    assertEqual(lyricsGot.rows[2].time, 65.432, "seconds, past 16 bits")
+    assertEqual(lyricsGot.rows[2].text, golden.lyrics.answer.lines[2].text, "multi-byte text intact")
+    assertEqual(searchGot, nil, "not the search's")
+    assertEqual(libraryGot, nil, "not the library's")
+    -- Pipes are escaped and control characters go: a lyric must not open an escape sequence or break the line.
+    local text = "|cffff0000Red\n\tline|r"
+    local body = { 7, 0, 9, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, #text }
+    for i = 1, #text do body[#body + 1] = text:byte(i) end
+    assertEqual(ns.Link.Ingest.ApplyList(body), true, "applied")
+    assertEqual(lyricsGot.rows[1].text, "||cffff0000Redline||r", "escaped, control characters removed")
+    assertEqual(lyricsGot.rows[1].time, 0.001, "one millisecond")
 end)

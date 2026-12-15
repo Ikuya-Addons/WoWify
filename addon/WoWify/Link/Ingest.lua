@@ -42,6 +42,7 @@ local _, ns = ...
 --   0x18 canQueueEdit bool: the upcoming list can be edited (sent only when true)
 --   0x19 canSearch bool: the player can search (sent only when true)
 --   0x1A searchRev u8: revision of the current search result set, 0 = none (sent only when non-zero)
+--   0x1B lyricsRev u8: names the lyrics of the playing track, 0 = no lyrics source (sent only when non-zero)
 -- A tag appearing twice, an unknown tag, a truncated value, an out-of-range
 -- value, invalid UTF-8 or trailing bytes rejects the WHOLE message; State is
 -- then untouched. A received message implies connected = true.
@@ -126,6 +127,7 @@ local FIELDS = {
     [0x18] = { "canQueueEdit", BOOL },
     [0x19] = { "canSearch", BOOL },
     [0x1A] = { "searchRev", U8 },
+    [0x1B] = { "lyricsRev", U8 },
 }
 local REPEAT_MODES = { [0] = "off", "all", "one" }
 
@@ -272,6 +274,7 @@ function Ingest.Apply(bytes, askedAt)
     if patch.canQueueEdit == nil then patch.canQueueEdit = false end
     if patch.canSearch == nil then patch.canSearch = false end
     if patch.searchRev == nil then patch.searchRev = 0 end
+    if patch.lyricsRev == nil then patch.lyricsRev = 0 end
     -- ours, never the payload's: when the request was shown, bounded to the
     -- last 5 s and never in the future.
     local now = GetTime()
@@ -313,10 +316,19 @@ function Ingest.ApplyList(bytes)
         if list.kind == P.LIST_INDEX or list.kind == P.LIST_SEARCH then
             list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
                 sub = EscapeDisplay(row.sub), count = row.count, art = row.art }
+        elseif list.kind == P.LIST_LYRICS then
+            -- One line per slot: control characters (a stray newline or tab) go.
+            local text = row.text:gsub("[%z\1-\31\127]", "")
+            list.rows[i] = { time = row.timeMs / 1000, text = EscapeDisplay(text) }
         else
             list.rows[i] = { title = EscapeDisplay(row.title), artist = EscapeDisplay(row.artist),
                 duration = row.durationMs / 1000 }
         end
+    end
+    -- Lyrics answers go to the lyrics module, dropped while there is none.
+    if list.kind == P.LIST_LYRICS then
+        if not ns.Link.Lyrics then return false, "no lyrics module" end
+        return ns.Link.Lyrics.Apply(list)
     end
     -- Search answers are not the library's: they go to the search module, and
     -- are dropped while there is none.

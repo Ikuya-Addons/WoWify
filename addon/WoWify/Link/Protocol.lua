@@ -326,6 +326,15 @@ Protocol.LIST_SEARCH_TRACKS = 5
 Protocol.LIST_SEARCH_COVERS = 6
 -- As the item of a LIST_SEARCH request: the rows' covers are wanted with them.
 Protocol.SEARCH_WITH_COVERS = 1
+-- The lyric lines of the playing song, asked with the lyrics revision as rev,
+-- item 0 and the index of the first line wanted as offset. A row is timeMs (u32
+-- BE, 0 for every line of unsynced lyrics) and the text (u16 BE length + bytes,
+-- at most LYRIC_LINE_BYTES, empty for a pause). total is the number of lines of
+-- the whole lyric; LIST_OK with total 0 says the song has none.
+Protocol.LIST_LYRICS = 7
+Protocol.MAX_LYRIC_ROWS = 24
+Protocol.LYRIC_LINE_BYTES = 96
+Protocol.MAX_LYRIC_LINES = 400
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1
 Protocol.LIST_STALE = 2
@@ -376,9 +385,10 @@ end
 -- carries no rows. A LIST_COVERS body has rows of one byte each, the cover file
 -- number (0 for none), and its total is how many rows are still being fetched.
 -- A LIST_TRACK_ID body has no rows or one, a track id as a plain string.
+-- A LIST_LYRICS row is timeMs(u32) text(str).
 -- Returns { kind, status, rev, item, offset, total, rows }
 -- (index rows { kind, name, sub, count, art }, track rows as DecodeQueue's, cover rows
--- plain numbers), or nil
+-- plain numbers, lyric rows { timeMs, text }), or nil
 -- and a reason. Strings are returned raw, like DecodeQueue's.
 function Protocol.DecodeList(payload)
     if type(payload) ~= "table" then return nil, "not a table" end
@@ -394,7 +404,7 @@ function Protocol.DecodeList(payload)
         total = payload[8] * 256 + payload[9], rows = {},
     }
     local count = payload[10]
-    if list.kind > Protocol.LIST_SEARCH_COVERS then return nil, "bad kind" end
+    if list.kind > Protocol.LIST_LYRICS then return nil, "bad kind" end
     if list.status > Protocol.LIST_NONE then return nil, "bad status" end
     -- Rows of a search kind have the shape of their library twin.
     local covers = list.kind == Protocol.LIST_COVERS or list.kind == Protocol.LIST_SEARCH_COVERS
@@ -405,6 +415,8 @@ function Protocol.DecodeList(payload)
         maxRows = Protocol.MAX_COVER_ROWS
     elseif list.kind == Protocol.LIST_TRACK_ID then
         maxRows = 1
+    elseif list.kind == Protocol.LIST_LYRICS then
+        maxRows = Protocol.MAX_LYRIC_ROWS
     end
     if count > maxRows then return nil, "too many rows" end
     if list.status ~= Protocol.LIST_OK and count ~= 0 then return nil, "rows without ok" end
@@ -431,6 +443,13 @@ function Protocol.DecodeList(payload)
             if not id then return nil, "truncated list" end
             if not Protocol.IsTrackID(id) then return nil, "bad track id" end
             list.rows[#list.rows + 1] = id
+        elseif list.kind == Protocol.LIST_LYRICS then
+            if i + 3 > n then return nil, "truncated list" end
+            local ms = ((payload[i] * 256 + payload[i + 1]) * 256 + payload[i + 2]) * 256 + payload[i + 3]
+            i = i + 4
+            local text = str()
+            if not text then return nil, "truncated list" end
+            list.rows[#list.rows + 1] = { timeMs = ms, text = text }
         elseif index then
             local rowKind = payload[i]
             if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > lastRowKind then
