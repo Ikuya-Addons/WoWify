@@ -136,6 +136,90 @@ function Protocol.EncodeQueueEdit(op, queueRev, index, to)
     return { Protocol.CMD_QUEUE_EDIT, op, queueRev, index, to }
 end
 
+-- search = [id, op u8, item u16 BE, text str]; search-play = [id, searchRev u8,
+-- item u16 BE, track u16 BE, action u8]. str is a u16 BE length and the bytes.
+-- Ops: query (item 0, text = the query, empty text clears), artist (item = a
+-- row of the current set, no text), back (item 0, no text). Actions: play now,
+-- add to the queue. A search-play track is PLAY_FROM_TOP for the row itself.
+-- MAX_SEARCH_BYTES is the most a query may hold: the whole command (6 bytes and
+-- the text) has to fit the 64 payload bytes of one strip frame.
+Protocol.CMD_SEARCH = 0x0E
+Protocol.CMD_SEARCH_PLAY = 0x0F
+Protocol.SEARCH_OP_QUERY = 1
+Protocol.SEARCH_OP_ARTIST = 2
+Protocol.SEARCH_OP_BACK = 3
+Protocol.SEARCH_ACT_PLAY = 1
+Protocol.SEARCH_ACT_QUEUE = 2
+Protocol.MAX_SEARCH_BYTES = 58
+
+-- ClipSearchText returns s without leading and trailing whitespace and without
+-- control characters (bytes below 0x20 and 0x7F), cut to MAX_SEARCH_BYTES on a
+-- UTF-8 character boundary. Anything but a string gives "". The result is what
+-- EncodeSearch accepts when s was valid UTF-8; invalid UTF-8 is left as it is
+-- and refused there.
+function Protocol.ClipSearchText(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("[%z\1-\31\127]", ""):match("^%s*(.-)%s*$")
+    if #s <= Protocol.MAX_SEARCH_BYTES then return s end
+    local cut = Protocol.MAX_SEARCH_BYTES
+    -- Step back over continuation bytes to the start of the character that
+    -- straddles the limit, and drop it whole.
+    while cut > 0 do
+        local c = s:byte(cut + 1)
+        if c < 0x80 or c >= 0xC0 then break end
+        cut = cut - 1
+    end
+    return (s:sub(1, cut):gsub("%s+$", ""))
+end
+
+local function isWhole(v, max)
+    return type(v) == "number" and v == math.floor(v) and v >= 0 and v <= max
+end
+
+-- The high and low byte of a whole number 0..65535.
+local function split16(v)
+    return math.floor(v / 256), v % 256
+end
+
+-- EncodeSearch returns the payload bytes of a CMD_SEARCH command, or nil when
+-- the arguments break the companion's rules: op one of the three, item a whole
+-- number 0..65535 (0 for query and back), text a string of valid UTF-8 of at
+-- most MAX_SEARCH_BYTES without control characters (empty for artist and
+-- back). text nil means "".
+function Protocol.EncodeSearch(op, item, text)
+    text = text or ""
+    if type(text) ~= "string" or not isWhole(item, 65535) then return nil end
+    if #text > Protocol.MAX_SEARCH_BYTES or text:find("[%z\1-\31\127]") then return nil end
+    if not Protocol.ValidUtf8(text) then return nil end
+    if op == Protocol.SEARCH_OP_QUERY then
+        if item ~= 0 then return nil end
+    elseif op == Protocol.SEARCH_OP_ARTIST then
+        if text ~= "" then return nil end
+    elseif op == Protocol.SEARCH_OP_BACK then
+        if item ~= 0 or text ~= "" then return nil end
+    else
+        return nil
+    end
+    local ih, il = split16(item)
+    local bytes = { Protocol.CMD_SEARCH, op, ih, il, 0, #text }
+    for k = 1, #text do bytes[#bytes + 1] = text:byte(k) end
+    return bytes
+end
+
+-- EncodeSearchPlay returns the payload bytes of a CMD_SEARCH_PLAY command, or
+-- nil when the arguments break the companion's rules: searchRev 1..255, item
+-- and track whole numbers 0..65535 (track nil means PLAY_FROM_TOP), action one
+-- of the two.
+function Protocol.EncodeSearchPlay(searchRev, item, track, action)
+    if track == nil then track = Protocol.PLAY_FROM_TOP end
+    if not isWhole(searchRev, 255) or searchRev == 0 then return nil end
+    if not isWhole(item, 65535) or not isWhole(track, 65535) then return nil end
+    if action ~= Protocol.SEARCH_ACT_PLAY and action ~= Protocol.SEARCH_ACT_QUEUE then return nil end
+    local ih, il = split16(item)
+    local th, tl = split16(track)
+    return { Protocol.CMD_SEARCH_PLAY, searchRev, ih, il, th, tl, action }
+end
+
 -- EncodeCommand builds a command payload as a byte array. arg is ignored for
 -- commands that carry none.
 function Protocol.EncodeCommand(id, arg)
@@ -233,6 +317,13 @@ Protocol.LIST_COVERS = 2
 -- LIST_TRACK_ID asks for the id of one song: item is the library row, offset the
 -- song's index in it. The answer has count 0 or 1, the row a trackId str.
 Protocol.LIST_TRACK_ID = 3
+-- The search twins, asked with the search revision as rev: LIST_SEARCH is the
+-- result rows (index rows, kinds up to ROW_ARTIST), LIST_SEARCH_TRACKS the songs
+-- of one result row (track rows), LIST_SEARCH_COVERS the cover file numbers of
+-- result rows (plain numbers).
+Protocol.LIST_SEARCH = 4
+Protocol.LIST_SEARCH_TRACKS = 5
+Protocol.LIST_SEARCH_COVERS = 6
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1
 Protocol.LIST_STALE = 2
@@ -242,6 +333,10 @@ Protocol.ROW_RECENT = 1
 Protocol.ROW_LIKED = 2
 Protocol.ROW_PLAYLIST = 3
 Protocol.ROW_ALBUM = 4
+-- Search results only: a song (name = title, sub = first artist, count = length
+-- in seconds) and an artist (sub empty, count 0).
+Protocol.ROW_SONG = 5
+Protocol.ROW_ARTIST = 6
 Protocol.MAX_LIST_ROWS = 40
 -- A row's cover file is a sheet of COVER_SHEET_SIDE x COVER_SHEET_SIDE covers:
 -- library row n (0-based) is cell n % (side * side), cells counted along the
@@ -297,10 +392,14 @@ function Protocol.DecodeList(payload)
         total = payload[8] * 256 + payload[9], rows = {},
     }
     local count = payload[10]
-    if list.kind > Protocol.LIST_TRACK_ID then return nil, "bad kind" end
+    if list.kind > Protocol.LIST_SEARCH_COVERS then return nil, "bad kind" end
     if list.status > Protocol.LIST_NONE then return nil, "bad status" end
+    -- Rows of a search kind have the shape of their library twin.
+    local covers = list.kind == Protocol.LIST_COVERS or list.kind == Protocol.LIST_SEARCH_COVERS
+    local index = list.kind == Protocol.LIST_INDEX or list.kind == Protocol.LIST_SEARCH
+    local lastRowKind = list.kind == Protocol.LIST_SEARCH and Protocol.ROW_ARTIST or Protocol.ROW_ALBUM
     local maxRows = Protocol.MAX_LIST_ROWS
-    if list.kind == Protocol.LIST_COVERS then
+    if covers then
         maxRows = Protocol.MAX_COVER_ROWS
     elseif list.kind == Protocol.LIST_TRACK_ID then
         maxRows = 1
@@ -321,7 +420,7 @@ function Protocol.DecodeList(payload)
         return s
     end
     for _ = 1, count do
-        if list.kind == Protocol.LIST_COVERS then
+        if covers then
             if i > n then return nil, "truncated list" end
             list.rows[#list.rows + 1] = payload[i]
             i = i + 1
@@ -330,9 +429,9 @@ function Protocol.DecodeList(payload)
             if not id then return nil, "truncated list" end
             if not Protocol.IsTrackID(id) then return nil, "bad track id" end
             list.rows[#list.rows + 1] = id
-        elseif list.kind == Protocol.LIST_INDEX then
+        elseif index then
             local rowKind = payload[i]
-            if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > Protocol.ROW_ALBUM then
+            if not rowKind or rowKind < Protocol.ROW_RECENT or rowKind > lastRowKind then
                 return nil, "bad row kind"
             end
             i = i + 1

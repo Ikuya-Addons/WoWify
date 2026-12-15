@@ -630,7 +630,7 @@ test("DecodeList rejects trailing bytes, bad fields and rows without an ok statu
     end
     local idx, trk = golden.list.index.bytes, golden.list.tracks.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
-    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 4 end)), nil, "bad kind")
+    assertEqual(P.DecodeList(with(idx, function(b) b[1] = 7 end)), nil, "bad kind")
     local cov = golden.list.covers.bytes
     assertEqual(P.DecodeList(with(cov, function(b) b[#b + 1] = 0 end)), nil, "covers trailing byte")
     assertEqual(P.DecodeList(with(cov, function(b) b[2] = 1 end)), nil, "covers with a loading status")
@@ -639,7 +639,7 @@ test("DecodeList rejects trailing bytes, bad fields and rows without an ok statu
     assertEqual(P.DecodeList(with(idx, function(b) b[2] = 1 end)), nil, "rows with a loading status")
     assertEqual(P.DecodeList(with(idx, function(b) b[10] = 11 end)), nil, "eleven rows")
     assertEqual(P.DecodeList(with(idx, function(b) b[11] = 0 end)), nil, "row kind 0")
-    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 5 end)), nil, "row kind 5")
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 5 end)), nil, "row kind 5 in a library index")
     assertEqual(P.DecodeList(with(trk, function(b) b[13] = 0xC3 end)), nil, "invalid UTF-8")
     assertEqual(P.DecodeList("no"), nil, "not a table")
     assertEqual(P.DecodeList(with(trk, function(b) b[3] = 256 end)), nil, "byte out of range")
@@ -732,7 +732,7 @@ test("golden listen: DecodeList rejects broken track id answers", function()
     assertEqual(P.DecodeList(with(bytes, function(b) b[10] = 2 end)), nil, "two rows")
     assertEqual(P.DecodeList(with(bytes, function(b) b[#b] = 0x2d end)), nil, "bad character")
     assertEqual(P.DecodeList(with(bytes, function(b) b[12] = 21; b[#b] = nil end)), nil, "short id")
-    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 4 end)), nil, "kind 4")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 7 end)), nil, "kind 7")
 end)
 
 test("golden listen: the state vector with both tags applies", function()
@@ -828,4 +828,231 @@ test("golden queueVolume: both flags apply, absent flags clear", function()
     for i, v in ipairs(g.stateBoth) do twice[i] = v end
     for _, v in ipairs({ 0x18, 1 }) do twice[#twice + 1] = v end
     assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
+end)
+
+-- Search.
+test("golden search: constants agree with the file", function()
+    local P = FreshProtocol()
+    assertEqual(P.CMD_SEARCH, 14, "search")
+    assertEqual(P.CMD_SEARCH_PLAY, 15, "search play")
+    assertEqual(P.SEARCH_OP_QUERY, 1, "query")
+    assertEqual(P.SEARCH_OP_ARTIST, 2, "artist")
+    assertEqual(P.SEARCH_OP_BACK, 3, "back")
+    assertEqual(P.SEARCH_ACT_PLAY, 1, "play")
+    assertEqual(P.SEARCH_ACT_QUEUE, 2, "queue")
+    assertEqual(P.MAX_SEARCH_BYTES, golden.search.maxSearchBytes, "max search bytes")
+    assertEqual(P.LIST_SEARCH, 4, "search list")
+    assertEqual(P.LIST_SEARCH_TRACKS, 5, "search tracks list")
+    assertEqual(P.LIST_SEARCH_COVERS, 6, "search covers list")
+    assertEqual(P.ROW_SONG, 5, "song row")
+    assertEqual(P.ROW_ARTIST, 6, "artist row")
+    -- 1 id, 1 op, 2 item, 2 length and the text fill the 64 payload bytes of one
+    -- strip frame (72 bytes less the 7-byte header and the CRC).
+    assertEqual(6 + P.MAX_SEARCH_BYTES, 72 - P.HEADER_BYTES - 1, "the longest command fills one strip frame")
+end)
+
+test("golden search: EncodeSearch and EncodeSearchPlay agree with the file", function()
+    local P = FreshProtocol()
+    assert(#golden.search.commands >= 9, "too few search commands")
+    for _, c in ipairs(golden.search.commands) do
+        assertEqual(BytesToHex(P.EncodeSearch(c.op, c.item, c.text)), c.hex, c.name)
+    end
+    for _, c in ipairs(golden.search.playCommands) do
+        assertEqual(BytesToHex(P.EncodeSearchPlay(c.searchRev, c.item, c.track, c.action)), c.hex, c.name)
+    end
+    assertEqual(BytesToHex(P.EncodeSearchPlay(3, 5, nil, 2)), "0f030005ffff02", "nil track is from the top")
+    assertEqual(BytesToHex(P.EncodeSearch(P.SEARCH_OP_QUERY, 0, nil)), "0e0100000000", "nil text is empty")
+    assertEqual(BytesToHex(P.EncodeSearch(P.SEARCH_OP_BACK, 0)), "0e0300000000", "back")
+end)
+
+test("EncodeSearch and EncodeSearchPlay refuse what the companion rejects", function()
+    local P = FreshProtocol()
+    local Q, A, B = P.SEARCH_OP_QUERY, P.SEARCH_OP_ARTIST, P.SEARCH_OP_BACK
+    assertEqual(P.EncodeSearch(0, 0, ""), nil, "op 0")
+    assertEqual(P.EncodeSearch(4, 0, ""), nil, "op 4")
+    assertEqual(P.EncodeSearch(nil, 0, ""), nil, "no op")
+    assertEqual(P.EncodeSearch(Q, 1, "a"), nil, "query with an item")
+    assertEqual(P.EncodeSearch(Q, 0, ("a"):rep(P.MAX_SEARCH_BYTES + 1)), nil, "text one byte over")
+    assert(P.EncodeSearch(Q, 0, ("a"):rep(P.MAX_SEARCH_BYTES)), "text at the limit")
+    assertEqual(P.EncodeSearch(Q, 0, "\195"), nil, "truncated UTF-8")
+    assertEqual(P.EncodeSearch(Q, 0, "\192\128"), nil, "overlong UTF-8")
+    assertEqual(P.EncodeSearch(Q, 0, "a\nb"), nil, "line feed")
+    assertEqual(P.EncodeSearch(Q, 0, "a\0b"), nil, "NUL")
+    assertEqual(P.EncodeSearch(Q, 0, "a\127b"), nil, "DEL")
+    assertEqual(P.EncodeSearch(Q, 0, 42), nil, "number text")
+    assertEqual(P.EncodeSearch(A, 3, "x"), nil, "artist with text")
+    assertEqual(P.EncodeSearch(A, 65536, ""), nil, "item above 16 bits")
+    assertEqual(P.EncodeSearch(A, -1, ""), nil, "negative item")
+    assertEqual(P.EncodeSearch(A, 1.5, ""), nil, "fractional item")
+    assertEqual(P.EncodeSearch(A, nil, ""), nil, "nil item")
+    assertEqual(P.EncodeSearch(B, 1, ""), nil, "back with an item")
+    assertEqual(P.EncodeSearch(B, 0, "a"), nil, "back with text")
+    local S = P.SEARCH_ACT_PLAY
+    assertEqual(P.EncodeSearchPlay(0, 1, 0, S), nil, "revision 0")
+    assertEqual(P.EncodeSearchPlay(256, 1, 0, S), nil, "revision above a byte")
+    assertEqual(P.EncodeSearchPlay(nil, 1, 0, S), nil, "nil revision")
+    assertEqual(P.EncodeSearchPlay(1, 65536, 0, S), nil, "item above 16 bits")
+    assertEqual(P.EncodeSearchPlay(1, 0, 65536, S), nil, "track above 16 bits")
+    assertEqual(P.EncodeSearchPlay(1, 0, 0, 0), nil, "action 0")
+    assertEqual(P.EncodeSearchPlay(1, 0, 0, 3), nil, "action 3")
+    assertEqual(P.EncodeSearchPlay(1, 0, 0, nil), nil, "no action")
+    assertEqual(P.EncodeSearchPlay(1, 0.5, 0, S), nil, "fractional item")
+    assert(#golden.search.commandRejects >= 30, "too few reject cases")
+end)
+
+test("ClipSearchText trims, strips control characters and clips on a character boundary", function()
+    local P = FreshProtocol()
+    assertEqual(P.ClipSearchText("  dune  "), "dune", "trims")
+    assertEqual(P.ClipSearchText("\t dune \r\n"), "dune", "trims every kind of white space")
+    assertEqual(P.ClipSearchText("du\nne\0\127"), "dune", "control characters go")
+    assertEqual(P.ClipSearchText("a b"), "a b", "inner space stays")
+    assertEqual(P.ClipSearchText(""), "", "empty")
+    assertEqual(P.ClipSearchText(nil), "", "nil")
+    assertEqual(P.ClipSearchText(7), "", "number")
+    assertEqual(P.ClipSearchText({}), "", "table")
+    local at = ("a"):rep(P.MAX_SEARCH_BYTES)
+    assertEqual(P.ClipSearchText(at), at, "exactly at the limit")
+    assertEqual(P.ClipSearchText(at .. "bcd"), at, "clipped to the limit")
+    -- 57 ASCII bytes then a 3-byte character straddling the limit: dropped whole.
+    local straddle = ("a"):rep(57) .. "\229\174\135"
+    assertEqual(P.ClipSearchText(straddle), ("a"):rep(57), "a character past the limit is dropped whole")
+    local wide = ("\229\174\135"):rep(30)
+    local clipped = P.ClipSearchText(wide)
+    assertEqual(#clipped, 57, "19 whole characters")
+    assertEqual(P.ValidUtf8(clipped), true, "valid UTF-8")
+    assert(P.EncodeSearch(P.SEARCH_OP_QUERY, 0, clipped), "what is clipped can be encoded")
+    -- A clip that ends in white space is trimmed again.
+    assertEqual(P.ClipSearchText(("a"):rep(57) .. "  b"), ("a"):rep(57), "trailing space after the clip")
+end)
+
+test("golden search: the request tails and the three answers", function()
+    local P = FreshProtocol()
+    assertEqual(#golden.search.requests, 3, "one request per kind")
+    for i, r in ipairs(golden.search.requests) do
+        assertEqual(r.kind, 3 + i, "kind " .. i)
+        assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), "tail " .. i)
+    end
+    local g = golden.search.indexAnswer
+    local l, err = P.DecodeList(g.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH, "kind")
+    assertEqual(l.status, 0, "status")
+    assertEqual(l.rev, g.rev, "rev")
+    assertEqual(l.item, g.item, "item")
+    assertEqual(l.offset, g.offset, "offset")
+    assertEqual(l.total, g.total, "total")
+    assertEqual(#l.rows, #g.rows, "row count")
+    for i, want in ipairs(g.rows) do
+        assertEqual(l.rows[i].kind, want.kind, "row " .. i .. " kind")
+        assertEqual(l.rows[i].name, want.name, "row " .. i .. " name")
+        assertEqual(l.rows[i].sub, want.sub, "row " .. i .. " sub")
+        assertEqual(l.rows[i].count, want.count, "row " .. i .. " count")
+        assertEqual(l.rows[i].art, want.art, "row " .. i .. " art")
+    end
+    assertEqual(l.rows[1].kind, P.ROW_SONG, "a song row")
+    assertEqual(l.rows[3].kind, P.ROW_ARTIST, "an artist row")
+    local t = golden.search.tracksAnswer
+    l, err = P.DecodeList(t.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_TRACKS, "tracks kind")
+    assertEqual(l.item, t.item, "tracks item")
+    assertEqual(#l.rows, #t.rows, "track count")
+    for i, want in ipairs(t.rows) do
+        assertEqual(l.rows[i].title, want.title, "title " .. i)
+        assertEqual(l.rows[i].artist, want.artist, "artist " .. i)
+        assertEqual(l.rows[i].durationMs, want.durationMs, "duration " .. i)
+    end
+    local c = golden.search.coversAnswer
+    l, err = P.DecodeList(c.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_COVERS, "covers kind")
+    assertEqual(l.offset, c.offset, "covers offset")
+    assertEqual(l.total, c.total, "covers total")
+    assertEqual(#l.rows, #c.covers, "cover count")
+    for i, want in ipairs(c.covers) do assertEqual(l.rows[i], want, "cover " .. i) end
+    l, err = P.DecodeList(golden.search.noneAnswer.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH, "none kind")
+    assertEqual(l.status, P.LIST_NONE, "none status")
+    assertEqual(#l.rows, 0, "none has no rows")
+    l, err = P.DecodeList(golden.search.loadingAnswer.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_TRACKS, "loading kind")
+    assertEqual(l.status, P.LIST_LOADING, "loading status")
+end)
+
+test("DecodeList rejects broken search answers", function()
+    local P = FreshProtocol()
+    local function with(bytes, edit)
+        local b = Slice(bytes, 1, #bytes)
+        edit(b)
+        return b
+    end
+    for _, bytes in ipairs({ golden.search.indexAnswer.bytes, golden.search.tracksAnswer.bytes,
+        golden.search.coversAnswer.bytes }) do
+        for n = 0, #bytes - 1 do
+            assertEqual(P.DecodeList(Slice(bytes, 1, n)), nil, "length " .. n .. " rejected")
+        end
+        assertEqual(P.DecodeList(with(bytes, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
+        assertEqual(P.DecodeList(with(bytes, function(b) b[2] = 1 end)), nil, "rows with a loading status")
+        assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 7 end)), nil, "kind 7")
+    end
+    local idx = golden.search.indexAnswer.bytes
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 7 end)), nil, "search row kind 7")
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 0 end)), nil, "search row kind 0")
+    assertEqual(P.DecodeList(with(idx, function(b) b[10] = 41 end)), nil, "forty-one rows")
+    local cov = golden.search.coversAnswer.bytes
+    assertEqual(P.DecodeList(with(cov, function(b) b[10] = 31 end)), nil, "thirty-one covers")
+end)
+
+test("golden search: the state vectors apply, absent tags clear", function()
+    local ns = FreshIngest()
+    local g = golden.search
+    assertEqual(ns.State.Get().canSearch, nil, "starts unset")
+    local ok, reason = ns.Link.Ingest.Apply(g.stateBoth)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canSearch, true, "canSearch")
+    assertEqual(ns.State.Get().searchRev, g.searchRev, "searchRev")
+    assertEqual(ns.State.Get().queueRev, 5, "queueRev is unaffected")
+    ok, reason = ns.Link.Ingest.Apply(golden.state.bytes)
+    assertEqual(ok, true, "plain applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canSearch, false, "canSearch cleared")
+    assertEqual(ns.State.Get().searchRev, 0, "searchRev cleared to 0")
+    ok, reason = ns.Link.Ingest.Apply(g.stateCanSearchOnly)
+    assertEqual(ok, true, "canSearch alone applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canSearch, true, "canSearch alone")
+    assertEqual(ns.State.Get().searchRev, 0, "no revision")
+    ok, reason = ns.Link.Ingest.Apply(g.stateRevOnly)
+    assertEqual(ok, true, "searchRev alone applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().canSearch, false, "canSearch absent")
+    assertEqual(ns.State.Get().searchRev, 255, "searchRev 255")
+    local twice = {}
+    for i, v in ipairs(g.stateBoth) do twice[i] = v end
+    for _, v in ipairs({ 0x1A, 1 }) do twice[#twice + 1] = v end
+    assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
+end)
+
+test("a search answer goes to the search module, never to the library", function()
+    local ns = FreshIngest()
+    local libraryGot, searchGot
+    ns.Link.Library = { Apply = function() libraryGot = true return true end }
+    local ok, reason = ns.Link.Ingest.ApplyList(golden.search.indexAnswer.bytes)
+    assertEqual(ok, false, "dropped while there is no search module")
+    assertEqual(type(reason), "string", "with a reason")
+    ns.Link.Search = { Apply = function(list) searchGot = list return true end }
+    for _, bytes in ipairs({ golden.search.indexAnswer.bytes, golden.search.tracksAnswer.bytes,
+        golden.search.coversAnswer.bytes }) do
+        searchGot = nil
+        assertEqual(ns.Link.Ingest.ApplyList(bytes), true, "applied")
+        assert(searchGot, "the search module got it")
+    end
+    assertEqual(searchGot.kind, ns.Link.Protocol.LIST_SEARCH_COVERS, "the last was the covers answer")
+    assertEqual(searchGot.rows[3], 17, "cover numbers stay plain")
+    ns.Link.Search.Apply = function(list) searchGot = list return true end
+    ns.Link.Ingest.ApplyList(golden.search.indexAnswer.bytes)
+    assertEqual(searchGot.rows[1].name, "Moonwell Static", "index rows are display-safe")
+    assertEqual(searchGot.rows[1].kind, ns.Link.Protocol.ROW_SONG, "row kind kept")
+    assertEqual(libraryGot, nil, "the library was never handed a search answer")
+    ns.Link.Ingest.ApplyList(golden.list.index.bytes)
+    assertEqual(libraryGot, true, "a library answer still reaches the library")
 end)
