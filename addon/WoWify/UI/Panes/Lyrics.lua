@@ -287,7 +287,7 @@ function Lyrics.Create(parent)
 
         local synced = state.lyricsSynced ~= false
         -- The wheel is taken only where it scrolls (unsynced lyrics); elsewhere
-        -- it passes on to the player window, which uses it for the volume.
+        -- it passes on to whatever is behind the pane.
         frame:EnableMouseWheel(not synced)
 
         -- A new song starts at the top.

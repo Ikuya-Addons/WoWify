@@ -1157,13 +1157,13 @@ local function RenderSnapshot(snapshot)
         volumeBar:SetProgress(0)
         volumePercentLabel:SetText(ns.L.WOWIFY_UI_VOLUME_PLACEHOLDER)
     end
-    -- The wheel is taken only while it can do something, so the camera zoom
-    -- still works over a player whose volume is out of reach (and over the
-    -- compact bar, which shows no volume).
+    -- The volume row takes the wheel only while it can do something, so the
+    -- camera zoom still works there when the volume is out of reach (the
+    -- compact bar shows no volume row at all).
     local wantWheel = volume.enabled and currentLayout ~= "compact"
     if wantWheel ~= wheelOn then
         wheelOn = wantWheel
-        panel:EnableMouseWheel(wantWheel)
+        volumeRow:EnableMouseWheel(wantWheel)
     end
 end
 
@@ -1717,12 +1717,12 @@ local function EnsureBuilt()
     -- EVERY layout/theme as of this fix, which is a real on-frame close path
     -- without adding a second visible control that would only exist for two
     -- of three themes.
-    -- The wheel over the player's own surface steps the volume. A child with a
-    -- wheel handler of its own (the queue list's scroll box) keeps its wheel; one
-    -- without passes it down to the frame behind it (UIHANDLER_OnMouseWheel:
-    -- "the event is passed on to underlying frames"). Taken only while the
-    -- volume can be set: see RenderSnapshot.
-    panel:SetScript("OnMouseWheel", function(_, delta)
+    -- The wheel over the volume row steps the volume; anywhere else on the
+    -- window it is left to the game (camera zoom) or to a list's own
+    -- scrolling. The row's children have no wheel handler, so the wheel over
+    -- the label, the bar or the percentage reaches the row. Taken only while
+    -- the volume can be set: see RenderSnapshot.
+    volumeRow:SetScript("OnMouseWheel", function(_, delta)
         Player.NudgeVolume(delta)
     end)
 
