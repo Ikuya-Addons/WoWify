@@ -258,9 +258,9 @@ function Lyrics.Create(parent)
         local placeholderTheme = ns.Themes.Current()
         ns.Themes.SetFont(fs, placeholderTheme, placeholderTheme.fontSizeSmall, "")
         fs:SetJustifyH("CENTER")
-        fs:SetJustifyV("MIDDLE")
         -- A line longer than the pane is wide wraps; Render gives the slot its
-        -- width, measures it and places it.
+        -- width, measures it and places it. A slot never gets a height of its
+        -- own: a height left from a short line would cut the next, longer one.
         fs:SetWordWrap(true)
         fs:Hide()
         frame.Slots[i] = fs
@@ -364,7 +364,7 @@ function Lyrics.Create(parent)
         end
 
         -- Each candidate gets its text, font and width, then says how tall it is.
-        local heights = {}
+        local heights, textHeights = {}, {}
         for slot = 1, VISIBLE_SLOTS do
             local lineIndex = first - 1 + slot
             local fs = frame.Slots[slot]
@@ -382,8 +382,9 @@ function Lyrics.Create(parent)
                     fs:SetWidth(width)
                 end
                 fs:SetText(Lyrics.SlotText(line.text, isCurrent, ns.L.WOWIFY_PANE_LYRICS_PAUSE))
-                local textHeight = fs.GetStringHeight and fs:GetStringHeight() or 0
-                heights[slot] = math.max(LINE_HEIGHT, math.ceil(textHeight) + LINE_PADDING)
+                local textHeight = math.ceil(fs.GetStringHeight and fs:GetStringHeight() or 0)
+                textHeights[slot] = textHeight
+                heights[slot] = math.max(LINE_HEIGHT, textHeight + LINE_PADDING)
             end
         end
 
@@ -409,8 +410,8 @@ function Lyrics.Create(parent)
             else
                 local height = heights[slot]
                 fs:ClearAllPoints()
-                fs:SetPoint("TOP", frame, "TOP", 0, -y)
-                fs:SetHeight(height)
+                -- The text sits in the middle of its row.
+                fs:SetPoint("TOP", frame, "TOP", 0, -(y + math.floor((height - textHeights[slot]) / 2)))
                 fs:Show()
                 button:ClearAllPoints()
                 button:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -y)
