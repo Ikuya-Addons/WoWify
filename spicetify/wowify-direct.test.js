@@ -493,3 +493,74 @@ async function until(cond, tries) {
     }
   });
 }
+
+// ---- The loader: saved queries in scripts the page has not loaded yet ----
+
+function fakeLoader(parts, names) {
+  return { m: parts, u: function (id) { return (names[id] || id) + ".js"; }, p: "/" };
+}
+
+test("takeLoader gets the loader from the list it answers on, and null when there is none", () => {
+  const loader = fakeLoader({}, {});
+  const page = { rspackChunk: { push: function (entry) { entry[2](loader); } } };
+  assert.strictEqual(d.takeLoader(page), loader);
+  assert.strictEqual(d.takeLoader({}), null);
+  assert.strictEqual(d.takeLoader({ rspackChunk: [] }), null, "a plain list never answers");
+  assert.strictEqual(d.takeLoader({ rspackChunk: { push: function () { throw new Error("no"); } } }), null);
+  assert.strictEqual(d.takeLoader({ rspackChunk: { push: function (entry) { entry[2]({}); } } }), null, "not a loader");
+});
+
+test("lazyFiles names the scripts asked for together with the artist screen, and no others", () => {
+  const names = { 7161: "xpui-routes-artist", 4406: "xpui-routes-search", 2940: "xpui-routes-desktop-settings" };
+  const nameOf = function (id) { return (names[id] || id) + ".js"; };
+  const text = 'x=()=>Promise.all([a.e(6402),a.e(368),a.e(9738),a.e(4942),a.e(2009),a.e(8022),a.e(5433),a.e(1942),a.e(6590),a.e(7555),a.e(7161)]).then(a.bind(a,1));' +
+    "y=()=>a.e(2940).then(a.bind(a,2));" + "                                   " +
+    "z=()=>Promise.all([81,4406].map(a.e,a)).then(a.bind(a,3));q=()=>Promise.all([a.e(11),a.e(12)])";
+  const got = d.lazyFiles(text, nameOf);
+  assert.ok(got.indexOf("7555.js") >= 0 && got.indexOf("xpui-routes-artist.js") >= 0 && got.indexOf("6402.js") >= 0);
+  assert.ok(got.indexOf("81.js") >= 0 && got.indexOf("xpui-routes-search.js") >= 0);
+  assert.strictEqual(got.indexOf("xpui-routes-desktop-settings.js"), -1);
+  assert.strictEqual(got.indexOf("11.js"), -1);
+  assert.deepStrictEqual(d.lazyFiles("nothing here", nameOf), []);
+  assert.deepStrictEqual(d.lazyFiles("a.e(7161)", function () { throw new Error("no names"); }), []);
+});
+
+test("readLoader finds a saved query in a part already loaded and lists the artist screen's scripts", async () => {
+  const hash = "c".repeat(64);
+  let pauses = 0;
+  const parts = {
+    1: function () { return ["getAlbum", "query", "HASH"]; },
+    2: function (a) { return Promise.all([a.e(7555), a.e(7161)]); },
+    3: "not a function",
+  };
+  parts[1].toString = undefined; // the text is read from the function itself, not from what it says it is
+  const real = Function.prototype.toString;
+  const texts = new Map([[parts[1], '("getAlbum","query","' + hash + '")'], [parts[2], "Promise.all([a.e(7555),a.e(7161)])"]]);
+  Function.prototype.toString = function () { return texts.has(this) ? texts.get(this) : real.call(this); };
+  let into, files;
+  try {
+    into = {};
+    files = await d.readLoader(fakeLoader(parts, { 7161: "xpui-routes-artist" }), ["getAlbum", "queryArtistOverview"], into, function () { pauses++; return Promise.resolve(); });
+  } finally { Function.prototype.toString = real; }
+  assert.deepStrictEqual(into.getAlbum, { name: "getAlbum", operation: "query", sha256Hash: hash, value: null });
+  assert.deepStrictEqual(files.sort(), ["7555.js", "xpui-routes-artist.js"]);
+  assert.strictEqual(pauses, 0, "three parts are one slice");
+  assert.deepStrictEqual(await d.readLoader(null, ["getAlbum"], {}, function () { return Promise.resolve(); }), []);
+});
+
+test("readLoader stops as soon as every name is found", async () => {
+  const hash = "d".repeat(64);
+  let read = 0;
+  const real = Function.prototype.toString;
+  const parts = {};
+  for (let i = 0; i < 600; i++) parts[i] = function () {};
+  Function.prototype.toString = function () {
+    if (Object.values(parts).indexOf(this) < 0) return real.call(this);
+    read++;
+    return read === 3 ? '("getAlbum","query","' + hash + '")' : "x";
+  };
+  try {
+    await d.readLoader(fakeLoader(parts, {}), ["getAlbum"], {}, function () { return Promise.resolve(); });
+  } finally { Function.prototype.toString = real; }
+  assert.strictEqual(read, 3);
+});
