@@ -2050,6 +2050,21 @@ test("nothing is asked for lyrics while the pane is hidden or lyrics are off", f
     ns.Link.Session.Stop()
 end)
 
+test("stopping the link forgets the lyrics, so the same revision is fetched again afterwards", function()
+    local ns = LyricsSession(true)
+    ListCompanion(ns, 5, 2, LyricsAnswerer(ns, 6, 6), nil, 6)
+    assertEqual(#ns.State.Get().lyrics, 6, "precondition: lines held")
+    ns.Link.Session.Stop()
+    local s = ns.State.Get()
+    assertEqual(s.lyrics, nil, "lines gone")
+    assertEqual(s.lyricsHeldRev, nil, "held revision gone")
+    -- The same revision, announced again, is not taken for already fetched.
+    ns.State.Set({ connected = true, lyricsRev = 6 })
+    local req = ns.Link.Lyrics.NextRequest(GetTime(), ns.State.Get(), true, false)
+    assertEqual(req ~= nil and req.kind, 7, "asked again")
+    assertEqual(req.offset, 0, "from the top")
+end)
+
 test("losing the companion forgets the lyrics", function()
     local ns = LyricsSession(true)
     ListCompanion(ns, 5, 2, LyricsAnswerer(ns, 6, 6), nil, 6)

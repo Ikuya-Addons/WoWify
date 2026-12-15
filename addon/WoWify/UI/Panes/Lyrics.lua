@@ -226,9 +226,15 @@ function Lyrics.Create(parent)
         button:SetPoint("LEFT", frame, "LEFT", 0, 0)
         button:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
         button:RegisterForClicks("LeftButtonUp")
-        button:EnableMouseWheel(true)
         button:SetScript("OnMouseWheel", function(_, delta)
             if onWheel then onWheel(delta) end
+        end)
+        -- A line takes the mouse, so the player window's right-click menu is
+        -- opened from here.
+        button:SetScript("OnMouseUp", function(_, mouseButton)
+            if mouseButton == "RightButton" and ns.Player and ns.Player.ToggleQuickMenu then
+                ns.Player.ToggleQuickMenu()
+            end
         end)
         button:SetScript("OnClick", function()
             local state = ns.State.Get()
@@ -274,11 +280,15 @@ function Lyrics.Create(parent)
             end
             frame.Empty:SetText(ns.L[emptyKey])
             frame.Empty:Show()
+            frame:EnableMouseWheel(false)
             return
         end
         frame.Empty:Hide()
 
         local synced = state.lyricsSynced ~= false
+        -- The wheel is taken only where it scrolls (unsynced lyrics); elsewhere
+        -- it passes on to the player window, which uses it for the volume.
+        frame:EnableMouseWheel(not synced)
 
         -- A new song starts at the top.
         local key = tostring(state.lyricsHeldRev) .. "\n" .. tostring(state.title)
@@ -309,6 +319,7 @@ function Lyrics.Create(parent)
                 fs:Show()
                 button.lineIndex = lineIndex
                 button:EnableMouse(synced)
+                button:EnableMouseWheel(not synced)
                 button:Show()
 
                 if isCurrent then
@@ -331,7 +342,6 @@ function Lyrics.Create(parent)
         scroll = Lyrics.ClampScroll(scroll + (delta > 0 and -1 or 1), count, VISIBLE_SLOTS)
         Render()
     end
-    frame:EnableMouseWheel(true)
     frame:SetScript("OnMouseWheel", function(_, delta) onWheel(delta) end)
 
     local Aim

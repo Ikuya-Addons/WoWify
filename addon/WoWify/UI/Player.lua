@@ -1848,6 +1848,14 @@ function Player.IsLyricsTabVisible()
         and tabStrip ~= nil and tabStrip:GetActiveTab() == "lyrics" and not tabStrip:IsCollapsed()
 end
 
+-- Opens or closes the window's right-click menu, for a child that takes the
+-- mouse itself.
+function Player.ToggleQuickMenu()
+    if panel and ns.QuickMenu then
+        ns.QuickMenu.Toggle(panel)
+    end
+end
+
 -- Seeks the song to `seconds` by the path the seek bar uses (Listen Along
 -- locks and the source's canSeek included). Returns false when seeking is not
 -- possible now.

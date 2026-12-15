@@ -904,6 +904,9 @@ function Session.Stop()
     running = false
     for _, fn in ipairs(unsubs) do fn() end
     unsubs = {}
+    -- What the lyrics module holds belongs to this run of the link: kept, the
+    -- same revision announced after a restart would look already fetched.
+    if ns.Link.Lyrics then ns.Link.Lyrics.Reset() end
     -- The driver frame is kept and reused: a frame can never be destroyed or
     -- garbage-collected, so creating one per Start would leak one per demo
     -- toggle. Hiding it is what stops OnUpdate ("blocked by hiding a frame or
