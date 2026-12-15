@@ -17,6 +17,7 @@ Fixture.lua
 Link\Protocol.lua
 Link\Library.lua
 Link\Search.lua
+Link\Lyrics.lua
 Link\Probe.lua
 Link\Reader.lua
 Link\Ingest.lua
