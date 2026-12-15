@@ -620,3 +620,29 @@ test("ClampScroll stays between 0 and what leaves the last line in the last slot
     assertEqual(Lyrics.ClampScroll(4, 3, 5), 0, "short lyrics do not scroll")
     assertEqual(Lyrics.ClampScroll(nil, 20, 5), 0)
 end)
+
+-- ============================================================================
+-- ns.Tabs.FitPadding
+-- ============================================================================
+
+local function FreshTabs()
+    local ns = {}
+    local chunk = assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Tabs.lua"))
+    chunk("WoWify", ns)
+    return ns.Tabs
+end
+
+test("tabs keep their full padding when the row has room or its width is not known", function()
+    local Tabs = FreshTabs()
+    assertEqual(Tabs.FitPadding(400, 190, 5), 10, "room to spare")
+    assertEqual(Tabs.FitPadding(0, 190, 5), 10, "not laid out yet")
+    assertEqual(Tabs.FitPadding(nil, 190, 5), 10, "no width")
+end)
+
+test("tabs share a narrow row, and never go below the least padding", function()
+    local Tabs = FreshTabs()
+    local pad = Tabs.FitPadding(272, 190, 5)
+    assertEqual(pad, 7, "squeezed")
+    assertEqual(190 + 5 * 2 * pad + 4 * 2 <= 272, true, "the tabs fit the row")
+    assertEqual(Tabs.FitPadding(150, 190, 5), 2, "the least padding")
+end)

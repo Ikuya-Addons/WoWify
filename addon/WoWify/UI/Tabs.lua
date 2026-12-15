@@ -43,6 +43,7 @@ local TAB_HEIGHT = 20
 Tabs.ROW_HEIGHT = TAB_HEIGHT
 local TAB_GAP = 2
 local TAB_PAD_X = 10
+local TAB_PAD_X_MIN = 2 -- the least side padding when the tabs are squeezed to fit
 local UNDERLINE_HEIGHT = 1
 local ACTIVE_MASK_HEIGHT = 2 -- one px of slack over the underline so it is fully covered.
 local BORDER_THICKNESS = 1
@@ -94,11 +95,11 @@ end
 -- give fontSizeSmall a different value than the one the button was sized
 -- under -- today's three presets happen to share one value, but nothing
 -- guarantees that stays true).
-local function ApplyButtonStyle(theme, button, isActive, isLit)
+local function ApplyButtonStyle(theme, button, isActive, isLit, padX)
     local color = (isActive or isLit) and theme.textAccent or theme.textMuted
     ns.Themes.SetFont(button.Label, theme, theme.fontSizeSmall, "")
     button.Label:SetTextColor(color.r, color.g, color.b, color.a)
-    button:SetWidth(button.Label:GetStringWidth() + TAB_PAD_X * 2)
+    button:SetWidth(button.Label:GetStringWidth() + (padX or TAB_PAD_X) * 2)
 
     button.Border.Top:SetShown(isActive)
     button.Border.Left:SetShown(isActive)
@@ -109,6 +110,21 @@ local function ApplyButtonStyle(theme, button, isActive, isLit)
         button.Border.Left:SetColorTexture(borderColor.r, borderColor.g, borderColor.b, borderColor.a)
         button.Border.Right:SetColorTexture(borderColor.r, borderColor.g, borderColor.b, borderColor.a)
     end
+end
+
+-- ns.Tabs.FitPadding(rowWidth, textWidth, count) -> side padding per tab
+--
+-- The padding each of `count` tabs gets on either side of its label so that
+-- they fit a row `rowWidth` wide, their labels taking `textWidth` in all: the
+-- full padding when there is room (or the row's width is not known yet),
+-- less when there is not, never below the minimum. Pure.
+function Tabs.FitPadding(rowWidth, textWidth, count)
+    if not rowWidth or rowWidth <= 0 or not count or count <= 0 then
+        return TAB_PAD_X
+    end
+    local room = rowWidth - (textWidth or 0) - TAB_GAP * (count - 1)
+    local padX = math.floor(room / (2 * count))
+    return math.max(TAB_PAD_X_MIN, math.min(TAB_PAD_X, padX))
 end
 
 -- ns.Tabs.Create(parent, specs) -> tabStrip
@@ -197,6 +213,21 @@ function Tabs.Create(parent, specs)
         for _, spec in ipairs(specs) do
             ApplyButtonStyle(theme, buttons[spec.id], spec.id == activeId and not collapsed,
                 spec.isLit ~= nil and spec.isLit() == true)
+        end
+
+        -- A theme with a thick border leaves a narrower row: when the tabs do
+        -- not fit it at full padding, they share what room there is.
+        local rowWidth = strip.TabRow:GetWidth() or 0
+        local textWidth = 0
+        for _, spec in ipairs(specs) do
+            textWidth = textWidth + (buttons[spec.id].Label:GetStringWidth() or 0)
+        end
+        local padX = Tabs.FitPadding(rowWidth, textWidth, #specs)
+        if padX ~= TAB_PAD_X then
+            for _, spec in ipairs(specs) do
+                local button = buttons[spec.id]
+                button:SetWidth((button.Label:GetStringWidth() or 0) + padX * 2)
+            end
         end
     end
 
@@ -293,6 +324,11 @@ function Tabs.Create(parent, specs)
     -- it once inside EnsureBuilt while the whole player window is still
     -- hidden.
     ns.Widgets.AttachThemeAutoRestyle(strip, ApplyStyle)
+    -- The row's width is known only once it is laid out, and changes with the
+    -- theme's border: fit the tabs again whenever it does.
+    strip.TabRow:SetScript("OnSizeChanged", function()
+        ApplyStyle(ns.Themes.Current())
+    end)
 
     if specs[1] then
         strip:SelectTab(specs[1].id)
