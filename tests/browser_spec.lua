@@ -20,6 +20,17 @@ local function FreshBrowser()
     return ns.Browser, ns
 end
 
+test("DetailMeta says what an opened list is, whose it is and how many songs it holds", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_ALBUM, sub = "Deep Anvil", total = 12 }),
+        "Album - Deep Anvil - 12 songs")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "", total = 1 }), "Playlist - 1 song")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "Someone", total = 0 }), "Playlist - Someone")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_LIKED, sub = "x", total = 300 }), "300 songs", "Liked Songs")
+    assertEqual(Browser.DetailMeta(nil), "")
+end)
+
 -- ============================================================================
 -- Browser.Side
 -- ============================================================================

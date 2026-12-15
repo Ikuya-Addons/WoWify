@@ -163,7 +163,7 @@ end
 -- The window
 -- ============================================================================
 
-local window, body, windowHeader, list, inputRow, box, clearButton, hint
+local window, body, windowHeader, list, inputRow, box, clearButton, searchButton, hint
 local notice -- { layer, bg, text }
 local side, edge = "RIGHT", "TOP"
 local typingSeq, noticeSeq, actionSeq = 0, 0, 0
@@ -437,7 +437,7 @@ local function BuildHeaderStrip(strip)
     })
     strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
     strip.Play = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = ns.L.WOWIFY_SEARCH_PLAY },
+        icon = { texture = "Interface/AddOns/WoWify/media/play" },
         tooltip = ns.L.WOWIFY_SEARCH_PLAY_TIP,
         onClick = function()
             local open = ns.State.Get().search and ns.State.Get().search.open
@@ -445,7 +445,6 @@ local function BuildHeaderStrip(strip)
         end,
     })
     local m = Metrics()
-    strip.Play:SetWidth(ns.Browser.PlayButtonWidth(0)) -- sized from its text in UpdateHeaderStrip
     strip.Play:SetPoint("RIGHT", strip, "RIGHT", -m.scrollbarGutter, 0)
     strip.Name = ns.Widgets.CreateLabel(strip, "body")
     strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", m.stripGap, 0)
@@ -454,7 +453,6 @@ local function BuildHeaderStrip(strip)
 end
 
 local function UpdateHeaderStrip(strip)
-    ns.Browser.FitButton(strip.Play, ns.L.WOWIFY_SEARCH_PLAY)
     local view = CurrentView()
     -- Only an opened list has songs to start from the top.
     strip.Play:SetShown(view.mode == "detail")
@@ -513,6 +511,7 @@ local function ApplyEnabled()
     local can = ns.State.Get().canSearch == true
     box:EnableMouse(can)
     PaintBoxText(ns.Themes.Current())
+    searchButton:SetButtonEnabled(can, ns.L.WOWIFY_SEARCH_NO_EXTENSION)
     if not can then box:ClearFocus() end
 end
 
@@ -545,8 +544,22 @@ local function BuildInput()
             Submit("")
         end,
     })
+    -- The same as Enter in the box, for the mouse.
+    searchButton = ns.Widgets.CreateIconButton(inputRow, {
+        -- The magnifying glass of the game's own search boxes.
+        -- UNVERIFIED: that this stock texture is in this client; if it is
+        -- not, the button is blank and still works.
+        icon = { texture = "Interface/Common/UI-Searchbox-Icon" },
+        tooltip = ns.L.WOWIFY_SEARCH_GO_TIP,
+        onClick = function()
+            Submit(box:GetText())
+            box:ClearFocus()
+        end,
+    })
+    searchButton:SetSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
+    searchButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
     clearButton:SetSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
-    clearButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
+    clearButton:SetPoint("RIGHT", searchButton, "LEFT", -Metrics().stripGap, 0)
 
     box = CreateFrame("EditBox", nil, inputRow)
     box:SetHeight(CONTROL_HEIGHT)

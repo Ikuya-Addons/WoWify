@@ -43,6 +43,17 @@ local PLAY_BUTTON_MIN_WIDTH = 52
 local PLAY_BUTTON_PADDING = 12 -- on each side of the Play text
 local SCROLLBAR_GUTTER = 18 -- matches the list pane, so Play clears the scroll bar
 local HEADER_STRIP_GAP = 6
+-- The head of an opened playlist or album: its cover, with its name, what it
+-- is and a round of buttons beside it.
+local DETAIL_HEADER_HEIGHT = 76
+local DETAIL_COVER_SIZE = 64
+local DETAIL_TEXT_GAP = 10 -- between the cover and the texts beside it
+local DETAIL_NAME_HEIGHT = 18
+local DETAIL_META_HEIGHT = 14
+local DETAIL_PLAY_SIZE = 28
+local DETAIL_BACK_SIZE = 22
+local DETAIL_META_SEPARATOR = " - "
+local PLAY_ICON = "Interface/AddOns/WoWify/media/play"
 
 -- ============================================================================
 -- Pure helpers (headlessly tested -- tests/browser_spec.lua)
@@ -161,6 +172,30 @@ local function IndexRowDetail(data)
         return data.sub
     end
     return ""
+end
+
+-- Browser.DetailMeta(open) -> the line under an opened list's name: what it
+-- is, whose it is (an album's artist, a playlist's owner) and how many songs
+-- it holds, each left out when not known. Liked Songs is named by its title
+-- alone. Pure.
+function Browser.DetailMeta(open)
+    if type(open) ~= "table" then
+        return ""
+    end
+    local P = ns.Link.Protocol
+    local parts = {}
+    if open.kind == P.ROW_ALBUM then
+        parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM
+    elseif open.kind == P.ROW_PLAYLIST then
+        parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST
+    end
+    if open.kind ~= P.ROW_LIKED and type(open.sub) == "string" and open.sub ~= "" then
+        parts[#parts + 1] = open.sub
+    end
+    if (tonumber(open.total) or 0) > 0 then
+        parts[#parts + 1] = Browser.FormatTrackCount(open.total)
+    end
+    return table.concat(parts, DETAIL_META_SEPARATOR)
 end
 
 local function HeadingText(kind)
@@ -659,9 +694,17 @@ local function BuildHeaderStrip(strip)
         tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_BACK_TIP,
         onClick = function() ns.Link.Library.Back() end,
     })
-    strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
+    strip.Back:SetSize(DETAIL_BACK_SIZE, DETAIL_BACK_SIZE)
+    strip.Back:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -SCROLLBAR_GUTTER, 0)
+
+    strip.Cover = strip:CreateTexture(nil, "ARTWORK")
+    strip.Cover:SetSize(DETAIL_COVER_SIZE, DETAIL_COVER_SIZE)
+    strip.Cover:SetPoint("TOPLEFT", strip, "TOPLEFT", ROW_PADDING, 0)
+    strip.Cover:Hide()
+
     strip.Play = ns.Widgets.CreateIconButton(strip, {
-        icon = { glyph = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY },
+        size = DETAIL_PLAY_SIZE,
+        icon = { texture = PLAY_ICON },
         tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP,
         onClick = function()
             local open = ns.State.Get().openList
@@ -670,12 +713,51 @@ local function BuildHeaderStrip(strip)
             end
         end,
     })
-    strip.Play:SetWidth(Browser.PlayButtonWidth(0)) -- sized from its text in UpdateHeaderStrip
-    strip.Play:SetPoint("RIGHT", strip, "RIGHT", -SCROLLBAR_GUTTER, 0)
-    strip.Name = ns.Widgets.CreateLabel(strip, "body")
-    strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", HEADER_STRIP_GAP, 0)
-    strip.Name:SetPoint("RIGHT", strip.Play, "LEFT", -HEADER_STRIP_GAP, 0)
-    strip.Name:SetHeight(HEADER_STRIP_HEIGHT)
+    -- Beside the cover, from its top: the name, the line about the list, and
+    -- level with the cover's bottom the Play button.
+    local textLeft = ROW_PADDING + DETAIL_COVER_SIZE + DETAIL_TEXT_GAP
+    strip.Name = ns.Widgets.CreateLabel(strip, "title")
+    strip.Name:SetPoint("TOPLEFT", strip, "TOPLEFT", textLeft, 0)
+    strip.Name:SetPoint("TOPRIGHT", strip.Back, "TOPLEFT", -HEADER_STRIP_GAP, 0)
+    strip.Name:SetHeight(DETAIL_NAME_HEIGHT)
+    strip.Meta = ns.Widgets.CreateLabel(strip, "muted")
+    strip.Meta:SetPoint("TOPLEFT", strip.Name, "BOTTOMLEFT", 0, -ROW_LINE_GAP)
+    strip.Meta:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -SCROLLBAR_GUTTER, -(DETAIL_NAME_HEIGHT + ROW_LINE_GAP))
+    strip.Meta:SetHeight(DETAIL_META_HEIGHT)
+    strip.Play:SetPoint("BOTTOMLEFT", strip, "TOPLEFT", textLeft, -DETAIL_COVER_SIZE)
+end
+
+-- The opened list's cover: its cell of the library's cover sheet, the heart
+-- for Liked Songs, or nothing when it has none.
+local function UpdateDetailCover(strip, open)
+    local state = ns.State.Get()
+    local P = ns.Link.Protocol
+    local cover = strip.Cover
+    local row = open and state.library and state.library.rows and state.library.rows[open.item + 1]
+    if open and open.kind == P.ROW_LIKED then
+        local side = math.floor(DETAIL_COVER_SIZE * 0.6)
+        local inset = (DETAIL_COVER_SIZE - side) / 2
+        local tint = ns.Themes.Current().buttonIcon
+        cover:SetSize(side, side)
+        cover:SetPoint("TOPLEFT", strip, "TOPLEFT", ROW_PADDING + inset, -inset)
+        cover:SetTexture(HEART_ICON)
+        cover:SetTexCoord(0, 1, 0, 1)
+        cover:SetVertexColor(tint.r, tint.g, tint.b, tint.a or 1)
+        cover:Show()
+        return
+    end
+    local path = row and ns.Player.ArtFilePath(row.art)
+    if not path then
+        cover:SetTexture(nil)
+        cover:Hide()
+        return
+    end
+    cover:SetSize(DETAIL_COVER_SIZE, DETAIL_COVER_SIZE)
+    cover:SetPoint("TOPLEFT", strip, "TOPLEFT", ROW_PADDING, 0)
+    cover:SetTexture(path)
+    cover:SetTexCoord(Browser.CoverCell(open.item, P.COVER_SHEET_SIDE))
+    cover:SetVertexColor(1, 1, 1, 1)
+    cover:Show()
 end
 
 -- Sizes the Play button from its text. Measured again only when the text or
@@ -695,14 +777,15 @@ function Browser.FitButton(button, text)
     button:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
 end
 
-local function FitPlayButton(strip)
-    Browser.FitButton(strip.Play, ns.L.WOWIFY_PANE_PLAYLISTS_PLAY)
-end
-
 local function UpdateHeaderStrip(strip)
-    FitPlayButton(strip)
     strip.Play:SetShown(Browser.ShowPlayButton(pick ~= nil))
     local open = ns.State.Get().openList
+    UpdateDetailCover(strip, open)
+    local meta = Browser.DetailMeta(open)
+    if strip.shownMeta ~= meta then
+        strip.shownMeta = meta
+        strip.Meta:SetTextTruncated(meta)
+    end
     local name = open and open.name or ""
     -- Cut to the label's width, with the full name in its tooltip. The width is
     -- part of the key (a theme change moves it); an unknown width shows the
@@ -1248,7 +1331,7 @@ local function EnsureBuilt()
         getEmptyText = GetEmptyText,
         emptyText = ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY,
         header = {
-            height = HEADER_STRIP_HEIGHT,
+            height = DETAIL_HEADER_HEIGHT,
             build = BuildHeaderStrip,
             update = UpdateHeaderStrip,
             isShown = DetailShown,
