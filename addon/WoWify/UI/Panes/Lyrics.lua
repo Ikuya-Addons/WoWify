@@ -12,14 +12,18 @@
 -- never later than MAX_WAKE (so drift and seeks are caught). The timer exists
 -- ONLY while this pane is visible, lyrics are enabled, the link is connected
 -- and the track is playing; there is no OnUpdate. Clicking a line seeks the
--- song to that line by the seek bar's own path (ns.Player.SeekTo).
+-- song to that line by the seek bar's own path (ns.Player.SeekTo). The mouse
+-- wheel looks through the lines without touching the song: the view then stays
+-- where it was scrolled to (the highlight still moves on) until the follow
+-- button in the pane's corner, a click on a line, scrolling back onto the
+-- current line or a new song returns it to following.
 --
 -- UNSYNCED lyrics (lyricsSynced == false: every time is 0) are a plain list in
 -- the muted style, scrolled with the mouse wheel over the pane, one line per
 -- notch, starting at the top for each song. No highlight, no timer.
 --
 -- The decisions are kept in pure functions (LineAt, NextWake, WakeDelay,
--- FirstVisible, ClampScroll, Fit, SlotText, EmptyMessageKey, ShouldTick), tested
+-- FirstVisible, ClampScroll, Fit, Browse, SlotText, EmptyMessageKey, ShouldTick), tested
 -- headlessly in tests/panes_spec.lua; the frames are checked in the simulator.
 --
 -- A non-empty string in State.lyrics is accepted and normalized to one line at
@@ -174,6 +178,26 @@ function Lyrics.Fit(heights, anchor, available, downFirst)
     return from, to, total
 end
 
+-- ns.Panes.Lyrics.Browse(browse, currentIndex, delta, count) -> index | nil
+--
+-- Pure: the line synced lyrics are scrolled to after one wheel notch (`delta`
+-- above 0 is up, towards line 1). `browse` is the line scrolled to so far,
+-- nil while the view follows the song; scrolling starts from the current line.
+-- Returns nil for "follow the song": when the notch lands on the current line
+-- (or on line 1 before any line has started), or when there is nothing to scroll.
+function Lyrics.Browse(browse, currentIndex, delta, count)
+    count = tonumber(count) or 0
+    if count <= 0 or type(delta) ~= "number" or delta == 0 then
+        return browse
+    end
+    local from = browse or currentIndex or 1
+    local to = math.max(1, math.min(count, from + (delta > 0 and -1 or 1)))
+    if to == (currentIndex or 1) then
+        return nil
+    end
+    return to
+end
+
 -- ns.Panes.Lyrics.SlotText(text, isCurrent, pauseText) -> string
 --
 -- Pure: what a slot shows. An empty line is a pause between verses: blank,
@@ -231,6 +255,7 @@ end
 local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/below it.
 local LINE_HEIGHT = 18 -- a one-row line; a wrapped line is taller
 local LINE_PADDING = 6 -- what a line's height adds to its text's
+local FOLLOW_BUTTON_SIZE = 18
 
 -- Settings.lua's "Enable lyrics" checkbox, read fresh on every call (there
 -- is no change notification for a plain ns.db field). Missing ns.db or a
@@ -245,6 +270,7 @@ function Lyrics.Create(parent)
     local shownLines = {} -- the lines of the last render, for the click targets
     local scroll = 0 -- unsynced lyrics: lines scrolled past
     local scrollKey -- the song the scroll belongs to
+    local browse -- synced lyrics: the line scrolled to, nil while following the song
     local onWheel -- forward-declared: the slots' click targets pass the wheel on to it
 
     frame.Slots = {}
@@ -282,6 +308,7 @@ function Lyrics.Create(parent)
             local state = ns.State.Get()
             local line = shownLines[button.lineIndex or 0]
             if line and state.lyricsSynced ~= false and ns.Player and ns.Player.SeekTo then
+                browse = nil
                 ns.Player.SeekTo(line.time)
             end
         end)
@@ -298,6 +325,23 @@ function Lyrics.Create(parent)
     -- be non-empty before the first real font assignment.
     frame.Empty:SetText(ns.L.WOWIFY_PANE_LYRICS_EMPTY)
 
+    local Render -- forward-declared: the follow button renders
+
+    -- Shown only while synced lyrics are scrolled away from the song.
+    frame.Follow = ns.Widgets.CreateIconButton(frame, {
+        size = FOLLOW_BUTTON_SIZE,
+        icon = { glyph = ns.L.WOWIFY_PANE_LYRICS_FOLLOW_GLYPH },
+        tooltip = ns.L.WOWIFY_PANE_LYRICS_FOLLOW_TIP,
+        tooltipAnchor = "ANCHOR_LEFT",
+        onClick = function()
+            browse = nil
+            Render()
+        end,
+    })
+    frame.Follow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    frame.Follow:SetFrameLevel(frame:GetFrameLevel() + 5) -- above the lines' click targets
+    frame.Follow:Hide()
+
     local timer = nil
 
     local function CancelTimer()
@@ -309,7 +353,7 @@ function Lyrics.Create(parent)
 
     -- Renders up to VISIBLE_SLOTS lines (see Lyrics.FirstVisible), fewer when
     -- wrapped lines leave no room for all of them (see Lyrics.Fit).
-    local function Render()
+    function Render()
         local theme = ns.Themes.Current()
         local state = ns.State.Get()
         local lines = NormalizeLines(state.lyrics)
@@ -323,21 +367,26 @@ function Lyrics.Create(parent)
             end
             frame.Empty:SetText(ns.L[emptyKey])
             frame.Empty:Show()
+            frame.Follow:Hide()
             frame:EnableMouseWheel(false)
             return
         end
         frame.Empty:Hide()
 
         local synced = state.lyricsSynced ~= false
-        -- The wheel is taken only where it scrolls (unsynced lyrics); elsewhere
-        -- it passes on to whatever is behind the pane.
-        frame:EnableMouseWheel(not synced)
+        frame:EnableMouseWheel(true)
 
         -- A new song starts at the top.
         local key = tostring(state.lyricsHeldRev) .. "\n" .. tostring(state.title)
         if key ~= scrollKey then
-            scrollKey, scroll = key, 0
+            scrollKey, scroll, browse = key, 0, nil
         end
+        if not synced then
+            browse = nil
+        elseif browse then
+            browse = math.max(1, math.min(#lines, browse))
+        end
+        frame.Follow:SetShown(browse ~= nil)
         -- Wrapped lines can leave room for one line only, so the last line may
         -- have to be scrolled to the top to be reached.
         scroll = Lyrics.ClampScroll(scroll, #lines, 1)
@@ -352,7 +401,7 @@ function Lyrics.Create(parent)
         -- above the scrolled-to one can fill the pane.
         local first
         if synced then
-            first = Lyrics.FirstVisible(#lines, currentIndex, VISIBLE_SLOTS, scroll, synced)
+            first = Lyrics.FirstVisible(#lines, browse or currentIndex, VISIBLE_SLOTS, scroll, synced)
         else
             first = math.max(1, math.min(scroll + 1, #lines - VISIBLE_SLOTS + 1))
         end
@@ -388,9 +437,9 @@ function Lyrics.Create(parent)
             end
         end
 
-        -- The run that fits: around the current line, or down from the
-        -- scrolled-to one.
-        local anchor = (synced and currentIndex or scroll + 1) - first + 1
+        -- The run that fits: around the current line (or the one scrolled
+        -- to), or for a list down from the scrolled-to one.
+        local anchor = (synced and (browse or currentIndex) or scroll + 1) - first + 1
         local from, to, total = Lyrics.Fit(heights, anchor, available, not synced)
         from, to, total = from or 1, to or 0, total or 0
         if not synced then
@@ -419,19 +468,26 @@ function Lyrics.Create(parent)
                 button:SetHeight(height)
                 button.lineIndex = first - 1 + slot
                 button:EnableMouse(synced)
-                button:EnableMouseWheel(not synced)
+                button:EnableMouseWheel(true)
                 button:Show()
                 y = y + height
             end
         end
     end
 
-    -- Unsynced lyrics: one line per wheel notch. Synced lyrics follow the song,
-    -- so the wheel does nothing there.
+    -- One line per wheel notch. Synced lyrics stop following the song while
+    -- they are scrolled away from it (Lyrics.Browse).
     function onWheel(delta)
         local state = ns.State.Get()
-        if state.lyricsSynced ~= false or type(delta) ~= "number" or delta == 0 then return end
-        local count = #NormalizeLines(state.lyrics)
+        if type(delta) ~= "number" or delta == 0 then return end
+        local lines = NormalizeLines(state.lyrics)
+        local count = #lines
+        if state.lyricsSynced ~= false then
+            local position = state.connected and ns.State.EffectivePosition() or nil
+            browse = Lyrics.Browse(browse, Lyrics.LineAt(lines, position), delta, count)
+            Render()
+            return
+        end
         scroll = Lyrics.ClampScroll(scroll + (delta > 0 and -1 or 1), count, 1)
         Render()
     end

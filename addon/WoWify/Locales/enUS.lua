@@ -112,6 +112,9 @@ L.WOWIFY_PANE_LYRICS_DISABLED = "Lyrics are turned off. Enable them in Settings 
 L.WOWIFY_PANE_LYRICS_LOADING = "Loading lyrics..."
 -- Shown in the slot of the current line when that line is a pause.
 L.WOWIFY_PANE_LYRICS_PAUSE = "..."
+-- The button that returns scrolled lyrics to the line being sung.
+L.WOWIFY_PANE_LYRICS_FOLLOW_GLYPH = "^" -- ASCII, an up arrow every font has
+L.WOWIFY_PANE_LYRICS_FOLLOW_TIP = "Back to the current line"
 
 -- Core.lua slash-command feedback.
 L.WOWIFY_CMD_USAGE = "WoWify commands: /wowify (toggle), /wowify demo, "
