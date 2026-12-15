@@ -122,7 +122,8 @@ WoWify has no accounts and collects nothing. The companion itself only contacts 
 for and download updates. The optional Spicetify link is a connection between two programs on
 your own PC and is off unless you turn it on. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
 with Windows. The companion keeps a small settings file and a log
-on your own PC, under `%APPDATA%\WoWify`.
+on your own PC, under `%APPDATA%\WoWify`, and, if you use the Spicetify link, a small folder
+(`covers`, never more than 12 MB) of prepared playlist pictures so they show sooner next time.
 
 ## Third-party notices
 
