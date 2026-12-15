@@ -1,4 +1,9 @@
-# WoWify
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logos/png/wordmark.png">
+    <img src="logos/png/wordmark-day.png" alt="WoWify" width="420">
+  </picture>
+</h1>
 
 A music player inside World of Warcraft: Forever. It shows what is playing on your PC and lets
 you control it without leaving the game.
