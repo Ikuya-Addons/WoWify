@@ -681,6 +681,9 @@ local function RepositionBrowser()
     if ns.Together then
         ns.Together.Reposition()
     end
+    if ns.Search then
+        ns.Search.Reposition()
+    end
 end
 
 local function SavePosition()
@@ -757,6 +760,9 @@ local function ApplyLock()
     end
     if ns.Together and ns.Together.SetLocked then
         ns.Together.SetLocked(locked)
+    end
+    if ns.Search and ns.Search.SetLocked then
+        ns.Search.SetLocked(locked)
     end
 end
 
@@ -1189,11 +1195,8 @@ end
 
 -- ============================================================================
 -- The expanded layout's tab strip (Lyrics, Playlists, Search, Queue,
--- Together). Queue uses ns.Panes.List.Create (Playlists and Together are
--- windows of their own, UI/Browser.lua and UI/Together.lua); Search gets a
--- plain centred "coming with the companion" message rather than being a
--- hidden tab: it needs a companion feature that does not exist yet, so the
--- pane says so.
+-- Together). Queue uses ns.Panes.List.Create (Playlists, Search and Together
+-- are windows of their own, UI/Browser.lua, UI/Search.lua and UI/Together.lua).
 -- ============================================================================
 
 local LIST_ROW_PADDING = 6
@@ -1373,25 +1376,6 @@ local function OpenQueueMenu(_, index, row)
     end)
 end
 
--- A tab whose feature does not exist yet (Search needs a companion
--- feature that does not exist yet): one centred,
--- wrapped, explanatory label, built through ns.Widgets' own documented
--- constructors/setters (CreateLabel + the SetJustifyH/
--- SetWordWrap wrappers) -- never a blank pane, which would read as broken
--- rather than "not built yet."
-local function BuildComingWithCompanionPane(emptyText)
-    return function(parent)
-        local pane = CreateFrame("Frame", nil, parent)
-        local label = ns.Widgets.CreateLabel(pane, "muted")
-        label:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
-        label:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", 0, 0)
-        label:SetJustifyH("CENTER")
-        label:SetWordWrap(true)
-        label:SetText(emptyText)
-        return pane
-    end
-end
-
 -- ns.Tabs.Create's own spec shape: { id, label, build(parent) -> frame }.
 -- `build` closures capture nothing from EnsureBuilt's own locals -- each
 -- pane is fully self-contained, reading ns.State/ns.Themes fresh itself.
@@ -1419,9 +1403,18 @@ local function BuildTabSpecs()
             end,
         },
         {
+            -- Not a pane either: opens and closes the Search window
+            -- (UI/Search.lua), and is lit while it is open.
             id = "search",
             label = ns.L.WOWIFY_TAB_SEARCH,
-            build = BuildComingWithCompanionPane(ns.L.WOWIFY_PANE_SEARCH_EMPTY),
+            onClick = function()
+                if ns.Search then
+                    ns.Search.Toggle()
+                end
+            end,
+            isLit = function()
+                return ns.Search ~= nil and ns.Search.IsShown()
+            end,
         },
         {
             id = "queue",
@@ -1832,6 +1825,13 @@ end
 function Player.IsPlaylistsTabVisible()
     return panel ~= nil and panel:IsShown()
         and ns.Browser ~= nil and ns.Browser.IsVisible() == true
+end
+
+-- True while the Search window is on screen: the player shown, with the window
+-- open and visible. The link asks it to decide whether a search is worth a slot.
+function Player.IsSearchVisible()
+    return panel ~= nil and panel:IsShown()
+        and ns.Search ~= nil and ns.Search.IsVisible() == true
 end
 
 -- The per-character profile table in WoWifyDB, for UI/Browser.lua to keep its

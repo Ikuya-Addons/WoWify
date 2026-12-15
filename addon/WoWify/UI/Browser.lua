@@ -170,6 +170,22 @@ local function HeadingText(kind)
     return ns.L.WOWIFY_PANE_PLAYLISTS_PLAYLISTS
 end
 
+-- The texts of a search result row (an index row flagged `search`): the name,
+-- the artist (a song or an album), the owner (a playlist) or "Artist", and for a
+-- song its length on the right.
+local function SearchRowTexts(data)
+    local P = ns.Link and ns.Link.Protocol
+    local bottom = data.sub or ""
+    if P and data.kind == P.ROW_ARTIST then
+        bottom = ns.L.WOWIFY_SEARCH_ARTIST
+    end
+    local right = ""
+    if P and data.kind == P.ROW_SONG and type(data.count) == "number" and data.count > 0 then
+        right = ns.Player.FormatTime(data.count)
+    end
+    return { layout = "two", role = "name", top = data.name or "", bottom = bottom, right = right }
+end
+
 -- Browser.RowTexts(data) -> { layout, role, top, bottom, right }
 --
 -- What one display row (ns.Panes.List.BuildLibraryRows, or, in the demo, a
@@ -193,11 +209,17 @@ function Browser.RowTexts(data)
             bottom = data.artist or "", right = right }
     end
     if data.type == "index" then
+        if data.search then
+            return SearchRowTexts(data)
+        end
         return { layout = "two", role = "name", top = data.name or "",
             bottom = IndexRowDetail(data), right = "" }
     end
     if data.type == "header" then
-        return { layout = "single", role = "heading", top = HeadingText(data.kind), bottom = "", right = "" }
+        -- A header names its own text (the Search window's sections) or is
+        -- named by the library row kind it heads.
+        return { layout = "single", role = "heading", top = data.text or HeadingText(data.kind),
+            bottom = "", right = "" }
     end
     if data.type == "loading" then
         return { layout = "single", role = "status", top = ns.L.WOWIFY_PANE_PLAYLISTS_LOADING,
@@ -304,6 +326,10 @@ local function PreloadArtFiles(rows)
         artKnown[art] = texture
     end
 end
+
+-- Browser.PreloadArtFiles(rows): the same holder for any list of rows with an
+-- `art` (the Search window's results).
+Browser.PreloadArtFiles = PreloadArtFiles
 
 -- Follows the library in State: every file a row newly names is preloaded, and
 -- a library that goes away takes the preloaded files with it. Works with the
@@ -500,12 +526,23 @@ local ShowNotice -- below, with the banner
 
 -- Whether a click may start something on this player. When it may not, the
 -- reason is said on the banner for a few seconds instead of nothing happening.
-local function MayPlayHere()
+-- Browser.PlayBlocked() -> nil, or the Listen Along state (as
+-- TogetherWire.PlayerState()) when this player follows a host and so may not
+-- start something of its own. The Search window asks the same question.
+function Browser.PlayBlocked()
     local wire = ns.Link and ns.Link.TogetherWire
     local together = wire and wire.PlayerState and wire.PlayerState()
     local player = ns.Player
     if player and player.TogetherRoute and player.TogetherRoute(together, "PlayList") == "blocked" then
-        ShowNotice(Browser.BlockedNotice(together))
+        return together or {}
+    end
+    return nil
+end
+
+local function MayPlayHere()
+    local blocked = Browser.PlayBlocked()
+    if blocked then
+        ShowNotice(Browser.BlockedNotice(blocked))
         return false
     end
     return true
@@ -823,7 +860,9 @@ local function ShowPickChips(button, theme)
     return queueWidth + PICK_CHIP_GAP + playWidth
 end
 
-local function RenderRow(button, data)
+-- `picking` is whether a song row offers the Listen Along pick buttons instead
+-- of its length.
+local function RenderRowFor(button, data, picking)
     EnsureRowTexts(button)
     local theme = ns.Themes.Current()
     local texts = Browser.RowTexts(data)
@@ -847,7 +886,7 @@ local function RenderRow(button, data)
         SetColor(bottom, theme.textMuted)
         bottom:SetText(texts.bottom)
         bottom:Show()
-        if pick ~= nil and type(data) == "table" and data.type == "track" then
+        if picking and type(data) == "table" and data.type == "track" then
             -- Picking: the song's length gives way to the two buttons.
             right:Hide()
             reserve = ShowPickChips(button, theme) + ROW_TEXT_GAP
@@ -901,6 +940,25 @@ local function RenderRow(button, data)
     -- is shown cut, and the hover tooltip then carries the whole of it.
     button.tooltipText = Browser.CutTooltip(texts, StringWidth(top),
         texts.layout == "two" and StringWidth(bottom) or 0, RowBoxWidth(button, reserve, left))
+end
+
+local function RenderRow(button, data)
+    RenderRowFor(button, data, pick ~= nil)
+end
+
+-- Browser.RenderRow(button, data): draws one display row (index rows with a
+-- cover, tracks, headings, status rows) the way the Playlists window does, for
+-- another window built on the list pane. Never in pick mode.
+function Browser.RenderRow(button, data)
+    RenderRowFor(button, data, false)
+end
+
+-- Sizes other windows built like this one share, in UI units.
+function Browser.Metrics()
+    return { windowWidth = WINDOW_WIDTH, windowHeight = WINDOW_HEIGHT, rowHeight = ROW_HEIGHT,
+        headerStripHeight = HEADER_STRIP_HEIGHT, stripGap = HEADER_STRIP_GAP,
+        scrollbarGutter = SCROLLBAR_GUTTER, noticeHeight = PICK_BANNER_HEIGHT,
+        noticeSeconds = PICK_STATUS_SECONDS }
 end
 
 -- ============================================================================
@@ -1022,6 +1080,18 @@ function Browser.Reposition()
     end
     Anchor(Browser.Side(left, right, screen, WINDOW_WIDTH, ns.Themes.Current().spacing),
         Browser.Edge(host:GetTop(), WINDOW_HEIGHT))
+end
+
+-- Browser.OccupiedSide() -> side, edge | nil
+--
+-- Where the window sits beside the player right now ("RIGHT"/"LEFT", "TOP"/
+-- "BOTTOM"), for another window that opens beside the player to keep off it;
+-- nil while it is closed or the user has placed it somewhere of their own.
+function Browser.OccupiedSide()
+    if window and window:IsShown() and Browser.PlacementMode(SavedRecord()) == "default" then
+        return side, edge
+    end
+    return nil
 end
 
 local function RefreshPlayerTabs()

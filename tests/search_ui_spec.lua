@@ -1,0 +1,165 @@
+-- tests/search_ui_spec.lua -- spec for the pure parts of addon/WoWify/UI/Search.lua
+-- (the Search window): which rows and headings a result set makes, what the list
+-- says while it has no rows, where the window opens, and how the Playlists
+-- window's row drawing reads a search row. The window itself is frame assembly
+-- and is checked in the UIForever simulator and in game.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local P
+
+local function Fresh()
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Player.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Browser.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Search.lua"))("WoWify", ns)
+    P = ns.Link.Protocol
+    return ns.Search, ns
+end
+
+local function Row(kind, name, sub, count)
+    return { kind = kind, name = name, sub = sub or "", count = count or 0 }
+end
+
+local function Results(rows, extra)
+    local view = { mode = "results", rows = rows, total = #rows, depth = 0, loading = false, failed = false,
+        empty = false, query = "abba", canGoBack = false }
+    for k, v in pairs(extra or {}) do view[k] = v end
+    return view
+end
+
+test("results get a heading before each run of one kind, in the order they come", function()
+    local S = Fresh()
+    local out = S.BuildRows(Results({
+        Row(P.ROW_SONG, "S1"), Row(P.ROW_SONG, "S2"), Row(P.ROW_ARTIST, "Ar"),
+        Row(P.ROW_ALBUM, "Al1"), Row(P.ROW_ALBUM, "Al2"), Row(P.ROW_PLAYLIST, "Pl"),
+    }))
+    local kinds = {}
+    for i, r in ipairs(out) do kinds[i] = r.type == "header" and ("# " .. r.text) or r.name end
+    assertEqual(table.concat(kinds, ","), "# Songs,S1,S2,# Artists,Ar,# Albums,Al1,Al2,# Playlists,Pl")
+end)
+
+test("a result row keeps its position in the set, not its place among the display rows", function()
+    local S = Fresh()
+    local out = S.BuildRows(Results({ Row(P.ROW_SONG, "S1"), Row(P.ROW_ARTIST, "Ar") }))
+    assertEqual(out[1].type, "header")
+    assertEqual(out[2].item, 0, "first row of the set")
+    assertEqual(out[4].item, 1, "second row of the set, after two headings")
+    assertEqual(out[4].type, "index")
+    assertEqual(out[4].search, true, "drawn as a search row")
+    assertEqual(out[4].kind, P.ROW_ARTIST)
+end)
+
+test("an artist's page heads its songs as top songs", function()
+    local S = Fresh()
+    local out = S.BuildRows(Results({ Row(P.ROW_SONG, "S1"), Row(P.ROW_ALBUM, "Al") }, { depth = 1 }))
+    assertEqual(out[1].text, "Top songs")
+    assertEqual(out[3].text, "Albums")
+end)
+
+test("an opened list is its songs, numbered from 0", function()
+    local S = Fresh()
+    local out = S.BuildRows({ mode = "detail", rows = { { title = "T1", artist = "A", duration = 60 },
+        { title = "T2", artist = "B", duration = 70 } }, loading = false })
+    assertEqual(#out, 2)
+    assertEqual(out[1].type, "track")
+    assertEqual(out[2].track, 1)
+    assertEqual(out[2].title, "T2")
+end)
+
+test("a status row follows rows still loading or that failed, and nothing is drawn without rows", function()
+    local S = Fresh()
+    local rows = { Row(P.ROW_SONG, "S1") }
+    local out = S.BuildRows(Results(rows, { loading = true }))
+    assertEqual(out[#out].type, "loading")
+    out = S.BuildRows(Results(rows, { failed = true }))
+    assertEqual(out[#out].type, "failed")
+    assertEqual(#S.BuildRows(Results({}, { loading = true })), 0, "the empty text says it")
+    assertEqual(#S.BuildRows({ mode = "idle", rows = {} }), 0)
+    assertEqual(#S.BuildRows({ mode = "none", rows = {} }), 0)
+    assertEqual(#S.BuildRows(nil), 0)
+end)
+
+test("the list's empty text says why there is nothing", function()
+    local S, ns = Fresh()
+    local L = ns.L
+    assertEqual(S.EmptyText({ mode = "none" }), L.WOWIFY_SEARCH_NO_EXTENSION)
+    assertEqual(S.EmptyText({ mode = "idle" }), "Type something and press Enter")
+    assertEqual(S.EmptyText(Results({}, { loading = true })), L.WOWIFY_SEARCH_LOADING)
+    assertEqual(S.EmptyText(Results({}, { failed = true })), "Search did not answer, try again")
+    assertEqual(S.EmptyText(Results({}, { empty = true })), "Nothing found for abba")
+    assertEqual(S.EmptyText(Results({}, { empty = true, query = "a|cff" })), "Nothing found for a||cff",
+        "pipes the user typed print as typed")
+    assertEqual(S.EmptyText({ mode = "detail", rows = {}, loading = false, failed = false }),
+        L.WOWIFY_PANE_PLAYLISTS_LIST_EMPTY)
+end)
+
+test("the window opens beside the player as the Playlists window does when it is alone", function()
+    local S = Fresh()
+    local side, edge = S.ChoosePlacement(100, 420, 900, 1920, 380, 460, 8, nil)
+    assertEqual(side, "RIGHT")
+    assertEqual(edge, "TOP")
+    side, edge = S.ChoosePlacement(1500, 1820, 300, 1920, 380, 460, 8, nil)
+    assertEqual(side, "LEFT", "no room on the right")
+    assertEqual(edge, "BOTTOM", "a low player: grow upward")
+end)
+
+test("with the Playlists window beside the player it takes the other side, or else the other edge", function()
+    local S = Fresh()
+    local side, edge = S.ChoosePlacement(500, 820, 900, 1920, 380, 460, 8, { side = "RIGHT", edge = "TOP" })
+    assertEqual(side, "LEFT", "the other side fits")
+    assertEqual(edge, "TOP")
+    side = S.ChoosePlacement(100, 420, 900, 1920, 380, 460, 8, { side = "LEFT", edge = "TOP" })
+    assertEqual(side, "RIGHT")
+    side, edge = S.ChoosePlacement(100, 420, 900, 1920, 380, 460, 8, { side = "RIGHT", edge = "TOP" })
+    assertEqual(side, "RIGHT", "no room on the left: same side")
+    assertEqual(edge, "BOTTOM", "below it")
+    local _, above = S.ChoosePlacement(100, 420, 900, 1920, 380, 460, 8, { side = "RIGHT", edge = "BOTTOM" })
+    assertEqual(above, "TOP", "above it when it hangs from the bottom")
+end)
+
+test("the Playlists window's row drawing reads a search row", function()
+    local _, ns = Fresh()
+    local Browser = ns.Browser
+    local song = Browser.RowTexts({ type = "index", search = true, kind = P.ROW_SONG, name = "Waterloo",
+        sub = "ABBA", count = 165 })
+    assertEqual(song.layout, "two")
+    assertEqual(song.top, "Waterloo")
+    assertEqual(song.bottom, "ABBA", "the artist")
+    assertEqual(song.right, "2:45", "its length")
+    local artist = Browser.RowTexts({ type = "index", search = true, kind = P.ROW_ARTIST, name = "ABBA", sub = "" })
+    assertEqual(artist.bottom, "Artist")
+    assertEqual(artist.right, "")
+    local playlist = Browser.RowTexts({ type = "index", search = true, kind = P.ROW_PLAYLIST, name = "Hits",
+        sub = "someone", count = 50 })
+    assertEqual(playlist.bottom, "someone", "the owner, not a song count")
+    assertEqual(playlist.right, "")
+    local album = Browser.RowTexts({ type = "index", search = true, kind = P.ROW_ALBUM, name = "Arrival",
+        sub = "ABBA", count = 12 })
+    assertEqual(album.bottom, "ABBA")
+    local heading = Browser.RowTexts({ type = "header", text = "Top songs" })
+    assertEqual(heading.top, "Top songs")
+    assertEqual(heading.role, "heading")
+    assertEqual(Browser.RowTexts({ type = "header", kind = P.ROW_ALBUM }).top, "Albums",
+        "library headings are as before")
+    assertEqual(Browser.RowTexts({ type = "index", kind = P.ROW_PLAYLIST, name = "P", sub = "", count = 3 }).bottom,
+        "3 songs", "library rows are as before")
+end)
+
+test("a search row's cover is the cell of its place in the set, on the sheet it names", function()
+    local _, ns = Fresh()
+    local Browser = ns.Browser
+    local l, r, t, b = Browser.CoverCell(17, P.COVER_SHEET_SIDE)
+    assertEqual(l, 0.25, "row 17 is cell 1 of the second sheet")
+    assertEqual(r, 0.5)
+    assertEqual(t, 0)
+    assertEqual(b, 0.25)
+end)

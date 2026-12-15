@@ -1,0 +1,649 @@
+-- UI/Search.lua -- the Search window: a text box over a list of results (songs,
+-- artists, albums and playlists), in a window of its own like the Playlists
+-- window (UI/Browser.lua), whose pure placement helpers, row drawing and art
+-- pre-load holder it reuses. What is asked and held lives in Link/Search.lua;
+-- this file is the window and the pure decisions around it (tests/search_ui_spec.lua).
+--
+-- The window is a child of the player's panel, so it hides with it and takes its
+-- scale and strata. It is placed on its own: dragged by its header, the place
+-- saved in the player's profile (profile.searchPosition = { x, y }, the same
+-- record as the Playlists window's), and with none saved it opens beside the
+-- player on the side with room, off the Playlists window when that one is open.
+-- Built lazily on the first Show.
+--
+-- Clicking: a song plays now; an album or playlist opens its songs in the same
+-- window (header strip: Back, the name, Play); an artist opens the artist's page
+-- as a new result set (Back returns). Right click on a song offers Play now and
+-- Add to queue.
+--
+-- CONTROLLER: typing uses the game's own edit box, which a gamepad cannot drive
+-- except through the game's own text entry; the right-click menu is mouse only
+-- (the Queue tab's has the same limit). Rows are clickable list rows like the
+-- Playlists window's, which is what a controller reaches. Recorded limit.
+
+local _, ns = ...
+
+local Search = {}
+ns.Search = Search
+
+local CONTROL_HEIGHT = 22
+local ROW_PADDING = 6
+
+-- ============================================================================
+-- Pure helpers (headlessly tested -- tests/search_ui_spec.lua)
+-- ============================================================================
+
+-- Search.HeadingText(kind, depth) -> the heading over a run of rows of `kind`.
+-- Songs on an artist's page (depth 1) are that artist's top songs.
+function Search.HeadingText(kind, depth)
+    local P = ns.Link.Protocol
+    if kind == P.ROW_SONG then
+        return (depth or 0) > 0 and ns.L.WOWIFY_SEARCH_TOP_SONGS or ns.L.WOWIFY_SEARCH_SONGS
+    end
+    if kind == P.ROW_ARTIST then return ns.L.WOWIFY_SEARCH_ARTISTS end
+    if kind == P.ROW_ALBUM then return ns.L.WOWIFY_SEARCH_ALBUMS end
+    return ns.L.WOWIFY_SEARCH_PLAYLISTS
+end
+
+-- Search.BuildRows(view) -> display rows for ns.Panes.List, from a
+-- Link.Search.View. Results carry a heading before each run of one kind:
+--   { type = "header", text }
+--   { type = "index", search = true, item, kind, name, sub, count, art }
+--     `item` is the 0-based row of the result set; the Playlists window's row
+--     drawing handles it (cover from the row's sheet, two lines, a song's length)
+--   { type = "track", track, title, artist, duration }   a song of an opened list
+--   { type = "loading" } / { type = "failed" }          status rows after the rows
+-- Nothing at all when there are no rows: the empty text says why.
+function Search.BuildRows(view)
+    local out = {}
+    if type(view) ~= "table" then return out end
+    local rows = view.rows or {}
+    if view.mode == "detail" then
+        for i = 1, #rows do
+            local r = rows[i]
+            out[#out + 1] = { type = "track", track = i - 1, title = r.title, artist = r.artist,
+                duration = r.duration }
+        end
+    elseif view.mode == "results" then
+        local previous
+        for i = 1, #rows do
+            local r = rows[i]
+            if r.kind ~= previous then
+                previous = r.kind
+                out[#out + 1] = { type = "header", text = Search.HeadingText(r.kind, view.depth) }
+            end
+            out[#out + 1] = { type = "index", search = true, item = i - 1, kind = r.kind, name = r.name,
+                sub = r.sub, count = r.count, art = r.art }
+        end
+    else
+        return out
+    end
+    if #out > 0 then
+        if view.failed then
+            out[#out + 1] = { type = "failed" }
+        elseif view.loading then
+            out[#out + 1] = { type = "loading" }
+        end
+    end
+    return out
+end
+
+-- Search.EmptyText(view) -> what the list says while it has no rows. Pipes in
+-- what the user typed are doubled so the client prints them as typed.
+function Search.EmptyText(view)
+    local L = ns.L
+    view = view or {}
+    if view.mode == "none" then return L.WOWIFY_SEARCH_NO_EXTENSION end
+    if view.mode == "idle" or view.mode == nil then return L.WOWIFY_SEARCH_IDLE end
+    if view.failed then return L.WOWIFY_SEARCH_FAILED end
+    if view.loading then return L.WOWIFY_SEARCH_LOADING end
+    if view.mode == "detail" then return L.WOWIFY_PANE_PLAYLISTS_LIST_EMPTY end
+    if view.empty then
+        return L.WOWIFY_SEARCH_NONE:format((tostring(view.query or ""):gsub("|", "||")))
+    end
+    return ""
+end
+
+-- Search.ChoosePlacement(left, right, top, screenWidth, width, height, gap, taken)
+--   -> "RIGHT" | "LEFT", "TOP" | "BOTTOM"
+--
+-- Where the window opens beside the player. Alone: the Playlists window's rule
+-- (the right when it fits, else the left; lined up with the player's top unless
+-- that runs off the bottom). With the Playlists window beside the player
+-- (`taken` = { side, edge }): the other side when it fits there, else the same
+-- side on the opposite edge (below it as far as the screen allows). All values
+-- share the player's scaled coordinate space.
+function Search.ChoosePlacement(left, right, top, screenWidth, width, height, gap, taken)
+    local Browser = ns.Browser
+    local side, edge = Browser.Side(left, right, screenWidth, width, gap), Browser.Edge(top, height)
+    if type(taken) ~= "table" then return side, edge end
+    local other = taken.side == "RIGHT" and "LEFT" or "RIGHT"
+    local known = type(left) == "number" and type(right) == "number" and type(screenWidth) == "number"
+    gap = type(gap) == "number" and gap or 0
+    local fits
+    if not known then
+        fits = true
+    elseif other == "RIGHT" then
+        fits = right + gap + width <= screenWidth
+    else
+        fits = left - gap - width >= 0
+    end
+    if fits then return other, edge end
+    return taken.side, taken.edge == "TOP" and "BOTTOM" or "TOP"
+end
+
+-- ============================================================================
+-- The window
+-- ============================================================================
+
+local window, body, windowHeader, list, inputRow, box, clearButton, hint
+local notice -- { layer, bg, text }
+local side, edge = "RIGHT", "TOP"
+local typingSeq, noticeSeq = 0, 0
+
+local function Link() return ns.Link.Search end
+local function Metrics() return ns.Browser.Metrics() end
+
+local function Host()
+    return ns.Player and ns.Player.GetFrame and ns.Player.GetFrame() or nil
+end
+
+local function SavedRecord()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    return profile and profile.searchPosition or nil
+end
+
+local function RelativeScale()
+    local own, screen = window:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    if type(own) == "number" and type(screen) == "number" and screen > 0 and own > 0 then
+        return own / screen
+    end
+    return 1
+end
+
+local function Anchor(which, whichEdge)
+    local host = Host()
+    if not (window and host) then return end
+    side = which
+    edge = whichEdge or edge
+    local gap = ns.Themes.Current().spacing
+    window:ClearAllPoints()
+    if which == "LEFT" then
+        window:SetPoint(edge .. "RIGHT", host, edge .. "LEFT", -gap, 0)
+    else
+        window:SetPoint(edge .. "LEFT", host, edge .. "RIGHT", gap, 0)
+    end
+end
+
+local function ApplySaved()
+    local m = Metrics()
+    local x, y = ns.Browser.SavedToOffset(SavedRecord(), m.windowWidth, m.windowHeight,
+        RelativeScale(), UIParent:GetWidth(), UIParent:GetHeight())
+    if x == nil then return false end
+    window:SetClampedToScreen(false)
+    window:ClearAllPoints()
+    window:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    window:SetClampedToScreen(true)
+    return true
+end
+
+local function SavePosition()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    if not (window and profile) then return end
+    local saved = ns.Browser.RectToSaved(window:GetLeft(), window:GetBottom(), window:GetRight(),
+        window:GetTop(), RelativeScale(), UIParent:GetWidth(), UIParent:GetHeight())
+    if saved then profile.searchPosition = saved end
+end
+
+local function Place()
+    if not ApplySaved() then Anchor(side, edge) end
+end
+
+-- Places the window again: where the user left it, else beside the player, off
+-- the Playlists window if that is beside it too. Called when it is shown, after
+-- the player moved or was rescaled, and after a reset.
+function Search.Reposition()
+    local host = Host()
+    if not (window and host and window:IsShown()) then return end
+    if ApplySaved() then return end
+    local m = Metrics()
+    local screen = UIParent:GetWidth()
+    local uiScale, hostScale = UIParent:GetEffectiveScale(), host:GetEffectiveScale()
+    if type(screen) == "number" and type(uiScale) == "number" and type(hostScale) == "number" and hostScale > 0 then
+        screen = screen * uiScale / hostScale
+    end
+    local takenSide, takenEdge = ns.Browser.OccupiedSide()
+    Anchor(Search.ChoosePlacement(host:GetLeft(), host:GetRight(), host:GetTop(), screen, m.windowWidth,
+        m.windowHeight, ns.Themes.Current().spacing,
+        takenSide and { side = takenSide, edge = takenEdge } or nil))
+end
+
+-- Forgets the saved position (with the other windows', from the settings).
+function Search.ResetPosition()
+    local profile = ns.Player and ns.Player.GetProfile and ns.Player.GetProfile() or nil
+    if profile then profile.searchPosition = nil end
+    if window and window:IsShown() then Search.Reposition() end
+end
+
+function Search.SetLocked(locked)
+    if windowHeader then windowHeader:SetDragEnabled(not locked) end
+end
+
+local function RefreshPlayerTabs()
+    if ns.Player and ns.Player.RefreshTabs then ns.Player.RefreshTabs() end
+end
+
+-- ---- The short notice over the foot of the list ------------------------------
+
+local function ShowNotice(text)
+    if not notice then return end
+    local theme = ns.Themes.Current()
+    notice.bg:SetColorTexture(theme.barBg.r, theme.barBg.g, theme.barBg.b, theme.barBg.a)
+    notice.text:SetText(text)
+    notice.layer:Show()
+    noticeSeq = noticeSeq + 1
+    local mine = noticeSeq
+    C_Timer.After(Metrics().noticeSeconds, function()
+        if noticeSeq == mine then notice.layer:Hide() end
+    end)
+end
+
+-- ---- Doing things -------------------------------------------------------------
+
+local function SettingAsYouType()
+    return ns.db ~= nil and ns.db.searchAsYouType == true
+end
+
+local function Submit(text)
+    typingSeq = typingSeq + 1
+    local ok = Link().Submit(text)
+    if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
+end
+
+-- Starts `action` on result row `item` (or song `track` of its list), unless
+-- this player follows a Listen Along host: then the reason is said instead.
+local function PlayRow(item, track, action)
+    local blocked = ns.Browser.PlayBlocked()
+    if blocked then
+        ShowNotice(ns.Browser.BlockedNotice(blocked))
+        return
+    end
+    local ok = Link().Play(item, track, action)
+    if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
+end
+
+local function IsSong(data)
+    local P = ns.Link.Protocol
+    return type(data) == "table" and (data.type == "track"
+        or (data.type == "index" and data.kind == P.ROW_SONG))
+end
+
+-- The row's own address in a play command: result row `item`, and a song of an
+-- opened list as `track`; a song row of the results is itself.
+local function Address(data)
+    if data.type == "track" then
+        local open = ns.State.Get().search and ns.State.Get().search.open
+        return open and open.item or 0, data.track
+    end
+    return data.item, nil
+end
+
+local function OnRowClick(data)
+    if type(data) ~= "table" then return end
+    local P = ns.Link.Protocol
+    if IsSong(data) then
+        local item, track = Address(data)
+        PlayRow(item, track, P.SEARCH_ACT_PLAY)
+    elseif data.type == "index" then
+        if data.kind == P.ROW_ARTIST then
+            Link().OpenArtist(data.item)
+        else
+            Link().Open(data.item)
+        end
+    end
+end
+
+-- Right click on a song: the game's context menu (the API the Queue tab's menu
+-- uses). Mouse only. UNVERIFIED: nothing beyond what UI/Player.lua's menu uses.
+local function OnRowRightClick(data, _, row)
+    if not IsSong(data) then return end
+    if not (MenuUtil and MenuUtil.CreateContextMenu and MenuUtil.CreateButton) then return end
+    local P = ns.Link.Protocol
+    local item, track = Address(data)
+    MenuUtil.CreateContextMenu(row, function(_, root)
+        root:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_SEARCH_MENU_PLAY, function()
+            PlayRow(item, track, P.SEARCH_ACT_PLAY)
+        end))
+        root:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_SEARCH_MENU_QUEUE, function()
+            PlayRow(item, track, P.SEARCH_ACT_QUEUE)
+        end))
+    end)
+end
+
+local function IsRowClickable(data)
+    return data ~= nil and (data.type == "index" or data.type == "track")
+end
+
+-- ---- What the list shows --------------------------------------------------------
+
+local EMPTY_ROWS = {}
+local cache = {}
+
+local function CurrentView()
+    return Link().View(ns.State.Get())
+end
+
+-- Display rows for the current view. The pane repaints on a new table, so the
+-- same one is handed back until the view really changes.
+local function GetData()
+    local view = CurrentView()
+    if view.mode == "none" or view.mode == "idle" then return EMPTY_ROWS end
+    local c = cache
+    if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows or c.loading ~= view.loading
+        or c.failed ~= view.failed or c.depth ~= view.depth then
+        c.mode, c.source, c.loading, c.failed, c.depth = view.mode, view.rows, view.loading, view.failed, view.depth
+        c.rows = Search.BuildRows(view)
+    end
+    return c.rows
+end
+
+local function GetViewKey()
+    local s = ns.State.Get().search
+    if not s then return "none" end
+    return tostring(s.rev or 0) .. ":" .. tostring(s.open and s.open.item or "results")
+end
+
+local function OnLastVisible(index, data)
+    Link().SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
+end
+
+-- ---- The header strip of an opened list or an artist's page ------------------------
+
+local function BuildHeaderStrip(strip)
+    strip.Back = ns.Widgets.CreateIconButton(strip, {
+        icon = { glyph = "<" },
+        tooltip = ns.L.WOWIFY_SEARCH_BACK_TIP,
+        onClick = function() Link().Back() end,
+    })
+    strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
+    strip.Play = ns.Widgets.CreateIconButton(strip, {
+        icon = { glyph = ns.L.WOWIFY_SEARCH_PLAY },
+        tooltip = ns.L.WOWIFY_SEARCH_PLAY_TIP,
+        onClick = function()
+            local open = ns.State.Get().search and ns.State.Get().search.open
+            if open then PlayRow(open.item, nil, ns.Link.Protocol.SEARCH_ACT_PLAY) end
+        end,
+    })
+    local m = Metrics()
+    strip.Play:SetWidth(ns.Browser.PlayButtonWidth(0)) -- sized from its text in UpdateHeaderStrip
+    strip.Play:SetPoint("RIGHT", strip, "RIGHT", -m.scrollbarGutter, 0)
+    strip.Name = ns.Widgets.CreateLabel(strip, "body")
+    strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", m.stripGap, 0)
+    strip.Name:SetPoint("RIGHT", strip.Play, "LEFT", -m.stripGap, 0)
+    strip.Name:SetHeight(m.headerStripHeight)
+end
+
+local function UpdateHeaderStrip(strip)
+    ns.Browser.FitButton(strip.Play, ns.L.WOWIFY_SEARCH_PLAY)
+    local view = CurrentView()
+    -- Only an opened list has songs to start from the top.
+    strip.Play:SetShown(view.mode == "detail")
+    local name = view.name or ""
+    local width = strip.Name:GetWidth()
+    if type(width) == "number" and width > 0 then
+        local key = name .. ":" .. width
+        if strip.shownName ~= key then
+            strip.shownName = key
+            strip.Name:SetTextTruncated(name)
+        end
+    elseif strip.shownName ~= name then
+        strip.shownName = name
+        strip.Name:SetText(name)
+    end
+end
+
+local function HeaderShown()
+    return CurrentView().canGoBack == true
+end
+
+-- ---- The text box -------------------------------------------------------------------
+
+-- Four one-pixel lines around `frame`, as the Listen Along window's text boxes
+-- have them.
+local function MakeBorder(frame)
+    local border = {}
+    local function Line(axis, a, b)
+        local line = frame:CreateTexture(nil, "BORDER")
+        ns.Widgets.SetHairline(line, axis, 1)
+        line:SetPoint(a, frame, a, 0, 0)
+        line:SetPoint(b, frame, b, 0, 0)
+        border[#border + 1] = line
+    end
+    Line("h", "TOPLEFT", "TOPRIGHT")
+    Line("h", "BOTTOMLEFT", "BOTTOMRIGHT")
+    Line("w", "TOPLEFT", "BOTTOMLEFT")
+    Line("w", "TOPRIGHT", "BOTTOMRIGHT")
+    return border
+end
+
+local function UpdateInput()
+    local text = box:GetText() or ""
+    hint:SetShown(text == "" and not box:HasFocus())
+    clearButton:SetShown(text ~= "")
+end
+
+-- The box works only while the player can search; without the extension it is
+-- inert and the list says why.
+local function ApplyEnabled()
+    local can = ns.State.Get().canSearch == true
+    box:EnableMouse(can)
+    box:SetAlpha(can and 1 or 0.5)
+    if not can then box:ClearFocus() end
+end
+
+local function OnTextChanged(_, userInput)
+    UpdateInput()
+    typingSeq = typingSeq + 1
+    if not userInput then return end
+    local state = ns.State.Get()
+    local text = box:GetText() or ""
+    if Link().ShouldAutoSubmit(SettingAsYouType(), text, state.search and state.search.query) then
+        local mine = typingSeq
+        C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
+            if mine == typingSeq and window and window:IsShown() then
+                Submit(box:GetText())
+            end
+        end)
+    end
+end
+
+local function BuildInput()
+    inputRow = CreateFrame("Frame", nil, body)
+    inputRow:SetHeight(CONTROL_HEIGHT)
+    clearButton = ns.Widgets.CreateIconButton(inputRow, {
+        icon = { glyph = ns.L.WOWIFY_UI_CLOSE_GLYPH },
+        tooltip = ns.L.WOWIFY_SEARCH_CLEAR_TIP,
+        onClick = function()
+            box:SetText("")
+            box:ClearFocus()
+            Submit("")
+        end,
+    })
+    clearButton:SetSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
+    clearButton:SetPoint("RIGHT", inputRow, "RIGHT", -Metrics().scrollbarGutter, 0)
+
+    box = CreateFrame("EditBox", nil, inputRow)
+    box:SetHeight(CONTROL_HEIGHT)
+    box:SetPoint("LEFT", inputRow, "LEFT", 0, 0)
+    box:SetPoint("RIGHT", clearButton, "LEFT", -Metrics().stripGap, 0)
+    box:SetAutoFocus(false) -- never takes the keyboard by itself
+    box:SetMaxBytes(ns.Link.Protocol.MAX_SEARCH_BYTES)
+    box:SetTextInsets(ROW_PADDING, ROW_PADDING, 0, 0)
+    local theme = ns.Themes.Current()
+    box:SetFont(theme.fontFace, theme.fontSizeBody, "") -- a font before any text
+    box.Bg = box:CreateTexture(nil, "BACKGROUND")
+    box.Bg:SetAllPoints(box)
+    box.Border = MakeBorder(box)
+    hint = box:CreateFontString(nil, "OVERLAY")
+    hint:SetFont(theme.fontFace, theme.fontSizeBody, "")
+    hint:SetPoint("LEFT", box, "LEFT", ROW_PADDING, 0)
+    hint:SetText(ns.L.WOWIFY_SEARCH_PLACEHOLDER)
+
+    box:SetScript("OnEnterPressed", function(self)
+        Submit(self:GetText())
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEditFocusGained", UpdateInput)
+    box:SetScript("OnEditFocusLost", UpdateInput)
+    box:SetScript("OnTextChanged", OnTextChanged)
+
+    ns.Widgets.AttachThemeAutoRestyle(inputRow, function(t)
+        box:SetFont(t.fontFace, t.fontSizeBody, "")
+        box:SetTextColor(t.textBody.r, t.textBody.g, t.textBody.b, t.textBody.a)
+        hint:SetFont(t.fontFace, t.fontSizeBody, "")
+        hint:SetTextColor(t.textMuted.r, t.textMuted.g, t.textMuted.b, t.textMuted.a)
+        box.Bg:SetColorTexture(t.barBg.r, t.barBg.g, t.barBg.b, t.barBg.a)
+        for _, line in ipairs(box.Border) do
+            line:SetColorTexture(t.buttonBorder.r, t.buttonBorder.g, t.buttonBorder.b, t.buttonBorder.a)
+        end
+        UpdateInput()
+    end)
+    UpdateInput()
+end
+
+local function BuildNotice()
+    local layer = CreateFrame("Frame", nil, list)
+    layer:SetFrameLevel(list:GetFrameLevel() + 20)
+    layer:SetHeight(Metrics().noticeHeight)
+    layer:SetPoint("BOTTOMLEFT", list, "BOTTOMLEFT", 0, 0)
+    layer:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", 0, 0)
+    local bg = layer:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(layer)
+    local text = ns.Widgets.CreateLabel(layer, "body")
+    text:SetPoint("TOPLEFT", layer, "TOPLEFT", 0, 0)
+    text:SetPoint("BOTTOMRIGHT", layer, "BOTTOMRIGHT", 0, 0)
+    text:SetJustifyH("CENTER")
+    layer:Hide()
+    notice = { layer = layer, bg = bg, text = text }
+end
+
+local function EnsureBuilt()
+    if window then return true end
+    local host = Host()
+    if not host then return false end
+    local m = Metrics()
+
+    window = ns.Widgets.CreatePanel(host, { width = m.windowWidth, height = m.windowHeight })
+    window:Hide() -- build every child while it is not on screen, as the player does
+    window:EnableMouse(true) -- clicks on the window must not fall through to the world
+    window:SetClampedToScreen(true)
+    local header = ns.Widgets.CreateHeader(window, ns.L.WOWIFY_TAB_SEARCH)
+    header.OnDragStopped = function()
+        SavePosition()
+        ApplySaved()
+    end
+    windowHeader = header
+    local player = ns.Player
+    header:SetDragEnabled(not (player and player.IsLocked and player.IsLocked()))
+
+    body = CreateFrame("Frame", nil, window)
+    BuildInput() -- before the body's restyle below, which places it
+    ns.Widgets.AttachThemeAutoRestyle(body, function(theme)
+        body:ClearAllPoints()
+        body:SetPoint("TOPLEFT", window.Content, "TOPLEFT", 0, -(ns.Widgets.HeaderHeight(theme) + theme.spacing))
+        body:SetPoint("BOTTOMRIGHT", window.Content, "BOTTOMRIGHT", 0, 0)
+        inputRow:ClearAllPoints()
+        inputRow:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+        inputRow:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, 0)
+        if list then
+            list:ClearAllPoints()
+            list:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -(CONTROL_HEIGHT + theme.spacing))
+            list:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+        end
+        Place()
+    end)
+
+    list = ns.Panes.List.Create(body, {
+        rowHeight = m.rowHeight,
+        getData = GetData,
+        renderRow = ns.Browser.RenderRow,
+        onClick = OnRowClick,
+        onRightClick = OnRowRightClick,
+        isClickable = IsRowClickable,
+        getViewKey = GetViewKey,
+        onLastVisible = OnLastVisible,
+        getEmptyText = function() return Search.EmptyText(CurrentView()) end,
+        emptyText = ns.L.WOWIFY_SEARCH_IDLE,
+        header = { height = m.headerStripHeight, build = BuildHeaderStrip, update = UpdateHeaderStrip,
+            isShown = HeaderShown },
+    })
+    local theme = ns.Themes.Current()
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -(CONTROL_HEIGHT + theme.spacing))
+    list:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    BuildNotice()
+
+    -- The box follows whether the player can search while the window is open.
+    local unsubscribe
+    window:HookScript("OnShow", function()
+        Search.Reposition()
+        RefreshPlayerTabs()
+        ApplyEnabled()
+        if not unsubscribe then
+            unsubscribe = ns.State.Subscribe("canSearch", ApplyEnabled)
+        end
+    end)
+    -- The box never keeps the keyboard while the window is hidden, and a search
+    -- waiting on a typing pause is dropped.
+    window:HookScript("OnHide", function()
+        RefreshPlayerTabs()
+        typingSeq = typingSeq + 1
+        box:ClearFocus()
+        if unsubscribe then
+            unsubscribe()
+            unsubscribe = nil
+        end
+    end)
+    return true
+end
+
+-- Opens the window; false when it cannot be opened (the player is not built).
+function Search.Show()
+    if not EnsureBuilt() then return false end
+    window:Show()
+    return true
+end
+
+function Search.Hide()
+    if window then window:Hide() end
+end
+
+function Search.Toggle()
+    if window and window:IsShown() then
+        Search.Hide()
+    else
+        Search.Show()
+    end
+end
+
+-- Open, whether or not the player is on screen right now.
+function Search.IsShown()
+    return window ~= nil and window:IsShown()
+end
+
+-- Open and actually on screen (the player is shown too).
+function Search.IsVisible()
+    return window ~= nil and window:IsVisible()
+end
+
+-- Files of covers the results name are loaded ahead of the rows drawing them, by
+-- the Playlists window's holder. Works with the window never built.
+if ns.State and ns.State.Subscribe then
+    ns.State.Subscribe("search", function(_, state)
+        local s = state.search
+        if s and s.rows and #s.rows > 0 and ns.Browser and ns.Browser.PreloadArtFiles then
+            ns.Browser.PreloadArtFiles(s.rows)
+        end
+    end)
+end
