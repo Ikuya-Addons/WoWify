@@ -14,6 +14,10 @@ jobs:
           go-version-file: companion/go.mod
       - run: cd companion && go vet ./...
       - run: cd companion && go test ./...
+      # Known vulnerabilities the build can reach, the Go standard library's
+      # included: a failure here usually means the toolchain line in go.mod
+      # needs the newest patch release.
+      - run: cd companion && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.16.0
