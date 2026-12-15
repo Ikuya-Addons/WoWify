@@ -835,7 +835,8 @@ function Widgets.CreateHeader(panel, titleText)
     -- is" behavior the original DialogHeaderTemplate-based close button had.
     header.CloseButton = Widgets.CreateIconButton(header, {
         size = HEADER_CLOSE_SIZE,
-        icon = { glyph = ns.L.WOWIFY_UI_CLOSE_GLYPH },
+        -- A capital letter is drawn above and left of the middle of its line.
+        icon = { glyph = ns.L.WOWIFY_UI_CLOSE_GLYPH, offsetX = 1, offsetY = -1 },
         tooltip = ns.L.WOWIFY_UI_CLOSE,
         tooltipAnchor = "ANCHOR_LEFT",
         onClick = function() panel:Hide() end,
@@ -963,8 +964,9 @@ local ICON_BUTTON_PRESSED_OFFSET = 1
 --                  { glyph = "text" } -- a plain text glyph, for a control
 --                  with no suitable Blizzard icon (mirrors CreateHeader's
 --                  own close-button glyph). A glyph may come with
---                  offsetY, which moves it up (or, negative, down) for a
---                  character that does not sit in the middle of its line.
+--                  offsetX and offsetY, which move it right and up (or,
+--                  negative, left and down) for a character that does not
+--                  sit in the middle of its line.
 --   enabled        bool, default true.
 --   active         nil | true | false. nil means "not a toggle" -- the icon
 --                  always renders in buttonIcon. true/false means "this IS
@@ -1088,9 +1090,10 @@ function Widgets.CreateIconButton(parent, opts)
     local tooltipAnchor = opts.tooltipAnchor or "ANCHOR_RIGHT"
     local hovered, pressed = false, false
 
+    local glyphOffsetX = opts.icon and opts.icon.glyph and tonumber(opts.icon.offsetX) or 0
     local glyphOffsetY = opts.icon and opts.icon.glyph and tonumber(opts.icon.offsetY) or 0
     button.Glyph:ClearAllPoints()
-    button.Glyph:SetPoint("CENTER", button, "CENTER", 0, glyphOffsetY)
+    button.Glyph:SetPoint("CENTER", button, "CENTER", glyphOffsetX, glyphOffsetY)
 
     -- The icon and glyph step down one unit while pressed.
     local function ApplyFeedback()
@@ -1108,7 +1111,7 @@ function Widgets.CreateIconButton(parent, opts)
         button.Icon:ClearAllPoints()
         button.Icon:SetPoint("CENTER", button, "CENTER", 0, dy)
         button.Glyph:ClearAllPoints()
-        button.Glyph:SetPoint("CENTER", button, "CENTER", 0, dy + glyphOffsetY)
+        button.Glyph:SetPoint("CENTER", button, "CENTER", glyphOffsetX, dy + glyphOffsetY)
     end
 
     local function ShowTooltip(self)
