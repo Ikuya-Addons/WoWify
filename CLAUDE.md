@@ -45,7 +45,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,media,protocol,spicetify,tray,ui,update,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,spicetify,tray,ui,update,version,wow}
 spicetify/           optional Spicetify extension (one plain JavaScript file) and its tests
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
@@ -92,7 +92,9 @@ Go:
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
   folder.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
-  release lookup and download.
+  release lookup and download and, only while the user has turned on online lyrics (off by
+  default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
+  artist, album and length.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
   `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`) and `checksums.txt`
   (`<sha256>  <name>` lines). The release build sets `version.Version` and `update.Repo` with `-X`.
@@ -133,7 +135,8 @@ regardless of what it enables:
   state, no bot logic, no automation triggers).
 - No multi-client broadcasting of any input, ever.
 - Write only to the locations listed under the Go conventions. The registry value is the only
-  registry write. Network use is anonymous HTTPS to GitHub and nothing else.
+  registry write. Network use is anonymous HTTPS to GitHub and, when the user opts in to online
+  lyrics, to `lrclib.net`; nothing else.
 
 ## What not to do
 
