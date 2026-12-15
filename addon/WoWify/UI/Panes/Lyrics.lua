@@ -275,6 +275,20 @@ function Lyrics.Create(parent)
 
     frame.Slots = {}
     frame.Buttons = {}
+
+    -- A slot's colour: the accent for the current line, the body colour for a
+    -- line under the pointer that a click would seek to, else muted.
+    local function ColorSlot(slot)
+        local theme = ns.Themes.Current()
+        local button = frame.Buttons[slot]
+        local color = theme.textMuted
+        if button.isCurrent then
+            color = theme.textAccent
+        elseif button.canSeek and button:IsShown() and button:IsMouseOver() then
+            color = theme.textBody
+        end
+        frame.Slots[slot]:SetTextColor(color.r, color.g, color.b, color.a)
+    end
     for i = 1, VISIBLE_SLOTS do
         local fs = frame:CreateFontString(nil, "OVERLAY")
         -- Placeholder font immediately on creation, before anything else
@@ -294,6 +308,8 @@ function Lyrics.Create(parent)
         -- The slot's click target, created once.
         local button = CreateFrame("Button", nil, frame)
         button:RegisterForClicks("LeftButtonUp")
+        button:SetScript("OnEnter", function() ColorSlot(i) end)
+        button:SetScript("OnLeave", function() ColorSlot(i) end)
         button:SetScript("OnMouseWheel", function(_, delta)
             if onWheel then onWheel(delta) end
         end)
@@ -422,11 +438,10 @@ function Lyrics.Create(parent)
                 local isCurrent = currentIndex ~= nil and lineIndex == currentIndex
                 if isCurrent then
                     ns.Themes.SetFont(fs, theme, theme.fontSizeBody, "")
-                    fs:SetTextColor(theme.textAccent.r, theme.textAccent.g, theme.textAccent.b, theme.textAccent.a)
                 else
                     ns.Themes.SetFont(fs, theme, theme.fontSizeSmall, "")
-                    fs:SetTextColor(theme.textMuted.r, theme.textMuted.g, theme.textMuted.b, theme.textMuted.a)
                 end
+                frame.Buttons[slot].isCurrent = isCurrent
                 if width > 0 then
                     fs:SetWidth(width)
                 end
@@ -470,6 +485,9 @@ function Lyrics.Create(parent)
                 button:EnableMouse(synced)
                 button:EnableMouseWheel(true)
                 button:Show()
+                -- Only a line with words is worth pointing out as a seek target.
+                button.canSeek = synced and (shownLines[button.lineIndex].text or "") ~= ""
+                ColorSlot(slot)
                 y = y + height
             end
         end
