@@ -111,15 +111,21 @@ Go:
   login is never written to a file, the log, the settings window or the game. When the user
   installs, updates or removes Spicetify from the companion, also Spicetify's own two folders
   (`%LOCALAPPDATA%\spicetify` and its user data folder, normally `%APPDATA%\spicetify`).
-- The companion runs `spicetify.exe` by its full path with fixed arguments and no shell, and
-  only on the user's click or under the automatic-update setting (off by default). Spicetify, not the companion, changes the Spotify app's files. Nothing the
+- The companion runs `spicetify.exe` by its full path with fixed arguments and no shell. It
+  changes something only on the user's click or under the automatic-update setting (off by
+  default). To show what is installed it also asks an installed Spicetify for its version and
+  its extension list: once when the companion starts, after one of its own jobs, when Spicetify's files changed, or when the
+  Settings or Tools page is shown, never on a timer. Spicetify, not the companion, changes the
+  Spotify app's files. Nothing the
   user typed is ever passed to it, and its output is shown in the window, never logged. A
   Spicetify release is unpacked only after its SHA-256 matches the one GitHub publishes for it.
   The companion does not change `PATH`.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
-  release lookup and download (its own releases and, when the user installs or updates
-  Spicetify from the companion, those of `spicetify/cli` and `spicetify/marketplace`, plus the one `color.ini` file of
-  Marketplace's placeholder theme from `raw.githubusercontent.com`) and,
+  release lookup and download: its own releases; the latest `spicetify/cli` release, looked
+  up only while a Spicetify is installed or the Tools page is shown; and, when the user
+  installs or updates Spicetify from the companion, the `spicetify/cli` and
+  `spicetify/marketplace` downloads plus the one `color.ini` file of Marketplace's placeholder
+  theme from `raw.githubusercontent.com`. And,
   only while the user has turned on online lyrics (off by
   default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
   artist, album and length. Once the user has connected a Spotify account (off until they do,
