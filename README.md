@@ -123,7 +123,7 @@ for and download updates. The optional Spicetify link is a connection between tw
 your own PC and is off unless you turn it on. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
 with Windows. The companion keeps a small settings file and a log
 on your own PC, under `%APPDATA%\WoWify`, and, if you use the Spicetify link, a small folder
-(`covers`, never more than 12 MB) of prepared playlist pictures so they show sooner next time.
+(`covers`, never more than 8 MB) of playlist pictures so they show sooner next time.
 
 ## Third-party notices
 
