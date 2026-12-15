@@ -341,7 +341,12 @@ test("constants", () => {
 });
 
 test("the file has no dynamic code and no URL but the companion's and Spotify's own servers", () => {
-  const src = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
+  const raw = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
+  // The one exception: the name of the SVG format, which the mark in Spotify's top bar is drawn
+  // with. It is a name the browser knows, not an address; nothing is ever asked of it.
+  const svgName = '"http://www.w3.org/2000/svg"';
+  assert.strictEqual(raw.split(svgName).length, 2, "the SVG format's name appears exactly once");
+  const src = raw.replace(svgName, '""');
   for (const bad of ["eval(", "new Function", "innerHTML", "http://", "import("]) {
     assert.ok(!src.includes(bad), "wowify.js must not contain " + bad);
   }
@@ -1263,4 +1268,119 @@ test("buildState reports can.lyrics only when it was probed", () => {
 test("the search code logs nothing and the file stays free of console output", () => {
   const src = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
   assert.ok(!/console\./.test(src), "wowify.js must not log");
+});
+
+// ---- The mark in Spotify's top bar ----
+
+function fakeEl(tag) {
+  const el = {
+    tagName: String(tag).toUpperCase(), id: "", attrs: {}, children: [], parentElement: null,
+    setAttribute: function (k, v) { el.attrs[k] = String(v); },
+    getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(el.attrs, k) ? el.attrs[k] : null; },
+    appendChild: function (c) { return el.insertBefore(c, null); },
+    insertBefore: function (c, before) {
+      if (c.parentElement) c.parentElement.removeChild(c);
+      const i = before ? el.children.indexOf(before) : -1;
+      if (before && i < 0) throw new Error("not a child");
+      if (i < 0) el.children.push(c); else el.children.splice(i, 0, c);
+      c.parentElement = el;
+      return c;
+    },
+    removeChild: function (c) {
+      const i = el.children.indexOf(c);
+      if (i < 0) throw new Error("not a child");
+      el.children.splice(i, 1);
+      c.parentElement = null;
+      return c;
+    },
+  };
+  Object.defineProperty(el, "firstElementChild", { get: function () { return el.children[0] || null; } });
+  Object.defineProperty(el, "nextElementSibling", { get: function () {
+    const sibs = el.parentElement ? el.parentElement.children : [];
+    return sibs[sibs.indexOf(el) + 1] || null;
+  } });
+  Object.defineProperty(el, "previousElementSibling", { get: function () {
+    const sibs = el.parentElement ? el.parentElement.children : [];
+    return sibs[sibs.indexOf(el) - 1] || null;
+  } });
+  return el;
+}
+
+// A top bar: [group of buttons][profile button]; group is left out when withGroup is false.
+function fakeTopBar(withGroup) {
+  const root = fakeEl("div");
+  const bar = fakeEl("div");
+  root.appendChild(bar);
+  let group = null;
+  if (withGroup) {
+    group = fakeEl("div");
+    group.appendChild(fakeEl("button"));
+    group.appendChild(fakeEl("button"));
+    bar.appendChild(group);
+  }
+  const user = fakeEl("button");
+  user.setAttribute("data-testid", "user-widget-link");
+  bar.appendChild(user);
+  function walk(el, fn) { if (fn(el)) return el; for (const c of el.children) { const r = walk(c, fn); if (r) return r; } return null; }
+  const doc = {
+    createElement: fakeEl,
+    createElementNS: function (ns, tag) { const el = fakeEl(tag); el.ns = ns; return el; },
+    getElementById: function (id) { return walk(root, function (e) { return e.id === id; }); },
+    querySelector: function (sel) {
+      assert.strictEqual(sel, '[data-testid="user-widget-link"]');
+      return walk(root, function (e) { return e.getAttribute("data-testid") === "user-widget-link"; });
+    },
+  };
+  return { doc: doc, bar: bar, group: group, user: user };
+}
+
+test("placeBadge puts the mark first among the top bar's buttons, once", () => {
+  const t = fakeTopBar(true);
+  const notif = t.group.children[0];
+  const el = h.placeBadge(t.doc, true, "WoWify is connected");
+  assert.strictEqual(el.id, h.BADGE_ID);
+  assert.strictEqual(t.group.children[0], el);
+  assert.strictEqual(t.group.children[1], notif, "the mark sits left of the first button");
+  assert.strictEqual(el.getAttribute("role"), "img");
+  assert.strictEqual(el.getAttribute("aria-label"), "WoWify is connected");
+  assert.strictEqual(el.children[0].tagName, "SVG");
+  assert.strictEqual(el.children[0].ns, "http://www.w3.org/2000/svg");
+  assert.strictEqual(h.placeBadge(t.doc, true, "WoWify is connected"), el);
+  assert.strictEqual(t.group.children.length, 3);
+});
+
+test("placeBadge moves the mark back when Spotify redraws around it", () => {
+  const t = fakeTopBar(true);
+  const el = h.placeBadge(t.doc, true, "x");
+  const added = fakeEl("button");
+  t.group.insertBefore(added, el); // Spotify added a button in front
+  h.placeBadge(t.doc, true, "x");
+  assert.strictEqual(t.group.children[0], el);
+  assert.strictEqual(t.group.children.length, 4);
+  t.group.removeChild(el); // Spotify threw the mark away
+  const again = h.placeBadge(t.doc, true, "x");
+  assert.strictEqual(t.group.children[0], again);
+});
+
+test("placeBadge takes the mark away when not connected", () => {
+  const t = fakeTopBar(true);
+  h.placeBadge(t.doc, true, "x");
+  assert.strictEqual(h.placeBadge(t.doc, false, "x"), null);
+  assert.strictEqual(t.group.children.length, 2);
+  assert.strictEqual(t.doc.getElementById(h.BADGE_ID), null);
+  assert.strictEqual(h.placeBadge(t.doc, false, "x"), null);
+});
+
+test("placeBadge without a button group sits just before the profile button", () => {
+  const t = fakeTopBar(false);
+  const el = h.placeBadge(t.doc, true, "x");
+  assert.deepStrictEqual(t.bar.children, [el, t.user]);
+  assert.strictEqual(h.placeBadge(t.doc, true, "x"), el);
+  assert.strictEqual(t.bar.children.length, 2);
+});
+
+test("placeBadge does nothing while Spotify has no top bar", () => {
+  const doc = { getElementById: function () { return null; }, querySelector: function () { return null; } };
+  assert.strictEqual(h.placeBadge(doc, true, "x"), null);
+  assert.strictEqual(h.badgeHome(doc), null);
 });
