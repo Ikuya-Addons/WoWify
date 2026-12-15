@@ -1486,7 +1486,41 @@ function Widgets.CreateStatusBar(parent, opts)
     -- ordering CreateIconButton's disabled state already implies (disabled wins over any
     -- other hover state). A bar that is both disabled AND indeterminate (e.g. disconnected,
     -- where Progress() also returns nil) shows the disabled reason, not "Unknown length".
+    -- opts.hoverText(ratio), when given, names the place under the pointer (a
+    -- time, for the seek bar): shown in a tooltip that follows the pointer
+    -- along the bar, while the bar can be seeked. A child frame's OnUpdate
+    -- does the following, shown only while the pointer is over the bar; the
+    -- bar's own OnUpdate belongs to dragging.
+    local hoverTracker, hoverShown
+    local function UpdateHoverText()
+        local ratio = canSeek and not indeterminate and ComputeSeekRatio() or nil
+        local text = ratio and opts.hoverText(ratio) or nil
+        if text == hoverShown then return end
+        hoverShown = text
+        if text then
+            GameTooltip:SetOwner(bar, "ANCHOR_TOP")
+            GameTooltip:SetText(text, 1, 1, 1)
+            GameTooltip:Show()
+        elseif GameTooltip:GetOwner() == bar then
+            GameTooltip:Hide()
+        end
+    end
+    local function StopHoverText()
+        if hoverTracker then hoverTracker:Hide() end
+        hoverShown = nil
+    end
+
     bar:SetScript("OnEnter", function(self)
+        if opts.hoverText and canSeek and not indeterminate then
+            if not hoverTracker then
+                hoverTracker = CreateFrame("Frame", nil, bar)
+                hoverTracker:SetScript("OnUpdate", UpdateHoverText)
+            end
+            hoverShown = nil
+            hoverTracker:Show()
+            UpdateHoverText()
+            return
+        end
         if not canSeek and disabledReason then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(disabledReason, 1, 1, 1, 1, true)
@@ -1498,6 +1532,7 @@ function Widgets.CreateStatusBar(parent, opts)
         end
     end)
     bar:SetScript("OnLeave", function()
+        StopHoverText()
         GameTooltip:Hide()
     end)
 
@@ -1523,6 +1558,7 @@ function Widgets.CreateStatusBar(parent, opts)
     AttachThemeAutoRestyle(bar, ApplyStyle, RefreshIndeterminateVisibility, function()
         StopIndeterminateAnimation()
         AbortSeek()
+        StopHoverText()
     end)
 
     -- `reason`, like opts.disabledReason, is only ever shown while `value` is false --

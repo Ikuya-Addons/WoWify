@@ -1506,6 +1506,14 @@ local function EnsureBuilt()
 
     bar = ns.Widgets.CreateStatusBar(panel, {
         height = STANDARD_BAR_HEIGHT,
+        -- The time a click at the pointer would seek to.
+        hoverText = function(ratio)
+            local duration = ns.State.Get().duration
+            if duration and duration > 0 then
+                return FormatTime(ratio * duration)
+            end
+            return nil
+        end,
         -- The bar follows the cursor while the mouse is down; the one seek
         -- command goes out on release.
         onSeek = function(ratio)
