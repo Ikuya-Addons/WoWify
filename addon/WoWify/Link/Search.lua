@@ -24,9 +24,10 @@ local _, ns = ...
 -- the result rows of the revision the companion announces (paged, like the
 -- library's index); the songs of the opened album or playlist, while the window
 -- shows near their end; then the covers of the result rows, but only once the
--- set has been on screen COVER_SETTLE_SECONDS (typing must not burn art files,
--- of which there are 120 for the whole UI load, shared with the library), and
--- never while a list is open. Nothing is asked while the window is hidden.
+-- set has been on screen a moment: COVER_SETTLE_SECONDS for a search sent while
+-- typing (typing must not burn art files, of which there are 120 for the whole
+-- UI load, shared with the library), COVER_SETTLE_FAST_SECONDS for one the user
+-- asked for outright; and never while a list is open. Nothing is asked while the window is hidden.
 --
 -- A NEW SET. Submit, OpenArtist and Back send a command and drop what is held
 -- (rows are shown as loading, not dimmed). The old revision is still what State
@@ -53,8 +54,9 @@ local RETRY_SECONDS = 0.15
 -- loaded beyond the last one on screen.
 local LOOK_AHEAD = 40
 local COVER_SETTLE_SECONDS = 0.7
+local COVER_SETTLE_FAST_SECONDS = 0.1
 local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
-local COVER_ASK_FAST_SECONDS = 0.4 -- the same while a row near the top still has no answer
+local COVER_ASK_FAST_SECONDS = 0.25 -- the same while a row near the top still has no answer
 local COVER_FAST_ROWS = 10
 local COVER_MAX_ASKS = 12       -- per result set, so a companion that never answers finally is left alone
 local WAIT_SECONDS = 4
@@ -72,6 +74,7 @@ local retryAt        -- do not ask before this time (after a "loading" answer)
 local noneSince      -- when the first of the current run of "none" answers came
 local coverAskedAt, coverAsks, lastWasCover = nil, 0, false
 local shownAt        -- when the current set was first seen with the window visible
+local coverSettle = COVER_SETTLE_FAST_SECONDS -- how long the current set waits before its covers are asked
 local lastVisible = 0
 local pending        -- commands waiting for their revisions: see Search.NewPending
 local heldSet        -- { query, title, depth } of the settled set before the commands, to fall back to
@@ -198,8 +201,8 @@ end
 -- Sends a query. Text is clipped to what the link carries; empty text clears the
 -- results (and tells the companion to drop its set when it holds one). Returns
 -- true, or false and a reason. `escaped`: the text came from a box that reports
--- a typed "|" as "||".
-function Search.Submit(text, escaped)
+-- a typed "|" as "||". `typed`: sent while typing, not asked for outright.
+function Search.Submit(text, escaped, typed)
     local P = Protocol()
     text = P.ClipSearchText(Search.Unescape(text, escaped))
     local state = ns.State.Get()
@@ -217,6 +220,7 @@ function Search.Submit(text, escaped)
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
     if not ok then return false, withdrawn end
     BeginSet(text, 0, nil, withdrawn)
+    coverSettle = typed and COVER_SETTLE_SECONDS or COVER_SETTLE_FAST_SECONDS
     return true
 end
 
@@ -229,6 +233,7 @@ function Search.OpenArtist(item)
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_ARTIST, item, "")
     if not ok then return false, withdrawn end
     BeginSet(s.query, 1, row.name, withdrawn)
+    coverSettle = COVER_SETTLE_FAST_SECONDS
     return true
 end
 
@@ -261,6 +266,7 @@ function Search.Back()
         local ok, withdrawn = ns.Link.Controls.Search(Protocol().SEARCH_OP_BACK, 0, "")
         if not ok then return false, withdrawn end
         BeginSet(s.query, s.depth - 1, nil, withdrawn)
+        coverSettle = COVER_SETTLE_FAST_SECONDS
         return true
     end
     return false, "nothing to go back from"
@@ -319,7 +325,7 @@ end
 local function CoverRequest(now, rev, s)
     if s.open or coverAsks >= COVER_MAX_ASKS then return nil end
     if not shownAt then shownAt = now end
-    if now - shownAt < COVER_SETTLE_SECONDS then return nil end
+    if now - shownAt < coverSettle then return nil end
     local missing
     for i = 1, #s.rows do
         if s.rows[i].art == nil then missing = i break end

@@ -290,9 +290,9 @@ local function BoxText()
     return Link().Unescape(box:GetText(), BOX_ESCAPES_PIPES)
 end
 
-local function Submit(text)
+local function Submit(text, typed)
     typingSeq = typingSeq + 1
-    local ok = Link().Submit(text, BOX_ESCAPES_PIPES)
+    local ok = Link().Submit(text, BOX_ESCAPES_PIPES, typed)
     if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
 end
 
@@ -527,7 +527,7 @@ local function OnTextChanged(_, userInput)
         local mine = typingSeq
         C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
             if mine == typingSeq and window and window:IsShown() then
-                Submit(action == "clear" and "" or box:GetText())
+                Submit(action == "clear" and "" or box:GetText(), true)
             end
         end)
     end

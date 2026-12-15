@@ -84,9 +84,9 @@ local function Ask(ns, S, answer)
 end
 
 -- Submits "abba", lets the companion announce `rev` and loads `n` result rows.
-local function Searched(rev, n, kind)
+local function Searched(rev, n, kind, typed)
     local ns, S = Fresh(0)
-    assertEqual(S.Submit("abba"), true, "submit")
+    assertEqual(S.Submit("abba", nil, typed), true, "submit")
     ns.State.Set({ searchRev = rev })
     Ask(ns, S, function(r) return ResultList(rev, r.offset, n, Rows(1, n, kind)) end)
     return ns, S
@@ -405,8 +405,17 @@ test("an empty finished set is the no results state", function()
     assertEqual(Next(ns, S), nil, "nothing more to ask")
 end)
 
-test("covers wait until the set has been on screen for 0.7 s, then are asked from the first row without one", function()
+test("covers of a search the user asked for outright are asked after 0.1 s on screen", function()
     local ns, S = Searched(2, 5)
+    assertEqual(Next(ns, S), nil, "the clock starts when the set is first seen")
+    WowStub.SetTime(GetTime() + 0.05)
+    assertEqual(Next(ns, S), nil, "not yet")
+    WowStub.SetTime(GetTime() + 0.06)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_COVERS, "kind")
+end)
+
+test("covers of a search sent while typing wait 0.7 s on screen, then are asked from the first row without one", function()
+    local ns, S = Searched(2, 5, nil, true)
     assertEqual(Next(ns, S), nil, "the clock starts when the set is first seen")
     WowStub.SetTime(100.5)
     assertEqual(Next(ns, S), nil, "not yet")
