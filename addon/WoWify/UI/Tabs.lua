@@ -38,6 +38,9 @@ local Tabs = {}
 ns.Tabs = Tabs
 
 local TAB_HEIGHT = 20
+-- The height of the tab row alone, which is all that shows while the panes are
+-- collapsed.
+Tabs.ROW_HEIGHT = TAB_HEIGHT
 local TAB_GAP = 2
 local TAB_PAD_X = 10
 local UNDERLINE_HEIGHT = 1
@@ -79,7 +82,7 @@ local function BuildTabButton(tabRow, spec)
     button.Label:SetText(spec.label or spec.id or "")
 
     button:SetScript("OnClick", function()
-        tabRow.owner:SelectTab(spec.id)
+        tabRow.owner:ClickTab(spec.id)
     end)
 
     return button
@@ -115,6 +118,9 @@ end
 -- changes neither the active tab nor the shown pane (it needs no `build`).
 -- `isLit()`, optional, makes its label accent-coloured while it returns true
 -- (a window the action opened); strip:Refresh() repaints after that changes.
+-- Clicking the tab of the pane on show collapses the panes, leaving the tab row
+-- alone with no tab marked active; clicking a pane's tab shows them again.
+-- strip.OnCollapsedChanged(collapsed), when set, is told of every change.
 -- `label` is
 -- already caller-localized text (ns.L[...] resolved by the caller, per
 -- this addon's "every file that touches ns.L owns its own keys"
@@ -150,6 +156,7 @@ function Tabs.Create(parent, specs)
     local buttons = {}
     local panes = {}
     local activeId = nil
+    local collapsed = false
 
     local previousButton
     for _, spec in ipairs(specs) do
@@ -166,7 +173,7 @@ function Tabs.Create(parent, specs)
 
     local function PositionActiveMask()
         local button = buttons[activeId]
-        if not button then
+        if not button or collapsed then
             strip.ActiveMask:Hide()
             return
         end
@@ -188,7 +195,7 @@ function Tabs.Create(parent, specs)
             theme.panelBg.from.r, theme.panelBg.from.g, theme.panelBg.from.b, theme.panelBg.from.a)
 
         for _, spec in ipairs(specs) do
-            ApplyButtonStyle(theme, buttons[spec.id], spec.id == activeId,
+            ApplyButtonStyle(theme, buttons[spec.id], spec.id == activeId and not collapsed,
                 spec.isLit ~= nil and spec.isLit() == true)
         end
     end
@@ -234,9 +241,42 @@ function Tabs.Create(parent, specs)
         activeId = id
         EnsurePaneBuilt(matchedSpec)
         ShowPane(id)
+        if collapsed then
+            strip:SetCollapsed(false)
+            return true
+        end
         PositionActiveMask()
         ApplyStyle(ns.Themes.Current())
         return true
+    end
+
+    -- Hides or shows the panes. `quiet` leaves OnCollapsedChanged uncalled.
+    function strip:SetCollapsed(value, quiet)
+        value = value and true or false
+        if value == collapsed then
+            return
+        end
+        collapsed = value
+        strip.PaneHost:SetShown(not collapsed)
+        PositionActiveMask()
+        ApplyStyle(ns.Themes.Current())
+        if not quiet and strip.OnCollapsedChanged then
+            strip.OnCollapsedChanged(collapsed)
+        end
+    end
+
+    function strip:IsCollapsed()
+        return collapsed
+    end
+
+    -- A click on a tab: the tab of the pane on show collapses the panes,
+    -- anything else selects.
+    function strip:ClickTab(id)
+        if id == activeId and not collapsed then
+            strip:SetCollapsed(true)
+            return true
+        end
+        return strip:SelectTab(id)
     end
 
     function strip:Refresh()

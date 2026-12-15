@@ -995,8 +995,13 @@ local function ApplyLayout(layoutName)
         -- top inset before the header, one for the bottom inset after the
         -- volume row -- symmetric with panel.Content's own top+bottom inset
         -- in Widgets.CreatePanel.
+        -- With the panes collapsed only the tab row is left below the volume row.
+        local extraHeight = 0
+        if isExpanded then
+            extraHeight = tabStrip:IsCollapsed() and (theme.spacing + ns.Tabs.ROW_HEIGHT) or EXPANDED_EXTRA_HEIGHT
+        end
         local panelHeight = theme.panelInset + headerHeight + theme.spacing + contentHeight + theme.panelInset
-            + (isExpanded and EXPANDED_EXTRA_HEIGHT or 0)
+            + extraHeight
         panel:SetSize(STANDARD_WIDTH, panelHeight)
     end
 
@@ -1655,6 +1660,22 @@ local function EnsureBuilt()
     tabStrip = ns.Tabs.Create(expandedRegion, BuildTabSpecs())
     tabStrip:SetPoint("TOPLEFT", expandedRegion, "TOPLEFT", 0, 0)
     tabStrip:SetPoint("BOTTOMRIGHT", expandedRegion, "BOTTOMRIGHT", 0, 0)
+    tabStrip:SetCollapsed(EnsureProfile().tabsCollapsed == true, true)
+    -- Collapsing or showing the panes resizes the window. Its top edge stays
+    -- where it is, so the tab that was clicked does not move from under the
+    -- pointer: the window is anchored by its centre, which moves by half of
+    -- the change.
+    tabStrip.OnCollapsedChanged = function(collapsed)
+        EnsureProfile().tabsCollapsed = collapsed or nil
+        local before = panel:GetHeight()
+        SavePosition()
+        ApplyLayout(currentLayout)
+        local position = EnsureProfile().position
+        if position then
+            position.y = position.y - (panel:GetHeight() - before) * (panel:GetScale() or 1) / 2
+        end
+        RestorePosition()
+    end
 
     -- Compact-only drag: the header is hidden in compact (see ApplyLayout),
     -- so the whole bar itself becomes the drag handle, matching design
@@ -1816,7 +1837,7 @@ end
 -- whether the queue is worth a slot; it reads three flags and builds nothing.
 function Player.IsQueueTabVisible()
     return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
-        and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue"
+        and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue" and not tabStrip:IsCollapsed()
 end
 
 -- True while the Playlists window is on screen: the player shown, with the
