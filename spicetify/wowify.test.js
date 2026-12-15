@@ -31,7 +31,7 @@ test("buildState from a full Player.data", () => {
     shuffle: true,
     repeat: 2,
     liked: true,
-    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false },
+    can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false, lyrics: false },
   });
 });
 
@@ -50,7 +50,7 @@ test("buildState with missing metadata gives empty strings", () => {
     assert.strictEqual(s.positionMs, 0);
     assert.strictEqual(s.playing, false);
     assert.strictEqual(s.liked, false);
-    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false });
+    assert.deepStrictEqual(s.can, { seek: false, like: false, shuffle: false, repeat: false, queue: false, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false, lyrics: false });
     assert.ok(!("track" in s));
   }
 });
@@ -330,14 +330,16 @@ test("constants", () => {
   assert.strictEqual(h.PROTO, 1);
 });
 
-test("the file has no dynamic code and no URL but the companion's and Spotify's two image servers", () => {
+test("the file has no dynamic code and no URL but the companion's and Spotify's own servers", () => {
   const src = fs.readFileSync(path.join(__dirname, "wowify.js"), "utf8");
   for (const bad of ["eval(", "new Function", "innerHTML", "http://", "import("]) {
     assert.ok(!src.includes(bad), "wowify.js must not contain " + bad);
   }
   // api.spotify.com is Spotify's own Web API, asked through Spotify's client (Spicetify.CosmosAsync)
   // only as the fallback of a search the user made from the game.
-  const allowed = ["ws://127.0.0.1", "https://i.scdn.co/image/", "https://mosaic.scdn.co/300/", "https://api.spotify.com/v1/"];
+  // spclient.wg.spotify.com/color-lyrics is where Spotify's client reads a song's lyrics, asked
+  // the same way and only while the Lyrics tab is open in the game.
+  const allowed = ["ws://127.0.0.1", "https://i.scdn.co/image/", "https://mosaic.scdn.co/300/", "https://api.spotify.com/v1/", "https://spclient.wg.spotify.com/color-lyrics/v2/track/"];
   for (const m of src.matchAll(/\b[a-z]+:\/\/[^"'\s]*/g)) {
     assert.ok(allowed.some((a) => m[0].startsWith(a)), "unexpected URL " + m[0]);
   }
@@ -1213,6 +1215,39 @@ test("an artist page never spends more than the whole budget", async () => {
 test("buildState reports can.search only when it was probed", () => {
   assert.strictEqual(h.buildState(playerData, false, { ...allCaps, search: true }).can.search, true);
   assert.strictEqual(h.buildState(playerData, false, allCaps).can.search, false);
+});
+
+// ---- Lyrics ----
+
+test("lyricsUrl is made only for a song's address", () => {
+  assert.strictEqual(h.lyricsUrl("spotify:track:" + sid(1)), "https://spclient.wg.spotify.com/color-lyrics/v2/track/" + sid(1) + "?format=json&vocalRemoval=false&market=from_token");
+  for (const bad of [undefined, "", "spotify:album:" + sid(1), "spotify:track:short", "spotify:track:" + sid(1) + "/../x"]) assert.strictEqual(h.lyricsUrl(bad), "");
+});
+
+test("parseLyricsResponse reads timed lines, keeps gaps, and tolerates bad rows", () => {
+  const out = h.parseLyricsResponse({ lyrics: { syncType: "LINE_SYNCED", lines: [
+    { startTimeMs: "16920", words: " You can dance " }, null, { startTimeMs: "20000", words: "" }, { startTimeMs: 24700, words: "x".repeat(300) }, { words: null },
+  ] } });
+  assert.strictEqual(out.synced, true);
+  assert.deepStrictEqual(out.lines.slice(0, 2), [[16920, "You can dance"], [20000, ""]]);
+  assert.strictEqual(out.lines[2][0], 24700);
+  assert.strictEqual(out.lines[2][1].length, 200);
+  assert.deepStrictEqual(out.lines[3], [0, ""]);
+});
+
+test("parseLyricsResponse gives untimed lines time 0, caps the count, and refuses what has no words", () => {
+  const plain = h.parseLyricsResponse({ lyrics: { syncType: "UNSYNCED", lines: [{ startTimeMs: "5", words: "a" }, { startTimeMs: "9", words: "b" }] } });
+  assert.deepStrictEqual(plain, { synced: false, lines: [[0, "a"], [0, "b"]] });
+  const many = h.parseLyricsResponse({ lyrics: { syncType: "LINE_SYNCED", lines: Array.from({ length: 500 }, (_, i) => ({ startTimeMs: i, words: "w" })) } });
+  assert.strictEqual(many.lines.length, 400);
+  for (const none of [null, {}, { code: 404 }, { lyrics: {} }, { lyrics: { lines: [] } }, { lyrics: { syncType: "LINE_SYNCED", lines: [{ startTimeMs: "1", words: " " }] } }]) {
+    assert.strictEqual(h.parseLyricsResponse(none), null);
+  }
+});
+
+test("buildState reports can.lyrics only when it was probed", () => {
+  assert.strictEqual(h.buildState(playerData, false, { ...allCaps, lyrics: true }).can.lyrics, true);
+  assert.strictEqual(h.buildState(playerData, false, allCaps).can.lyrics, false);
 });
 
 test("the search code logs nothing and the file stays free of console output", () => {

@@ -10,8 +10,8 @@ Spicetify modifies the Spotify app, which Spotify's terms do not allow.
 ## What it sends, and where
 
 It sends only to `ws://127.0.0.1` (ports 47611 to 47615), that is, to the WoWify companion on
-the same PC. Its only other network requests are the cover picture read and the search described below,
-both to Spotify itself. It sends:
+the same PC. Its only other network requests are the cover picture read, the search and the lyrics described below,
+all to Spotify itself. It sends:
 
 - the current track's title, artist and album, whether it is playing, its length and position,
   shuffle, repeat, and whether it is liked;
@@ -32,19 +32,21 @@ both to Spotify itself. It sends:
   their top songs and albums. It does not search unless you do from the game. The text you typed
   is looked up through Spotify's own search, Spotify's client asking Spotify as it does for your
   library, and is used for that one request and kept nowhere. Covers of results are read like
-  playlist covers.
+  playlist covers;
+- while the Lyrics tab is open in the game, the lyrics of the playing song (the lines and, when
+  Spotify has them, their times), read through Spotify's own client like the rest and kept nowhere.
 
 To make that picture it reads the playlist's cover from Spotify's own image servers (addresses
 ending in `.scdn.co` or `.spotifycdn.com`), the same pictures Spotify itself shows. It reads
 nothing from anywhere else, and only for playlists or search results it has listed. The lists
 only say whether there is a cover; the picture's address is never sent to the companion.
 
-The companion can ask it for exactly seventeen things: play, pause, next, previous, seek, shuffle,
+The companion can ask it for exactly eighteen things: play, pause, next, previous, seek, shuffle,
 repeat and like (eight); read a page of songs of a playlist or album; start a playlist or album
 (from the top or from a chosen song), listed in your library or found by a search from the game;
 `cover` (the small picture of a listed playlist or of a search result); `search` (look up the text
 you typed in the game) and `artist` (an artist's top songs and albums); `playTrack` and `queueTrack` (start one track and move into it, or add it to the
-queue); `setVolume` (set Spotify's volume); and `queueEdit` (remove a queued song, play it now,
+queue); `setVolume` (set Spotify's volume); `lyrics` (the lyrics of one song); and `queueEdit` (remove a queued song, play it now,
 move it up or down, or clear the songs you queued yourself). `playTrack` is answered at once and
 finished in the background; a newer one replaces an older one still running. The companion asks
 for `playTrack` and `queueTrack` only in a Listen Along session you joined or are hosting. Volume
