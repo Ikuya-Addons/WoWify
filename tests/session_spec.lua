@@ -1893,7 +1893,7 @@ local function SearchAnswerer(ns, total)
         if req.kind == 4 then
             local names, arts = {}, {}
             for i = 1, total do names[i], arts[i] = "R" .. i, 5 end
-            AnswerList(ns, "0badcafe", slot, ListBody(4, 0, 4, 0, req.offset, total, names, arts))
+            AnswerList(ns, "0badcafe", slot, ListBody(4, 0, 4, req.item, req.offset, total, names, arts))
         elseif req.kind == 0 then
             PagesOf(ns, 10, 2)(slot, req)
         end

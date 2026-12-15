@@ -324,6 +324,8 @@ Protocol.LIST_TRACK_ID = 3
 Protocol.LIST_SEARCH = 4
 Protocol.LIST_SEARCH_TRACKS = 5
 Protocol.LIST_SEARCH_COVERS = 6
+-- As the item of a LIST_SEARCH request: the rows' covers are wanted with them.
+Protocol.SEARCH_WITH_COVERS = 1
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1
 Protocol.LIST_STALE = 2

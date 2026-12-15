@@ -77,7 +77,9 @@ local function Ask(ns, S, answer)
     assert(req, "a request was expected")
     S.MarkAsked(GetTime(), req)
     if answer then
-        local ok, why = S.Apply(answer(req))
+        local list = answer(req)
+        if list.kind == P.LIST_SEARCH then list.item = req.item end
+        local ok, why = S.Apply(list)
         assert(ok, tostring(why))
     end
     return req

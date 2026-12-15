@@ -390,7 +390,10 @@ function Search.NextRequest(now, state, windowVisible, busy)
     local P = Protocol()
     if s.status == "failed" then return nil end
     if s.status == "loading" or #s.rows < s.total then
-        return { kind = P.LIST_SEARCH, rev = rev, item = 0, offset = #s.rows }
+        -- A set asked for outright wants its covers with its rows, which saves
+        -- a request; one sent while typing asks for them only once it has settled.
+        local item = coverSettle == COVER_SETTLE_FAST_SECONDS and P.SEARCH_WITH_COVERS or 0
+        return { kind = P.LIST_SEARCH, rev = rev, item = item, offset = #s.rows }
     end
     local open = s.open
     if open then
