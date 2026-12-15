@@ -256,7 +256,8 @@ local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/be
 local LINE_HEIGHT = 18 -- a one-row line; a wrapped line is taller
 local LINE_PADDING = 6 -- what a line's height adds to its text's
 local FOLLOW_BUTTON_SIZE = 18
-local FOLLOW_BUTTON_INSET = 4 -- from the pane's right and bottom edges
+local FOLLOW_BUTTON_GAP = 4 -- between the window's bottom edge and the button under it
+local FOLLOW_GLYPH_OFFSET = -3 -- "^" is drawn in the upper half of its line
 
 -- Settings.lua's "Enable lyrics" checkbox, read fresh on every call (there
 -- is no change notification for a plain ns.db field). Missing ns.db or a
@@ -347,7 +348,7 @@ function Lyrics.Create(parent)
     -- Shown only while synced lyrics are scrolled away from the song.
     frame.Follow = ns.Widgets.CreateIconButton(frame, {
         size = FOLLOW_BUTTON_SIZE,
-        icon = { glyph = ns.L.WOWIFY_PANE_LYRICS_FOLLOW_GLYPH },
+        icon = { glyph = ns.L.WOWIFY_PANE_LYRICS_FOLLOW_GLYPH, offsetY = FOLLOW_GLYPH_OFFSET },
         tooltip = ns.L.WOWIFY_PANE_LYRICS_FOLLOW_TIP,
         tooltipAnchor = "ANCHOR_LEFT",
         onClick = function()
@@ -355,7 +356,17 @@ function Lyrics.Create(parent)
             Render()
         end,
     })
-    frame.Follow:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -FOLLOW_BUTTON_INSET, FOLLOW_BUTTON_INSET)
+    -- The button hangs under the window the pane is in, at its right end, so
+    -- it covers no line. The window is the pane's outermost ancestor.
+    local function PlaceFollow()
+        local window = frame
+        while window:GetParent() and window:GetParent() ~= UIParent do
+            window = window:GetParent()
+        end
+        frame.Follow:ClearAllPoints()
+        frame.Follow:SetPoint("TOPRIGHT", window, "BOTTOMRIGHT", 0, -FOLLOW_BUTTON_GAP)
+    end
+    PlaceFollow()
     frame.Follow:SetFrameLevel(frame:GetFrameLevel() + 5) -- above the lines' click targets
     frame.Follow:Hide()
 
@@ -402,6 +413,9 @@ function Lyrics.Create(parent)
             browse = nil
         elseif browse then
             browse = math.max(1, math.min(#lines, browse))
+        end
+        if browse and not frame.Follow:IsShown() then
+            PlaceFollow()
         end
         frame.Follow:SetShown(browse ~= nil)
         -- Wrapped lines can leave room for one line only, so the last line may

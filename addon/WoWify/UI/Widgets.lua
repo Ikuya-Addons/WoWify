@@ -949,7 +949,9 @@ local ICON_BUTTON_PRESSED_OFFSET = 1
 --   icon           { atlas = "name" } or { texture = "path" } or
 --                  { glyph = "text" } -- a plain text glyph, for a control
 --                  with no suitable Blizzard icon (mirrors CreateHeader's
---                  own close-button glyph).
+--                  own close-button glyph). A glyph may come with
+--                  offsetY, which moves it up (or, negative, down) for a
+--                  character that does not sit in the middle of its line.
 --   enabled        bool, default true.
 --   active         nil | true | false. nil means "not a toggle" -- the icon
 --                  always renders in buttonIcon. true/false means "this IS
@@ -1073,6 +1075,10 @@ function Widgets.CreateIconButton(parent, opts)
     local tooltipAnchor = opts.tooltipAnchor or "ANCHOR_RIGHT"
     local hovered, pressed = false, false
 
+    local glyphOffsetY = opts.icon and opts.icon.glyph and tonumber(opts.icon.offsetY) or 0
+    button.Glyph:ClearAllPoints()
+    button.Glyph:SetPoint("CENTER", button, "CENTER", 0, glyphOffsetY)
+
     -- The icon and glyph step down one unit while pressed.
     local function ApplyFeedback()
         local live = button:IsEnabled() and true or false
@@ -1089,7 +1095,7 @@ function Widgets.CreateIconButton(parent, opts)
         button.Icon:ClearAllPoints()
         button.Icon:SetPoint("CENTER", button, "CENTER", 0, dy)
         button.Glyph:ClearAllPoints()
-        button.Glyph:SetPoint("CENTER", button, "CENTER", 0, dy)
+        button.Glyph:SetPoint("CENTER", button, "CENTER", 0, dy + glyphOffsetY)
     end
 
     local function ShowTooltip(self)
