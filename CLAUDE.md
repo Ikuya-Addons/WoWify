@@ -118,7 +118,8 @@ Go:
   The companion does not change `PATH`.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download (its own releases and, when the user installs or updates
-  Spicetify from the companion, those of `spicetify/cli` and `spicetify/marketplace`) and,
+  Spicetify from the companion, those of `spicetify/cli` and `spicetify/marketplace`, plus the one `color.ini` file of
+  Marketplace's placeholder theme from `raw.githubusercontent.com`) and,
   only while the user has turned on online lyrics (off by
   default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
   artist, album and length. Once the user has connected a Spotify account (off until they do,

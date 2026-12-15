@@ -86,6 +86,9 @@ rows.
 Spicetify modifies the Spotify app, which Spotify's terms do not allow. Whether to use it is
 your decision; WoWify never requires it.
 
+If you do not have Spicetify yet, the companion's Tools page installs it together with the
+extension, and you can skip to step 3. If you already have it:
+
 1. In the companion window, under Spotify, turn on "Connect to Spotify through Spicetify" and
    press Install. The companion copies one file, `wowify.js`, into Spicetify's `Extensions`
    folder.

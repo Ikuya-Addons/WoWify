@@ -60,6 +60,12 @@ started only by a well-formed Spotify address. Nothing else is run. The file is 
 The pairing token is kept in Spotify's local storage, which other Spicetify extensions can read.
 They can already read and control your playback directly, so it gives them nothing new.
 
+## Install from the companion
+
+The companion's **Tools** page can install Spicetify itself, add this extension, apply it to
+Spotify again after a Spotify update, keep Spicetify up to date, and remove it. Nothing below
+is needed then.
+
 ## Install by hand
 
 1. Copy `wowify.js` into Spicetify's `Extensions` folder (`%APPDATA%\spicetify\Extensions`).
@@ -76,6 +82,8 @@ You pair once. The extension reconnects by itself whenever Spotify or the compan
 "Forget pairing" in the dialog (or in the companion window) removes the pairing.
 
 ## Remove
+
+The Tools page does this in one click when the companion can run Spicetify. By hand:
 
 1. Run `spicetify config extensions wowify.js-`
 2. Run `spicetify apply`
