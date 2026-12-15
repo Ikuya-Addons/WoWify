@@ -118,6 +118,11 @@ function Strip.Show()
         end
         Layout()
         Render()
+        -- A cell is a whole number of screen pixels only for the scale it was
+        -- laid out at, so a new UI scale or window size lays the strip out again.
+        frame:SetScript("OnEvent", Layout)
+        pcall(frame.RegisterEvent, frame, "UI_SCALE_CHANGED")
+        pcall(frame.RegisterEvent, frame, "DISPLAY_SIZE_CHANGED")
     end
     Layout() -- scale may have changed since last shown
     frame:Show()

@@ -190,9 +190,15 @@ end
 -- Existing subscriptions are left in place -- Reset() clears data, not
 -- who is listening to it.
 function State.Reset()
+    local old = state
     state = DefaultSnapshot()
 
+    -- Every field the old or the new snapshot holds: a field whose default is
+    -- nil (the title, the search results) is in the old one only.
     local changed = { library = true, openList = true }
+    for key in pairs(old) do
+        changed[key] = true
+    end
     for key in pairs(state) do
         changed[key] = true
     end

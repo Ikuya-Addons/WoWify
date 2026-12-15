@@ -1529,6 +1529,13 @@ function Widgets.CreateStatusBar(parent, opts)
             hoverShown, hoverRatio = nil, nil
             return
         end
+        -- Something else took the tooltip while it was ours: leave it be.
+        if hoverShown and GameTooltip:GetOwner() ~= bar then
+            if GameTooltip:IsShown() then
+                return
+            end
+            hoverShown, hoverRatio = nil, nil -- it is free again: show ours anew
+        end
         if text ~= hoverShown then
             if GameTooltip:GetOwner() ~= bar then
                 GameTooltip:SetOwner(bar, "ANCHOR_NONE")

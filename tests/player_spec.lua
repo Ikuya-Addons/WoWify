@@ -398,6 +398,17 @@ test("ComputeControlState marks repeat one with a badge, and only repeat one", f
     assertEqual(Repeat("one").badge, "1")
 end)
 
+test("ClampScale keeps a scale inside the slider's range and replaces what is not a number", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.ClampScale(1.2), 1.2)
+    assertEqual(Player.ClampScale(0), Player.MIN_SCALE, "zero would be refused by the frame")
+    assertEqual(Player.ClampScale(-1), Player.MIN_SCALE)
+    assertEqual(Player.ClampScale(50), Player.MAX_SCALE)
+    assertEqual(Player.ClampScale(nil), Player.DEFAULT_SCALE)
+    assertEqual(Player.ClampScale("x"), Player.DEFAULT_SCALE)
+    assertEqual(Player.ClampScale(0 / 0), Player.DEFAULT_SCALE, "not a number")
+end)
+
 test("ArtistLine adds the other artists only where they have no row of their own", function()
     local Player = FreshPlayer()
     assertEqual(Player.ArtistLine("Band", "Guest, Third", false), "Band")

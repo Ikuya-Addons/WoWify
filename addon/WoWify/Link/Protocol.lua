@@ -225,7 +225,7 @@ end
 function Protocol.EncodeCommand(id, arg)
     arg = arg or 0
     if id == Protocol.CMD_SEEK then
-        local ms = math.floor(arg)
+        local ms = math.max(0, math.min(4294967295, math.floor(tonumber(arg) or 0)))
         return { id, math.floor(ms / 16777216) % 256, math.floor(ms / 65536) % 256,
             math.floor(ms / 256) % 256, ms % 256 }
     elseif id == Protocol.CMD_SHUFFLE or id == Protocol.CMD_REPEAT or id == Protocol.CMD_LIKE then

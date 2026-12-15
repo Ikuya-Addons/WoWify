@@ -207,6 +207,9 @@ local function Now() return GetTime() end
 -- Is the player on screen? True when there is no player to ask (headless).
 local function Visible()
     local player = ns.Player
+    -- IsVisible, where there is one: a player that is shown inside a hidden
+    -- interface draws no strip, and a request nobody can see wastes its slot.
+    if player and player.IsVisible then return player.IsVisible() end
     if player and player.IsShown then return player.IsShown() end
     return true
 end
@@ -801,7 +804,10 @@ function Session.Tick()
         if lastPayloadAt and now - lastPayloadAt > STALE_SECONDS then
             stats.stale = stats.stale + 1
             lastPayloadAt = nil
-            ns.State.Set({ connected = false })
+            -- What the player could do goes with the link, so no control
+            -- looks usable while nothing can answer it.
+            ns.State.Set({ connected = false, playing = false, canSearch = false, canQueueEdit = false,
+                canPlayTrack = false, canVolume = false })
             return
         end
         if not cadence then HelloIfSilent(now) end

@@ -487,6 +487,11 @@ local LAYOUT_NAMES = { compact = true, standard = true, expanded = true }
 -- Account-wide (ns.db.scale), not per-character profile like
 -- layout/lock.
 local DEFAULT_SCALE = 1
+-- The window's scale: what "Defaults" restores, and the range the Settings
+-- slider and the slash command keep to.
+Player.DEFAULT_SCALE = DEFAULT_SCALE
+Player.MIN_SCALE = 0.5
+Player.MAX_SCALE = 1.5
 
 local COMPACT_WIDTH, COMPACT_HEIGHT = 380, 42
 local COMPACT_ART_SIZE = 30
@@ -1883,6 +1888,12 @@ function Player.IsShown()
     return panel ~= nil and panel:IsShown()
 end
 
+-- True while the player is really drawn: shown, and so is everything it is in
+-- (the whole interface can be hidden with the player still "shown").
+function Player.IsVisible()
+    return panel ~= nil and panel:IsVisible()
+end
+
 -- True while the Queue tab is on screen: the player shown, in the expanded
 -- layout, with that tab selected. The link asks this on its own tick to decide
 -- whether the queue is worth a slot; it reads three flags and builds nothing.
@@ -2025,8 +2036,19 @@ end
 -- ADDON_LOADED sets ns.db is a harmless no-op/default rather than an
 -- error -- defensive symmetry only; in practice Settings.lua never
 -- reaches either function before ns.db exists.
+-- Player.ClampScale(value) -> a scale the window can take: a number held
+-- between the least and the most the Settings slider offers, the default for
+-- anything else. Pure.
+function Player.ClampScale(value)
+    value = tonumber(value)
+    if not value or value ~= value then
+        return DEFAULT_SCALE
+    end
+    return math.max(Player.MIN_SCALE, math.min(Player.MAX_SCALE, value))
+end
+
 function Player.SetScale(value)
-    value = tonumber(value) or DEFAULT_SCALE
+    value = Player.ClampScale(value)
     if ns.db then
         ns.db.scale = value
     end
@@ -2113,7 +2135,7 @@ function Player.DebugState()
 end
 
 function Player.GetScale()
-    return (ns.db and ns.db.scale) or DEFAULT_SCALE
+    return Player.ClampScale(ns.db and ns.db.scale)
 end
 
 -- Persists whatever is currently known (position, if the frame was ever

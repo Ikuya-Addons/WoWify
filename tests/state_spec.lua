@@ -218,3 +218,15 @@ test("library and openList start empty, are replaced as tables, and Reset emptie
     State.Set({ library = State.CLEAR })
     assertEqual(State.Get().library, nil, "cleared")
 end)
+
+test("Reset tells the subscribers of a field that had a value and has none by default", function()
+    local State = FreshState()
+    State.Set({ title = "Song", canSearch = true })
+    local seen = {}
+    State.Subscribe("title", function() seen.title = true end)
+    State.Subscribe("canSearch", function() seen.canSearch = true end)
+    State.Reset()
+    assertEqual(seen.title, true, "title went back to nil")
+    assertEqual(seen.canSearch, true, "canSearch went back to its default")
+    assertEqual(State.Get().title, nil)
+end)

@@ -559,8 +559,6 @@ local function BuildInput()
     -- The same as Enter in the box, for the mouse.
     searchButton = ns.Widgets.CreateIconButton(inputRow, {
         -- The magnifying glass of the game's own search boxes.
-        -- UNVERIFIED: that this stock texture is in this client; if it is
-        -- not, the button is blank and still works.
         -- The glass is drawn up and left of the middle of its file.
         icon = { texture = "Interface/Common/UI-Searchbox-Icon", offsetX = 2, offsetY = -2 },
         iconSize = SEARCH_ICON_SIZE,

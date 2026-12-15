@@ -708,7 +708,7 @@ local function RegisterGeneralSection(category)
     -- through as getValue/setValue.
     local layoutSetting = Settings.RegisterProxySetting(
         category, "WOWIFY_LAYOUT", Settings.VarType.String, ns.L.WOWIFY_SETTINGS_GENERAL_LAYOUT,
-        ns.Player.GetLayout(), ns.Player.GetLayout, ns.Player.SetLayout)
+        "standard", ns.Player.GetLayout, ns.Player.SetLayout)
     local function GetLayoutOptions()
         local container = Settings.CreateControlTextContainer()
         for _, name in ipairs(LAYOUT_NAMES) do
@@ -721,7 +721,7 @@ local function RegisterGeneralSection(category)
     -- Lock -- ns.Player.IsLocked/Lock, same "public, plain function" fit.
     local lockSetting = Settings.RegisterProxySetting(
         category, "WOWIFY_LOCKED", Settings.VarType.Boolean, ns.L.WOWIFY_SETTINGS_GENERAL_LOCK,
-        ns.Player.IsLocked(), ns.Player.IsLocked, ns.Player.Lock)
+        false, ns.Player.IsLocked, ns.Player.Lock)
     Settings.CreateCheckbox(category, lockSetting, ns.L.WOWIFY_SETTINGS_GENERAL_LOCK_TOOLTIP)
 
     -- Scale -- UI/Player.lua exposes ns.Player.GetScale/SetScale,
@@ -729,8 +729,8 @@ local function RegisterGeneralSection(category)
     -- this slider now applies live via Frame:SetScale, not just persists.
     local scaleSetting = Settings.RegisterProxySetting(
         category, "WOWIFY_SCALE", Settings.VarType.Number, ns.L.WOWIFY_SETTINGS_GENERAL_SCALE,
-        ns.Player.GetScale(), ns.Player.GetScale, ns.Player.SetScale)
-    local scaleOptions = Settings.CreateSliderOptions(0.5, 1.5, 0.05)
+        ns.Player.DEFAULT_SCALE, ns.Player.GetScale, ns.Player.SetScale)
+    local scaleOptions = Settings.CreateSliderOptions(ns.Player.MIN_SCALE, ns.Player.MAX_SCALE, 0.05)
     Settings.CreateSlider(category, scaleSetting, scaleOptions, ns.L.WOWIFY_SETTINGS_GENERAL_SCALE_TOOLTIP)
 
     -- Show when disconnected -- real behaviour, wired from Core.lua via an ns.State.Subscribe("connected", ...) hook:
