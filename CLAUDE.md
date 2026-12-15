@@ -45,8 +45,8 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,secret,spicetify,spotifyapi,tray,ui,update,version,wow}
-spicetify/           optional Spicetify extension (one plain JavaScript file) and its tests
+companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,secret,spicetify,spicetifycli,spotifyapi,spotifydirect,tray,ui,update,version,wow}
+spicetify/           the scripts that run inside Spotify (the extension and the direct adapter, plain JavaScript) and their tests
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
 .github/workflows/   CI and release builds
@@ -87,17 +87,37 @@ Go:
   sign-in listener (port 47620) is open only while the user is signing in: it accepts the one
   reply that carries that attempt's one-time code, then closes, and closes by itself after
   five minutes.
-- `spicetify/wowify.js` is the extension's source; the companion embeds a copy that
-  `tools/sync-extension.ps1` refreshes and a Go test compares.
+- `spicetify/wowify.js` (the extension) and `spicetify/wowify-direct.js` (the direct adapter)
+  are the sources; the companion embeds copies that `tools/sync-extension.ps1` refreshes and Go
+  tests compare.
+- The direct Spotify connection (off until the player turns it on): the companion starts the
+  player's own Spotify desktop app by its full path with fixed arguments and two private pipes
+  it created, and runs its two embedded scripts in Spotify's page through those pipes. It opens
+  no port for this and connects to none, so no other program can use the connection. It closes
+  Spotify only to start it again this way (when the companion starts, on the player's Reopen
+  click, or under the automatic-reopen setting while nothing is playing), and anything else
+  that would close an attached Spotify asks first. The scripts change no Spotify file. The
+  player's Spotify login stays inside Spotify's page: it is never given to the extension, the
+  companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
+  message bodies.
 - Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
   during an update the companion's own exe and a `.old` copy beside it. When the user installs
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
   folder. When the user connects a Spotify account, also one entry in the Windows Credential
   Manager (`WoWify/spotify-refresh`), which holds the login and is deleted on disconnect. The
-  login is never written to a file, the log, the settings window or the game.
+  login is never written to a file, the log, the settings window or the game. When the user
+  installs, updates or removes Spicetify from the companion, also Spicetify's own two folders
+  (`%LOCALAPPDATA%\spicetify` and its user data folder, normally `%APPDATA%\spicetify`).
+- The companion runs `spicetify.exe` by its full path with fixed arguments and no shell, and
+  only on the user's click or under the automatic-update setting (off by default). Spicetify, not the companion, changes the Spotify app's files. Nothing the
+  user typed is ever passed to it, and its output is shown in the window, never logged. A
+  Spicetify release is unpacked only after its SHA-256 matches the one GitHub publishes for it.
+  The companion does not change `PATH`.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
-  release lookup and download and, only while the user has turned on online lyrics (off by
+  release lookup and download (its own releases and, when the user installs or updates
+  Spicetify from the companion, those of `spicetify/cli` and `spicetify/marketplace`) and,
+  only while the user has turned on online lyrics (off by
   default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
   artist, album and length. Once the user has connected a Spotify account (off until they do,
   with their own Spotify app's Client ID; no client secret exists), also HTTPS to
@@ -136,7 +156,9 @@ overlays and other companion apps occupy. Any change that crosses one of these l
 regardless of what it enables:
 
 - Never inject code into, attach a debugger to, or open a handle to the WoW process beyond what
-  `PrintWindow`/`BitBlt` on its window needs.
+  `PrintWindow`/`BitBlt` on its window needs. These rules are about the game. The only program
+  WoWify ever scripts is the player's own Spotify app, at their request (the Spicetify
+  extension, or the direct connection's private pipes); that never touches the game.
 - Never read or write WoW process memory, hook game functions, or touch Blizzard DLLs or files
   outside `Interface\AddOns\WoWify`.
 - Never send keyboard or mouse input to the game, and never type into chat.
@@ -145,7 +167,8 @@ regardless of what it enables:
   state, no bot logic, no automation triggers).
 - No multi-client broadcasting of any input, ever.
 - Write only to the locations listed under the Go conventions. The registry value is the only
-  registry write. Network use is anonymous HTTPS to GitHub; when the user opts in to online
+  registry write. Running `spicetify.exe` changes the Spotify app only, never
+  the game. Network use is anonymous HTTPS to GitHub; when the user opts in to online
   lyrics, to `lrclib.net`; and when the user connects their Spotify account, to Spotify as that
   user; nothing else.
 

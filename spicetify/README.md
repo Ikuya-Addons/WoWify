@@ -80,3 +80,28 @@ You pair once. The extension reconnects by itself whenever Spotify or the compan
 1. Run `spicetify config extensions wowify.js-`
 2. Run `spicetify apply`
 3. Delete `wowify.js` from the `Extensions` folder.
+
+## Without Spicetify: the direct connection
+
+The companion can also run this same extension in an unmodified Spotify, with its **Connect to
+Spotify** setting. Nothing is installed and no Spotify file is changed. The companion starts
+Spotify itself with two private pipes that only the companion holds, and through them runs two
+scripts in Spotify's page: `wowify-direct.js`, then `wowify.js`.
+
+`wowify-direct.js` is a second short script you can read in full. It does three things:
+
+- It finds Spotify's own player, library and playlist services in the page, the ones Spotify's
+  own screens use.
+- It hands `wowify.js` the few functions it needs from them, under the names Spicetify uses.
+- It carries the messages above between `wowify.js` and the companion over the pipes, in place
+  of the local WebSocket. There is no port and no pairing code on this path, because no other
+  program can reach the pipes.
+
+What it sends and does is the same list as above. Your Spotify login stays inside Spotify: the
+script adds it to requests for Spotify's own servers (lyrics) and gives it to nothing else, not
+to `wowify.js` and not to the companion. Search and artist lookups go through Spotify's own
+search, as when you type in Spotify's search box.
+
+Things to know: Spotify opened this way closes when the companion closes, a Spotify that was
+opened another way is restarted, and this controls the Spotify app in a way Spotify's terms do
+not allow, like Spicetify does. It is optional and off until you turn it on.
