@@ -398,6 +398,16 @@ test("ComputeControlState marks repeat one with a badge, and only repeat one", f
     assertEqual(Repeat("one").badge, "1")
 end)
 
+test("ArtistLine adds the other artists only where they have no row of their own", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.ArtistLine("Band", "Guest, Third", false), "Band")
+    assertEqual(Player.ArtistLine("Band", "Guest, Third", true), "Band, Guest, Third")
+    assertEqual(Player.ArtistLine("Band", nil, true), "Band")
+    assertEqual(Player.ArtistLine("Band", "", true), "Band")
+    assertEqual(Player.ArtistLine(nil, "Guest", true), "Guest")
+    assertEqual(Player.ArtistLine(nil, nil, false), "")
+end)
+
 test("ShouldScrollTitle is on only in the compact layout with the setting turned on", function()
     local Player = FreshPlayer()
     assertEqual(Player.ShouldScrollTitle("compact", { compactScrollTitle = true }), true)

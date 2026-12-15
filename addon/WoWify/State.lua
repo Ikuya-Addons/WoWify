@@ -38,6 +38,7 @@ local function DefaultSnapshot()
         playing = false,
         title = nil,
         artist = nil,
+        coArtists = nil, -- the track's other artists as one text, nil when none
         album = nil,
         duration = nil,
         position = nil,

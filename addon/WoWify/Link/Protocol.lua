@@ -333,7 +333,7 @@ Protocol.SEARCH_WITH_COVERS = 1
 -- the whole lyric; LIST_OK with total 0 says the song has none.
 Protocol.LIST_LYRICS = 7
 Protocol.MAX_LYRIC_ROWS = 24
-Protocol.LYRIC_LINE_BYTES = 96
+Protocol.LYRIC_LINE_BYTES = 180
 Protocol.MAX_LYRIC_LINES = 400
 Protocol.LIST_OK = 0
 Protocol.LIST_LOADING = 1

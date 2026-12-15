@@ -43,6 +43,7 @@ local _, ns = ...
 --   0x19 canSearch bool: the player can search (sent only when true)
 --   0x1A searchRev u8: revision of the current search result set, 0 = none (sent only when non-zero)
 --   0x1B lyricsRev u8: names the lyrics of the playing track, 0 = no lyrics source (sent only when non-zero)
+--   0x1C coArtists str: the track's other artists, joined with ", " (sent only when there are any)
 -- A tag appearing twice, an unknown tag, a truncated value, an out-of-range
 -- value, invalid UTF-8 or trailing bytes rejects the WHOLE message; State is
 -- then untouched. A received message implies connected = true.
@@ -128,6 +129,7 @@ local FIELDS = {
     [0x19] = { "canSearch", BOOL },
     [0x1A] = { "searchRev", U8 },
     [0x1B] = { "lyricsRev", U8 },
+    [0x1C] = { "coArtists", STR },
 }
 local REPEAT_MODES = { [0] = "off", "all", "one" }
 
@@ -275,6 +277,7 @@ function Ingest.Apply(bytes, askedAt)
     if patch.canSearch == nil then patch.canSearch = false end
     if patch.searchRev == nil then patch.searchRev = 0 end
     if patch.lyricsRev == nil then patch.lyricsRev = 0 end
+    if patch.coArtists == nil or patch.coArtists == "" then patch.coArtists = ns.State.CLEAR end
     -- ours, never the payload's: when the request was shown, bounded to the
     -- last 5 s and never in the future.
     local now = GetTime()

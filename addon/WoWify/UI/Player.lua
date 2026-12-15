@@ -263,6 +263,20 @@ end
 -- CreateLabel truncation), checked in the simulator/in-game, not here.
 local REPEAT_ONE_BADGE = "1"
 
+-- The text of the artist row. The other artists have a row of their own, so
+-- they are added here only when `withOthers` says that row is not there
+-- (the compact layout). Pure.
+function Player.ArtistLine(artist, coArtists, withOthers)
+    artist = type(artist) == "string" and artist or ""
+    if not withOthers or type(coArtists) ~= "string" or coArtists == "" then
+        return artist
+    end
+    if artist == "" then
+        return coArtists
+    end
+    return artist .. ", " .. coArtists
+end
+
 -- Whether the title scrolls instead of being cut: only in the compact layout,
 -- and only when the user turned it on.
 function Player.ShouldScrollTitle(layoutName, db)
@@ -503,6 +517,7 @@ local EXPANDED_EXTRA_HEIGHT = 110
 local TITLE_LABEL_HEIGHT = 16
 local ARTIST_LABEL_HEIGHT = 14
 local ALBUM_LABEL_HEIGHT = 12
+local CO_ARTIST_LABEL_HEIGHT = 12
 local TIME_LABEL_HEIGHT = 12
 local VOLUME_ROW_HEIGHT = 14
 local TEXT_LINE_GAP = 3
@@ -523,7 +538,7 @@ local ANCHOR_POINT, ANCHOR_REL_POINT = "CENTER", "CENTER"
 local panel
 local header
 local art
-local titleLabel, artistLabel, albumLabel
+local titleLabel, artistLabel, coArtistLabel, albumLabel
 local bar, elapsedLabel, totalLabel
 local transportRow, prevButton, playButton, pauseButton, nextButton
 local shuffleButton, repeatButton, likeButton
@@ -829,6 +844,7 @@ local function ApplyLayout(layoutName)
         repeatButton:Hide()
         likeButton:Hide()
         albumLabel:Hide()
+        coArtistLabel:Hide()
         elapsedLabel:Hide()
         totalLabel:Hide()
         volumeRow:Hide()
@@ -892,8 +908,16 @@ local function ApplyLayout(layoutName)
         artistLabel:SetHeight(ARTIST_LABEL_HEIGHT)
         artistLabel:Show()
 
+        -- The other artists' own row, shown only for a track that has any
+        -- (Refresh); the album sits under it then, else under the artist.
+        coArtistLabel:ClearAllPoints()
+        coArtistLabel:SetPoint("TOPLEFT", artistLabel, "BOTTOMLEFT", 0, -TEXT_LINE_GAP)
+        coArtistLabel:SetWidth(metaWidth)
+        coArtistLabel:SetHeight(CO_ARTIST_LABEL_HEIGHT)
+
         albumLabel:ClearAllPoints()
-        albumLabel:SetPoint("TOPLEFT", artistLabel, "BOTTOMLEFT", 0, -TEXT_LINE_GAP)
+        albumLabel:SetPoint("TOPLEFT", coArtistLabel:IsShown() and coArtistLabel or artistLabel, "BOTTOMLEFT",
+            0, -TEXT_LINE_GAP)
         albumLabel:SetWidth(metaWidth)
         albumLabel:SetHeight(ALBUM_LABEL_HEIGHT)
 
@@ -971,7 +995,7 @@ local function ApplyLayout(layoutName)
         -- bottom inset -- "the panel hugs its content."
         local headerHeight = ns.Widgets.HeaderHeight(theme)
         local metaBlockHeight = TITLE_LABEL_HEIGHT + TEXT_LINE_GAP + ARTIST_LABEL_HEIGHT
-            + TEXT_LINE_GAP + ALBUM_LABEL_HEIGHT
+            + TEXT_LINE_GAP + CO_ARTIST_LABEL_HEIGHT + TEXT_LINE_GAP + ALBUM_LABEL_HEIGHT
         local topRowHeight = math.max(STANDARD_ART_SIZE, metaBlockHeight)
         local contentHeight = topRowHeight
             + theme.spacing + STANDARD_BAR_HEIGHT
@@ -1071,7 +1095,22 @@ local function RenderSnapshot(snapshot)
         else
             titleLabel:SetTextTruncated(snapshot.title or ns.L.WOWIFY_UI_UNKNOWN_TRACK)
         end
-        artistLabel:SetTextTruncated(snapshot.artist or "")
+        local stacked = currentLayout ~= "compact"
+        local coArtists = snapshot.coArtists
+        local hasCoArtists = type(coArtists) == "string" and coArtists ~= ""
+        -- Compact has one line for the artists, so they share it there.
+        artistLabel:SetTextTruncated(Player.ArtistLine(snapshot.artist, coArtists, not stacked))
+        if stacked and hasCoArtists then
+            coArtistLabel:SetTextTruncated(coArtists)
+            coArtistLabel:Show()
+        else
+            coArtistLabel:Hide()
+        end
+        if stacked then
+            albumLabel:ClearAllPoints()
+            albumLabel:SetPoint("TOPLEFT", hasCoArtists and coArtistLabel or artistLabel, "BOTTOMLEFT",
+                0, -TEXT_LINE_GAP)
+        end
         -- Compact has no album row at all (ApplyLayout never anchors
         -- albumLabel for it) -- gate on currentLayout too, or a connected
         -- snapshot with a real album would re-Show() it here with a stale
@@ -1085,6 +1124,7 @@ local function RenderSnapshot(snapshot)
     else
         titleLabel:SetTextTruncated(ns.L.WOWIFY_UI_NOT_CONNECTED)
         artistLabel:SetTextTruncated(ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
+        coArtistLabel:Hide()
         albumLabel:Hide()
     end
 
@@ -1502,6 +1542,8 @@ local function EnsureBuilt()
 
     titleLabel = ns.Widgets.CreateLabel(panel, "title")
     artistLabel = ns.Widgets.CreateLabel(panel, "body")
+    coArtistLabel = ns.Widgets.CreateLabel(panel, "small")
+    coArtistLabel:Hide()
     albumLabel = ns.Widgets.CreateLabel(panel, "muted")
 
     bar = ns.Widgets.CreateStatusBar(panel, {

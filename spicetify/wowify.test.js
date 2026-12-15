@@ -25,6 +25,7 @@ test("buildState from a full Player.data", () => {
     playing: true,
     title: "Song",
     artist: "Band",
+    coArtists: "",
     album: "Album",
     durationMs: 215000,
     positionMs: 42000,
@@ -33,6 +34,15 @@ test("buildState from a full Player.data", () => {
     liked: true,
     can: { seek: true, like: true, shuffle: true, repeat: true, queue: true, playTrack: false, queueTrack: false, volume: false, queueEdit: false, search: false, lyrics: false },
   });
+});
+
+test("buildState names the other artists, in order, without the first or a repeat", () => {
+  const md = { ...playerData.item.metadata, "artist_name:1": "Guest", "artist_name:2": " Band", "artist_name:3": "Guest", "artist_name:4": "Third" };
+  const s = h.buildState({ ...playerData, item: { ...playerData.item, metadata: md } }, false, allCaps);
+  assert.strictEqual(s.artist, "Band");
+  assert.strictEqual(s.coArtists, "Guest, Third");
+  const gap = { ...playerData.item.metadata, "artist_name:2": "Skipped" };
+  assert.strictEqual(h.buildState({ ...playerData, item: { ...playerData.item, metadata: gap } }, false, allCaps).coArtists, "");
 });
 
 test("buildState prefers the live positionMs and clamps it to the duration", () => {

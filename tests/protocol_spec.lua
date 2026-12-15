@@ -1097,6 +1097,22 @@ test("golden lyrics: the state vector carries the revision, a plain state reads 
     assertEqual(ns.Link.Ingest.Apply(twice), false, "duplicate tag")
 end)
 
+test("golden co-artists: the state vector carries them, a plain state clears them", function()
+    local ns = FreshIngest()
+    local g = golden.coArtists
+    for i, v in ipairs(golden.state.bytes) do
+        assertEqual(g.state[i], v, "the plain state's byte " .. i)
+    end
+    assertEqual(g.state[#golden.state.bytes + 1], 0x1C, "tag 0x1C after the plain state")
+    local ok, reason = ns.Link.Ingest.Apply(g.state)
+    assertEqual(ok, true, "applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().coArtists, g.text, "coArtists")
+    assertEqual(ns.State.Get().artist, "Deep Anvil", "the artist is unaffected")
+    ok, reason = ns.Link.Ingest.Apply(golden.state.bytes)
+    assertEqual(ok, true, "plain applies: " .. tostring(reason))
+    assertEqual(ns.State.Get().coArtists, nil, "absent means none")
+end)
+
 test("golden lyrics: DecodeList reads the answer", function()
     local P = FreshProtocol()
     local g = golden.lyrics.answer

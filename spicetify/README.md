@@ -13,7 +13,7 @@ It sends only to `ws://127.0.0.1` (ports 47611 to 47615), that is, to the WoWify
 the same PC. Its only other network requests are the cover picture read, the search and the lyrics described below,
 all to Spotify itself. It sends:
 
-- the current track's title, artist and album, whether it is playing, its length and position,
+- the current track's title, artists and album, whether it is playing, its length and position,
   shuffle, repeat, and whether it is liked;
 - the next 20 queued tracks (title, artist, length, and the song's Spotify address, so the game
   can name a song it wants to edit);

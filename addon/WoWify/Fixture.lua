@@ -37,6 +37,7 @@ local TRACKS = {
     {
         title = "Elwynn Morning",
         artist = "The Stormwind Session Players",
+        coArtists = "Deep Anvil, Moonwell Static",
         album = "Fixture Sessions, Vol. 1",
         duration = 42,
         lyrics = {
@@ -122,6 +123,7 @@ local function LoadTrack(index)
         playing = true,
         title = track.title,
         artist = track.artist,
+        coArtists = track.coArtists or ns.State.CLEAR,
         album = track.album,
         duration = track.duration,
         position = 0,
