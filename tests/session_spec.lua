@@ -26,7 +26,7 @@ local function Load(db)
     local ns = { Link = {}, L = STRINGS, db = db }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
-    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Library", "Ingest", "Strip", "Session" }) do
+    for _, f in ipairs({ "Protocol", "Probe", "Reader", "Library", "Search", "Ingest", "Strip", "Session" }) do
         assert(loadfile(base .. "Link/" .. f .. ".lua"))("WoWify", ns)
     end
     return ns
@@ -1644,7 +1644,7 @@ end
 
 -- Runs a companion for `seconds`, answering heartbeats with the library
 -- revision and handing every list request's parameters to `onList(slot, req)`.
-local function ListCompanion(ns, seconds, rev, onList)
+local function ListCompanion(ns, seconds, rev, onList, searchRev)
     local P = ns.Link.Protocol
     local seen, requests, states = {}, {}, {}
     for _ = 1, seconds * 20 do
@@ -1657,6 +1657,10 @@ local function ListCompanion(ns, seconds, rev, onList)
                 local b = Body("A", true, 0, 1000)
                 b[#b + 1] = 0x14
                 b[#b + 1] = type(rev) == "function" and rev() or rev
+                if searchRev then
+                    -- The search tags: can search, and the revision of its set.
+                    for _, v in ipairs({ 0x19, 1, 0x1A, searchRev }) do b[#b + 1] = v end
+                end
                 Answer(ns, nil, "0badcafe", GenOf(f), b)
             elseif f.msgType == P.MSG_LIST_REQUEST then
                 seen[GenOf(f)] = true
@@ -1851,5 +1855,84 @@ test("losing the companion forgets the library", function()
     assertEqual(ns.State.Get().connected, false, "stale")
     assertEqual(ns.State.Get().library, nil, "library gone")
     assertEqual(ns.State.Get().libraryRev, 0, "libraryRev reset")
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- Search requests
+-- ---------------------------------------------------------------------------
+
+-- A session whose Search window is open (or not) with a search just typed: the
+-- companion announces set `rev` in its heartbeats.
+local function SearchSession(open)
+    local ns, tab = LibrarySession(2)
+    tab.search = open
+    ns.Player.IsSearchVisible = function() return tab.search end
+    -- The set is announced before the first heartbeat of the run below, as it is
+    -- once a typed query has been acted on.
+    ns.State.Set({ canSearch = true, searchRev = 4,
+        search = { query = "abba", rev = 0, status = "loading", total = 0, rows = {}, depth = 0 } })
+    return ns, tab
+end
+
+-- Answers search results with `total` playlists as one page, and library pages.
+local function SearchAnswerer(ns, total)
+    return function(slot, req)
+        if req.kind == 4 then
+            local names, arts = {}, {}
+            for i = 1, total do names[i], arts[i] = "R" .. i, 5 end
+            AnswerList(ns, "0badcafe", slot, ListBody(4, 0, 4, 0, req.offset, total, names, arts))
+        elseif req.kind == 0 then
+            PagesOf(ns, 10, 2)(slot, req)
+        end
+    end
+end
+
+test("a search is asked for ahead of the library's hidden preloading", function()
+    local ns = SearchSession(true)
+    local requests = ListCompanion(ns, 6, 2, SearchAnswerer(ns, 3), 4)
+    assertEqual(#requests >= 2, true, "requests were made")
+    assertEqual(requests[1].kind, 4, "the search results first")
+    assertEqual(requests[1].rev, 4, "for the announced set")
+    assertEqual(requests[1].offset, 0, "from the top")
+    local firstIndex
+    for i, r in ipairs(requests) do
+        if r.kind == 0 then firstIndex = i break end
+    end
+    assertEqual(firstIndex ~= nil and firstIndex > 1, true, "the library's index comes after")
+    assertEqual(#ns.State.Get().search.rows, 3, "the rows were applied")
+    assertEqual(ns.State.Get().search.status, "ok")
+    ns.Link.Session.Stop()
+end)
+
+test("a visible Playlists tab does not hold a search back, and a heartbeat still goes first", function()
+    local ns, tab = SearchSession(true)
+    tab.visible = true
+    local requests, states = ListCompanion(ns, 8, 2, SearchAnswerer(ns, 3), 4)
+    assertEqual(requests[1].kind, 4, "search before the visible library")
+    for i = 2, #states do
+        assertEqual(states[i] - states[i - 1] <= 4.2, true, "heartbeat " .. i .. " on time")
+    end
+    ns.Link.Session.Stop()
+end)
+
+test("nothing is asked for a search while its window is hidden", function()
+    local ns = SearchSession(false)
+    local requests = ListCompanion(ns, 6, 2, SearchAnswerer(ns, 3), 4)
+    for _, r in ipairs(requests) do
+        assertEqual(r.kind, 0, "only the library's preload goes out")
+    end
+    assertEqual(#ns.State.Get().search.rows, 0)
+    ns.Link.Session.Stop()
+end)
+
+test("losing the companion forgets the search", function()
+    local ns = SearchSession(true)
+    ListCompanion(ns, 4, 2, SearchAnswerer(ns, 3), 4)
+    assertEqual(#ns.State.Get().search.rows, 3, "precondition: rows held")
+    Step(20)
+    assertEqual(ns.State.Get().connected, false, "stale")
+    assertEqual(ns.State.Get().search, nil, "search gone")
+    assertEqual(ns.State.Get().searchRev, 0, "searchRev reset")
     ns.Link.Session.Stop()
 end)

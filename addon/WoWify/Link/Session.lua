@@ -88,6 +88,11 @@ local _, ns = ...
 -- is asked while the player is hidden. A library revision costs about one slot
 -- per 40 playlists.
 --
+-- SEARCH REQUESTS. The Search window (Link/Search.lua) asks through the same
+-- list request frame, with the search kinds. They sit in the chain after the
+-- queue and ahead of the library, hidden preloading included: a person types and
+-- waits. Nothing is asked while the window is hidden.
+--
 -- Reader.Expect is called when a request frame is actually SHOWN on the strip,
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
@@ -490,6 +495,28 @@ local function RequestList(now, state)
     return true
 end
 
+-- Is the Search window on screen? Absent until the player offers it.
+local function SearchVisible()
+    local player = ns.Player
+    return player ~= nil and player.IsSearchVisible ~= nil and player.IsSearchVisible() == true
+end
+
+-- Asks for what the Search module wants next (see Link/Search.lua), if there is
+-- such a module. Same path as a list request.
+local function RequestSearch(now, state)
+    local Search = ns.Link.Search
+    if not Search then return false end
+    local busy = HasQueuedRequest() or ns.Link.Reader.HasPending()
+    local want = Search.NextRequest(now, state, SearchVisible(), busy)
+    if not want then return false end
+    local P = ns.Link.Protocol
+    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
+    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    Search.MarkAsked(now, want)
+    Pump()
+    return true
+end
+
 -- Takes back the commands of `kind` (see `supersedes` below) that have not
 -- reached the strip, with their follow-up requests, and stops repeating the one
 -- on the strip. A frame already shown was seen by the companion and stands.
@@ -675,7 +702,7 @@ local function OnHidden()
 end
 
 -- The chain of asks, in priority order: the end of the track, the heartbeat,
--- the queue, the library. At most one goes out. Run by Tick and, right after a
+-- the queue, search, the library. At most one goes out. Run by Tick and, right after a
 -- list answer was applied, by OnAnswer.
 AskNext = function(now, state)
     if TrackEnded(state) and now - lastEndRequestAt >= END_COOLDOWN_SECONDS then
@@ -689,7 +716,9 @@ AskNext = function(now, state)
     elseif Session.ShouldRequestQueue(now, state, Session.QueueWanted(), lastQueueAskAt,
         HasQueuedRequest() or ns.Link.Reader.HasPending()) then
         RequestQueue(now)
-    else
+    elseif not RequestSearch(now, state) then
+        -- Search is a person waiting, so it goes ahead of the library, hidden
+        -- preloading included.
         RequestList(now, state)
     end
 end
@@ -932,8 +961,9 @@ function Session.Start(fixedNonce)
             ns.Link.Reader.FlushQueue()
             -- The list belongs to the companion that went away; a returning
             -- one announces its own revision.
-            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0, libraryRev = 0 })
+            ns.State.Set({ queue = {}, queueRev = 0, queueHeldRev = 0, libraryRev = 0, searchRev = 0 })
             ns.Link.Library.Reset()
+            if ns.Link.Search then ns.Link.Search.Reset() end
         end
     end)
 

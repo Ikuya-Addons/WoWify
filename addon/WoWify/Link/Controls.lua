@@ -272,6 +272,41 @@ function Controls.PlayTrack(trackId, positionSeconds, kind)
     return true
 end
 
+-- Sends a search command (Protocol.SEARCH_OP_*): a query (`text`, empty clears
+-- the results), the artist page of result row `item` (0-based) or back. The
+-- companion bumps the result revision when it acts, which is what is watched,
+-- so the command is repeated until that is seen. Refused when the player cannot
+-- search.
+function Controls.Search(op, item, text)
+    local reason = Unavailable()
+    if reason then return false, reason end
+    if ns.State.Get().canSearch ~= true then return false, "search is not available" end
+    local payload = ns.Link.Protocol.EncodeSearch(op, item or 0, text)
+    if not payload then return false, "not a valid search" end
+    local ok, why = ns.Link.Session.Command(payload, { "searchRev" })
+    if not ok then return false, why or "command refused" end
+    return true
+end
+
+-- Plays (SEARCH_ACT_PLAY) or queues (SEARCH_ACT_QUEUE) a result: row `item`
+-- (0-based) of the result set `rev` the rows were read from, or, when `track`
+-- (0-based) is given, that song of the opened album or playlist. Not
+-- optimistic and nothing watched, like PlayList. A listener in a Listen Along
+-- session follows the host and may not start music from here.
+function Controls.SearchPlay(rev, item, track, action)
+    local reason = Unavailable()
+    if reason then return false, reason end
+    local state = ns.State.Get()
+    if state.canSearch ~= true then return false, "search is not available" end
+    if IsListener() then return false, "listening to a session" end
+    if rev ~= state.searchRev then return false, "the results changed" end
+    local payload = ns.Link.Protocol.EncodeSearchPlay(rev, item, track, action)
+    if not payload then return false, "not a valid choice" end
+    local ok, why = ns.Link.Session.Command(payload, {})
+    if not ok then return false, why or "command refused" end
+    return true
+end
+
 -- Adds the song with Spotify id `trackId` to the end of the queue.
 function Controls.QueueTrack(trackId)
     local payload = ns.Link.Protocol.EncodeQueueTrack(trackId)

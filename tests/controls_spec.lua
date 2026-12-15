@@ -556,3 +556,71 @@ test("QueueEdit refuses what does not fit, and what the player may not do", func
     assertEqual(C.QueueEdit(P.QUEUE_OP_REMOVE, 0), false, "not connected")
     assertEqual(#sent, 1)
 end)
+
+test("Search sends the command and watches the result revision", function()
+    local ns, C = Fresh({ canSearch = true, searchRev = 3 })
+    local P = ns.Link.Protocol
+    local before = Snapshot(ns)
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), true)
+    assertEqual(#sent, 1, "one command sent")
+    assertEqual(sent[1].hex, "0e" .. "01" .. "0000" .. "0004" .. "61626261", "id, op, item, text")
+    assertEqual(#sent[1].watch, 1, "one watch key")
+    assertEqual(sent[1].watch[1], "searchRev", "the revision of the result set")
+    assertEqual(Snapshot(ns), before, "no optimistic change")
+    sent = {}
+    assertEqual(C.Search(P.SEARCH_OP_ARTIST, 7), true)
+    assertEqual(sent[1].hex, "0e" .. "02" .. "0007" .. "0000", "an artist page")
+    sent = {}
+    assertEqual(C.Search(P.SEARCH_OP_BACK, 0, ""), true)
+    assertEqual(sent[1].hex, "0e" .. "03" .. "0000" .. "0000", "back")
+end)
+
+test("Search refuses without the capability, without a link, with a bad argument and when refused", function()
+    local ns, C = Fresh({ canSearch = false })
+    local P = ns.Link.Protocol
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), false, "cannot search")
+    ns.State.Set({ canSearch = true })
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, string.rep("a", 59)), false, "too long")
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 3, "a"), false, "query with an item")
+    assertEqual(C.Search(9, 0, ""), false, "unknown op")
+    commandResult = false
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), false, "refused by the session")
+    commandResult = true
+    ns.State.Set({ connected = false })
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), false, "not connected")
+    running = false
+    ns.State.Set({ connected = true })
+    assertEqual(C.Search(P.SEARCH_OP_QUERY, 0, "abba"), false, "link not running")
+    assertEqual(#sent, 1, "only the refused one reached the session")
+end)
+
+test("SearchPlay sends the golden shape, watches nothing and names the set's revision", function()
+    local ns, C = Fresh({ canSearch = true, searchRev = 9 })
+    local P = ns.Link.Protocol
+    local before = Snapshot(ns)
+    assertEqual(C.SearchPlay(9, 4, nil, P.SEARCH_ACT_PLAY), true)
+    assertEqual(sent[1].hex, "0f" .. "09" .. "0004" .. "ffff" .. "01", "id, rev, item, from the top, play")
+    assertEqual(#sent[1].watch, 0, "nothing to watch")
+    assertEqual(Snapshot(ns), before, "no optimistic change")
+    sent = {}
+    assertEqual(C.SearchPlay(9, 300, 12, P.SEARCH_ACT_QUEUE), true)
+    assertEqual(sent[1].hex, "0f" .. "09" .. "012c" .. "000c" .. "02", "a song of an opened list, queued")
+end)
+
+test("SearchPlay refuses a changed set, a listener, no capability, bad arguments and no link", function()
+    local ns, C = Fresh({ canSearch = true, searchRev = 9 })
+    local P = ns.Link.Protocol
+    assertEqual(C.SearchPlay(8, 0, nil, P.SEARCH_ACT_PLAY), false, "an older set")
+    assertEqual(C.SearchPlay(9, -1, nil, P.SEARCH_ACT_PLAY), false, "negative row")
+    assertEqual(C.SearchPlay(9, 0, nil, 7), false, "unknown action")
+    ns.Link.TogetherWire = { PlayerState = function() return { listening = true, host = "H" } end }
+    assertEqual(C.SearchPlay(9, 0, nil, P.SEARCH_ACT_PLAY), false, "a listener")
+    ns.Link.TogetherWire = { PlayerState = function() return nil end }
+    ns.State.Set({ canSearch = false })
+    assertEqual(C.SearchPlay(9, 0, nil, P.SEARCH_ACT_PLAY), false, "no capability")
+    ns.State.Set({ canSearch = true, connected = false })
+    assertEqual(C.SearchPlay(9, 0, nil, P.SEARCH_ACT_PLAY), false, "not connected")
+    ns.State.Set({ connected = true })
+    assertEqual(C.SearchPlay(9, 0, nil, P.SEARCH_ACT_PLAY), true, "a host or a solo player")
+    assertEqual(#sent, 1)
+end)

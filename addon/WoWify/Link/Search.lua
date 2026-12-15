@@ -1,0 +1,465 @@
+local _, ns = ...
+
+-- Search: decides what to ask the companion for next and folds the answers into
+-- ns.State, the way Link/Library.lua does for the library. No frames and no
+-- timers of its own: Session calls NextRequest and MarkAsked, Ingest calls
+-- Apply, the Search window calls Submit, OpenArtist, Open, Back, Play and View.
+--
+-- State holds, under the one key `search` (replaced, never changed in place):
+--   { query, title, rev, status, total, rows, open, depth }
+--     query  what the user typed (clipped)
+--     title  the name of the artist whose page is shown (depth 1), else nil
+--     rev    the result set the rows belong to (0 until the first answer)
+--     status "idle" | "loading" | "ok" | "failed" (the result rows)
+--     rows   result rows { kind, name, sub, count, art } from offset 0
+--     open   nil, or an opened album or playlist
+--            { item, name, sub, kind, total, rows, status } with song rows
+--            { title, artist, duration }
+--     depth  0 for a result set of a query, 1 for an artist's page
+-- It is nil while nothing was searched. `searchRev` and `canSearch` in State are
+-- the companion's: the revision of its current result set (0 = none) and
+-- whether it can search at all.
+--
+-- WHAT IS ASKED, in order, while the window is visible and the set is known:
+-- the result rows of the revision the companion announces (paged, like the
+-- library's index); the songs of the opened album or playlist, while the window
+-- shows near their end; then the covers of the result rows, but only once the
+-- set has been on screen COVER_SETTLE_SECONDS (typing must not burn art files,
+-- of which there are 120 for the whole UI load, shared with the library), and
+-- never while a list is open. Nothing is asked while the window is hidden.
+--
+-- A NEW SET. Submit, OpenArtist and Back send a command and drop what is held
+-- (rows are shown as loading, not dimmed). The old revision is still what State
+-- announces until the companion has acted, so nothing is asked until the
+-- announced revision differs from the one at the time of the command; if it
+-- never does the search is shown as failed after PENDING_SECONDS. A revision
+-- that changes by itself, or a stale answer naming a newer one, drops the rows
+-- in the same way and they are fetched again. Answers for any other revision
+-- are ignored.
+
+ns.Link = ns.Link or {}
+local Search = {}
+ns.Link.Search = Search
+
+-- The wait after a "loading" answer, the library's.
+local RETRY_SECONDS = 0.15
+-- The next page of an opened list is wanted while fewer than this many rows are
+-- loaded beyond the last one on screen.
+local LOOK_AHEAD = 40
+local COVER_SETTLE_SECONDS = 0.7
+local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
+local COVER_ASK_FAST_SECONDS = 0.4 -- the same while a row near the top still has no answer
+local COVER_FAST_ROWS = 10
+local COVER_MAX_ASKS = 12       -- per result set, so a companion that never answers finally is left alone
+local PENDING_SECONDS = 10
+local NONE_GRACE_SECONDS = 8
+local NONE_RETRY_SECONDS = 1
+
+-- Search as I type: from this many characters, this long after the last change.
+Search.AUTO_MIN_CHARS = 2
+Search.AUTO_DELAY_SECONDS = 0.5
+
+local NIL = {} -- a patch value that clears the field
+
+local asked          -- the request last shown: { kind, rev, item, offset }
+local retryAt        -- do not ask before this time (after a "loading" answer)
+local noneSince      -- when the first of the current run of "none" answers came
+local coverAskedAt, coverAsks, lastWasCover = nil, 0, false
+local shownAt        -- when the current set was first seen with the window visible
+local lastVisible = 0
+local pendingFrom, pendingAt -- the announced revision at the time of a command, and when
+
+local function Protocol() return ns.Link.Protocol end
+
+local function Poke()
+    local session = ns.Link.Session
+    if session and session.Poke then session.Poke() end
+end
+
+-- Forgets what has been asked and fetched, keeping nothing of the old set.
+local function ForgetRequests()
+    asked, retryAt, noneSince = nil, nil, nil
+    coverAskedAt, coverAsks, lastWasCover = nil, 0, false
+    shownAt, lastVisible = nil, 0
+end
+
+-- Replaces the search with a copy that has `changes` applied (NIL clears).
+local function Patch(changes)
+    local old = ns.State.Get().search
+    if not old then return end
+    local new = {}
+    for k, v in pairs(old) do new[k] = v end
+    for k, v in pairs(changes) do
+        if v == NIL then new[k] = nil else new[k] = v end
+    end
+    ns.State.Set({ search = new })
+end
+
+local function PatchOpen(changes)
+    local s = ns.State.Get().search
+    if not (s and s.open) then return end
+    local open = {}
+    for k, v in pairs(s.open) do open[k] = v end
+    for k, v in pairs(changes) do open[k] = v end
+    Patch({ open = open })
+end
+
+-- A copy of `rows` with `page` added at the end.
+local function Appended(rows, page)
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = 1, #page do out[#out + 1] = page[i] end
+    return out
+end
+
+function Search.Reset()
+    ForgetRequests()
+    pendingFrom, pendingAt = nil, nil
+    if ns.State.Get().search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+end
+
+-- A new result set was asked for by a command that went out: the rows go and the
+-- search shows as loading until the companion announces the new revision.
+local function BeginSet(query, depth, title)
+    ForgetRequests()
+    pendingFrom, pendingAt = ns.State.Get().searchRev or 0, GetTime()
+    ns.State.Set({ search = { query = query, title = title, rev = 0, status = "loading", total = 0,
+        rows = {}, depth = depth } })
+    Poke()
+end
+
+-- Sends a query. Text is clipped to what the link carries; empty text clears the
+-- results (and tells the companion to drop its set when it holds one). Returns
+-- true, or false and a reason.
+function Search.Submit(text)
+    local P = Protocol()
+    text = P.ClipSearchText(text)
+    local state = ns.State.Get()
+    if text == "" then
+        local had = (state.searchRev or 0) ~= 0
+        ForgetRequests()
+        pendingFrom, pendingAt = nil, nil
+        if state.search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+        if had then
+            -- Whether the companion hears this does not matter to what is shown.
+            ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, "")
+        end
+        return true
+    end
+    local ok, why = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
+    if not ok then return false, why end
+    BeginSet(text, 0, nil)
+    return true
+end
+
+-- Opens the artist page of result row `item` (0-based) as a new result set.
+function Search.OpenArtist(item)
+    local P = Protocol()
+    local s = ns.State.Get().search
+    local row = s and s.rows[(tonumber(item) or -1) + 1]
+    if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
+    local ok, why = ns.Link.Controls.Search(P.SEARCH_OP_ARTIST, item, "")
+    if not ok then return false, why end
+    BeginSet(s.query, 1, row.name)
+    return true
+end
+
+-- Opens the songs of result row `item` (0-based), an album or a playlist.
+function Search.Open(item)
+    local P = Protocol()
+    local s = ns.State.Get().search
+    local row = s and s.rows[(tonumber(item) or -1) + 1]
+    if not row or (row.kind ~= P.ROW_ALBUM and row.kind ~= P.ROW_PLAYLIST) then return false, "no such list" end
+    if s.open and s.open.item == item then return true end
+    retryAt, lastVisible = nil, 0
+    Patch({ open = { item = item, name = row.name, sub = row.sub, kind = row.kind,
+        total = row.count or 0, rows = {}, status = "loading" } })
+    Poke()
+    return true
+end
+
+-- One step back: an opened list closes (nothing is sent), an artist's page
+-- returns to the results before it (the companion is told). False when there is
+-- nowhere to go back to.
+function Search.Back()
+    local s = ns.State.Get().search
+    if not s then return false, "nothing to go back from" end
+    if s.open then
+        retryAt, lastVisible = nil, 0
+        Patch({ open = NIL })
+        return true
+    end
+    if (s.depth or 0) > 0 then
+        local ok, why = ns.Link.Controls.Search(Protocol().SEARCH_OP_BACK, 0, "")
+        if not ok then return false, why end
+        BeginSet(s.query, s.depth - 1, nil)
+        return true
+    end
+    return false, "nothing to go back from"
+end
+
+-- Plays or queues (Protocol.SEARCH_ACT_*) result row `item`, or song `track` of
+-- the row's opened list, from the result set the rows on screen came from.
+function Search.Play(item, track, action)
+    local s = ns.State.Get().search
+    if not s or (s.rev or 0) == 0 then return false, "no results" end
+    return ns.Link.Controls.SearchPlay(s.rev, item, track, action)
+end
+
+-- The 1-based index of the last row of an opened list that is on screen.
+function Search.SetLastVisible(index)
+    lastVisible = tonumber(index) or 0
+end
+
+-- Pure. Should text typed into the box start a search by itself? Only with the
+-- setting on, from AUTO_MIN_CHARS characters, and not for what is already shown.
+function Search.ShouldAutoSubmit(enabled, text, current)
+    if enabled ~= true or type(text) ~= "string" then return false end
+    text = Protocol().ClipSearchText(text)
+    local chars = 0
+    for i = 1, #text do
+        local c = text:byte(i)
+        if c < 0x80 or c >= 0xC0 then chars = chars + 1 end
+    end
+    return chars >= Search.AUTO_MIN_CHARS and text ~= current
+end
+
+-- Rows, from the loaded end, still wanted by an opened list?
+local function WantsMore(loaded, total)
+    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
+end
+
+-- The covers request that is due now, or nil: from the first result row
+-- without an answer.
+local function CoverRequest(now, rev, s)
+    if s.open or coverAsks >= COVER_MAX_ASKS then return nil end
+    if not shownAt then shownAt = now end
+    if now - shownAt < COVER_SETTLE_SECONDS then return nil end
+    local missing
+    for i = 1, #s.rows do
+        if s.rows[i].art == nil then missing = i break end
+    end
+    if not missing then return nil end
+    local wait = missing <= COVER_FAST_ROWS and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS
+    if coverAskedAt and now - coverAskedAt < wait then return nil end
+    return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = 0, offset = missing - 1 }
+end
+
+-- What to ask for next, or nil. `windowVisible` is whether the Search window is
+-- on screen; `busy` is true while another request is queued or being read.
+function Search.NextRequest(now, state, windowVisible, busy)
+    if not windowVisible then
+        shownAt = nil
+        return nil
+    end
+    local s = state.search
+    if not s then return nil end
+    local rev = state.searchRev or 0
+    if pendingFrom ~= nil then
+        if rev ~= pendingFrom then
+            pendingFrom = nil
+        elseif now - pendingAt >= PENDING_SECONDS then
+            -- The answer never came. The set is marked as the announced one, so
+            -- it is not asked for as if it were new; a later revision is.
+            pendingFrom = nil
+            Patch({ status = "failed", rev = rev })
+            return nil
+        else
+            return nil
+        end
+    end
+    if rev == 0 then
+        -- The companion holds no set (any more): nothing to show or to ask.
+        if s.status ~= "idle" and s.status ~= "failed" then
+            ForgetRequests()
+            ns.State.Set({ search = { query = s.query, rev = 0, status = "idle", total = 0, rows = {},
+                depth = 0 } })
+        end
+        return nil
+    end
+    if s.rev ~= rev then
+        -- Another set than the one held: the rows go and are fetched again.
+        ForgetRequests()
+        ns.State.Set({ search = { query = s.query, title = s.title, rev = rev, status = "loading",
+            total = 0, rows = {}, depth = s.depth or 0 } })
+        s = ns.State.Get().search
+    end
+    if busy or (retryAt and now < retryAt) then return nil end
+    local P = Protocol()
+    if s.status == "failed" then return nil end
+    if s.status == "loading" or #s.rows < s.total then
+        return { kind = P.LIST_SEARCH, rev = rev, item = 0, offset = #s.rows }
+    end
+    local open = s.open
+    if open then
+        if open.status == "failed" then return nil end
+        local loaded = #open.rows
+        -- An answered empty list (status "ok", no rows) is not asked again.
+        if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+            return { kind = P.LIST_SEARCH_TRACKS, rev = rev, item = open.item, offset = loaded }
+        end
+        return nil
+    end
+    return CoverRequest(now, rev, s)
+end
+
+-- The request is on the strip: remember exactly what was asked, so an answer is
+-- matched against it.
+function Search.MarkAsked(now, request)
+    asked = { kind = request.kind, rev = request.rev, item = request.item, offset = request.offset }
+    retryAt = nil
+    lastWasCover = request.kind == Protocol().LIST_SEARCH_COVERS
+    if lastWasCover then
+        coverAskedAt = now
+        coverAsks = coverAsks + 1
+    end
+end
+
+-- Folds a covers answer into the result rows: a non-zero number is final, a 0
+-- only when nothing in the asked range is still being fetched (`total` is the
+-- count still in progress).
+local function ApplyCovers(list, s)
+    local rows, out = s.rows, nil
+    for j = 1, #list.rows do
+        local art = list.rows[j]
+        local i = list.offset + j
+        local row = rows[i]
+        if row and row.art == nil and (art > 0 or list.total == 0) then
+            if not out then
+                out = {}
+                for k = 1, #rows do out[k] = rows[k] end
+            end
+            local copy = {}
+            for k, v in pairs(row) do copy[k] = v end
+            copy.art = art
+            out[i] = copy
+        end
+    end
+    if out then Patch({ rows = out }) end
+end
+
+-- A result row's cover number above 0 is final; 0 or none leaves it unknown, so
+-- a covers request asks about it.
+local function WithoutUnknownArt(held, rows)
+    for i = #held + 1, #rows do
+        local row = rows[i]
+        if row.art ~= nil and not (type(row.art) == "number" and row.art > 0) then
+            local copy = {}
+            for k, v in pairs(row) do copy[k] = v end
+            copy.art = nil
+            rows[i] = copy
+        end
+    end
+end
+
+-- Folds a decoded, display-safe MSG_LIST of a search kind into State. Returns
+-- true when the answer was used, false and a reason when it was ignored.
+function Search.Apply(list)
+    local P = Protocol()
+    local a = asked
+    if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+        return false, "not the list asked for"
+    end
+    asked = nil
+    local isCovers = list.kind == P.LIST_SEARCH_COVERS
+    -- A covers answer that carries no covers changes nothing: the same rows are
+    -- asked about again at the covers pace.
+    if isCovers and list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then return true end
+    if list.status == P.LIST_NONE then
+        -- No set for the moment: asked again shortly, and given up after a while.
+        local now = GetTime()
+        noneSince = noneSince or now
+        if now - noneSince < NONE_GRACE_SECONDS then
+            retryAt = now + NONE_RETRY_SECONDS
+        else
+            noneSince = nil
+            Patch({ status = "failed" })
+        end
+        return true
+    end
+    noneSince = nil
+    local state = ns.State.Get()
+    if list.status == P.LIST_STALE then
+        -- The answer names the revision to ask with next; waiting for a state to
+        -- bring it would spend requests on the old one.
+        if list.rev ~= 0 and list.rev ~= state.searchRev then
+            ns.State.Set({ searchRev = list.rev })
+        end
+        return true
+    end
+    local s = state.search
+    if not s then return false, "no search" end
+    if list.rev ~= state.searchRev or s.rev ~= list.rev then return false, "another search" end
+    local open = s.open
+    if list.kind == P.LIST_SEARCH_TRACKS and not (open and open.item == list.item) then
+        return false, "list no longer open"
+    end
+    local isTracks = list.kind == P.LIST_SEARCH_TRACKS
+    if list.status == P.LIST_FAILED then
+        if isTracks then PatchOpen({ status = "failed" }) else Patch({ status = "failed" }) end
+        return true
+    end
+    if list.status == P.LIST_LOADING then
+        retryAt = GetTime() + RETRY_SECONDS
+        return true
+    end
+    -- LIST_OK
+    if isCovers then
+        ApplyCovers(list, s)
+        return true
+    end
+    local held = isTracks and open.rows or s.rows
+    if list.offset ~= #held then return false, "rows do not follow the loaded ones" end
+    retryAt = nil
+    -- No rows although more were promised: asking again would get the same
+    -- answer, so this is a failure, not a page.
+    if #list.rows == 0 and list.offset < list.total then
+        if isTracks then PatchOpen({ status = "failed" }) else Patch({ status = "failed" }) end
+        return true
+    end
+    local rows = Appended(held, list.rows)
+    if isTracks then
+        PatchOpen({ rows = rows, total = list.total, status = "ok" })
+    else
+        WithoutUnknownArt(held, rows)
+        Patch({ rows = rows, total = list.total, status = "ok" })
+    end
+    return true
+end
+
+-- What the window shows: { mode = "none"|"idle"|"results"|"detail", rows, total,
+-- loading, failed, empty, name, query, depth, canGoBack }. `none` is a player that
+-- cannot search; `empty` a finished search with no results.
+function Search.View(state)
+    if state.canSearch ~= true then
+        return { mode = "none", rows = {}, total = 0, loading = false, failed = false, empty = false,
+            depth = 0, canGoBack = false }
+    end
+    local s = state.search
+    if not s or s.status == "idle" then
+        return { mode = "idle", rows = {}, total = 0, loading = false, failed = false, empty = false,
+            depth = 0, canGoBack = false, query = s and s.query or "" }
+    end
+    local depth = s.depth or 0
+    local open = s.open
+    if open then
+        return { mode = "detail", rows = open.rows, total = open.total, name = open.name, query = s.query,
+            depth = depth, canGoBack = true, failed = open.status == "failed", empty = false,
+            loading = open.status ~= "failed" and (#open.rows < open.total or open.status == "loading") }
+    end
+    local failed = s.status == "failed"
+    return { mode = "results", rows = s.rows, total = s.total or 0, name = s.title, query = s.query,
+        depth = depth, canGoBack = depth > 0, failed = failed,
+        loading = not failed and (s.status == "loading" or #s.rows < (s.total or 0)),
+        empty = s.status == "ok" and (s.total or 0) == 0 }
+end
+
+-- The set announced by the companion changed while a command was waiting for it:
+-- look again now rather than on the link's next tick.
+if ns.State and ns.State.Subscribe then
+    ns.State.Subscribe("searchRev", function(_, state)
+        if pendingFrom ~= nil and (state.searchRev or 0) ~= pendingFrom then
+            C_Timer.After(0, Poke)
+        end
+    end)
+end

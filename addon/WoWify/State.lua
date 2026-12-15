@@ -16,6 +16,7 @@ local TABLE_FIELDS = {
     lyrics = true,
     library = true,
     openList = true,
+    search = true,
 }
 
 -- Sentinel for State.Set() patches. A plain Lua table constructor cannot
@@ -63,6 +64,10 @@ local function DefaultSnapshot()
         -- Link/Library.lua). nil means nothing is loaded.
         library = nil,
         openList = nil,
+        -- The search the user is looking at (see Link/Search.lua); nil means
+        -- nothing was searched. `canSearch` and `searchRev` (the companion's
+        -- current result set, 0 = none) are set by the link, as canQueueEdit is.
+        search = nil,
         lyrics = nil,
     }
 end
