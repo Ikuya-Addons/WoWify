@@ -1,8 +1,14 @@
 name: Companion release
 
 # Publishes the GitHub release for a version tag: the companion exe, the addon
-# archive and a checksum file. The Release workflow publishes the addon to the
-# addon sites and does not create the GitHub release, so the two never race.
+# archive, the Spicetify extension archive, a checksum file and its signature.
+# The Release workflow publishes the addon to the addon sites and does not
+# create the GitHub release, so the two never race.
+#
+# Needs the repository secret WOWIFY_SIGNING_KEY (made with
+# `go run ./cmd/signsums keygen` in companion/). The companion is built with
+# that key's public half and only installs an update whose checksums it signed,
+# so the secret must stay the same from one release to the next.
 on:
   push:
     tags:
@@ -55,6 +61,18 @@ jobs:
         with:
           go-version-file: companion/go.mod
 
+      - name: Read the signing key
+        working-directory: companion
+        env:
+          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+        run: |
+          if (-not $env:WOWIFY_SIGNING_KEY) {
+            throw 'The repository secret WOWIFY_SIGNING_KEY is not set.'
+          }
+          $pub = go run ./cmd/signsums pubkey
+          if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'WOWIFY_SIGNING_KEY is not a usable key.' }
+          "SIGNING_PUBLIC_KEY=$pub" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Vet and test
         working-directory: companion
         run: |
@@ -74,7 +92,8 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
           $ld = "-s -w -H=windowsgui " +
             "-X github.com/wowify/wowify/companion/internal/version.Version=$env:VERSION " +
-            "-X github.com/wowify/wowify/companion/internal/update.Repo=$env:REPO"
+            "-X github.com/wowify/wowify/companion/internal/update.Repo=$env:REPO " +
+            "-X github.com/wowify/wowify/companion/internal/update.SigningKey=$env:SIGNING_PUBLIC_KEY"
           go build -ldflags $ld -o "$env:RUNNER_TEMP/out/wowify-companion.exe" ./cmd/wowify-companion
           if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
 
@@ -128,16 +147,37 @@ jobs:
             }
           } finally { $za.Dispose() }
 
+      - name: Package the Spicetify extension
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "out/wowify-spicetify-$env:VERSION.zip"
+          Push-Location spicetify
+          try {
+            7z a -tzip $zip wowify.js README.md | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          } finally { Pop-Location }
+
       - name: Write checksums
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'out'
-          $lines = foreach ($name in "wowify-companion.exe", "WoWify-$env:VERSION.zip") {
+          $names = "wowify-companion.exe", "WoWify-$env:VERSION.zip", "wowify-spicetify-$env:VERSION.zip"
+          $lines = foreach ($name in $names) {
             $h = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower()
             "$h  $name"
           }
           $utf8 = New-Object System.Text.UTF8Encoding($false)
           [IO.File]::WriteAllText((Join-Path $out 'checksums.txt'), (($lines -join "`n") + "`n"), $utf8)
           Get-Content (Join-Path $out 'checksums.txt')
+
+      - name: Sign the checksums
+        working-directory: companion
+        env:
+          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+        run: |
+          $sums = Join-Path $env:RUNNER_TEMP 'out/checksums.txt'
+          go run ./cmd/signsums sign $sums
+          if ($LASTEXITCODE -ne 0) { throw 'signing the checksums failed' }
+          go run ./cmd/signsums verify $sums
+          if ($LASTEXITCODE -ne 0) { throw 'the signature does not verify' }
 
       - name: Publish the release
         env:
@@ -150,7 +190,9 @@ jobs:
           # missing assets; publish only after every upload succeeded.
           gh release create $tag --draft --title $tag --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-          foreach ($name in 'wowify-companion.exe', "WoWify-$env:VERSION.zip", 'checksums.txt') {
+          $names = 'wowify-companion.exe', "WoWify-$env:VERSION.zip", "wowify-spicetify-$env:VERSION.zip",
+            'checksums.txt', 'checksums.txt.sig'
+          foreach ($name in $names) {
             gh release upload $tag (Join-Path $out $name) --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $name" }
           }

@@ -45,7 +45,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,spicetify,tray,ui,update,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,spicetify,tray,ui,update,version,wow}
 spicetify/           optional Spicetify extension (one plain JavaScript file) and its tests
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
@@ -96,8 +96,10 @@ Go:
   default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
   artist, album and length.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
-  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`) and `checksums.txt`
-  (`<sha256>  <name>` lines). The release build sets `version.Version` and `update.Repo` with `-X`.
+  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
+  `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
+  (its Ed25519 signature; the companion installs nothing from a release without a valid one). The
+  release build sets `version.Version`, `update.Repo` and `update.SigningKey` with `-X`.
 
 ## Commands
 
