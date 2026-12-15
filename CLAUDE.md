@@ -45,7 +45,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
-companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,spicetify,tray,ui,update,version,wow}
+companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,secret,spicetify,spotifyapi,tray,ui,update,version,wow}
 spicetify/           optional Spicetify extension (one plain JavaScript file) and its tests
 tests/               headless Lua specs, run against a WoW API stub
 tools/               test and lint runners
@@ -82,19 +82,27 @@ Go:
   lines are opt-in (`-trace`).
 - The settings window is a WebView2 page served from embedded assets. It opens no local port and
   loads nothing remote. No DLL ships.
-- The only listener the companion ever opens is the optional Spicetify link: `127.0.0.1` only,
-  origin-checked, paired, and off until the user turns it on.
+- The companion opens two listeners and no others, both on `127.0.0.1` only. The optional
+  Spicetify link is origin-checked, paired, and off until the user turns it on. The Spotify
+  sign-in listener (port 47620) is open only while the user is signing in: it accepts the one
+  reply that carries that attempt's one-time code, then closes, and closes by itself after
+  five minutes.
 - `spicetify/wowify.js` is the extension's source; the companion embeds a copy that
   `tools/sync-extension.ps1` refreshes and a Go test compares.
 - Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
   during an update the companion's own exe and a `.old` copy beside it. When the user installs
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
-  folder.
+  folder. When the user connects a Spotify account, also one entry in the Windows Credential
+  Manager (`WoWify/spotify-refresh`), which holds the login and is deleted on disconnect. The
+  login is never written to a file, the log, the settings window or the game.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download and, only while the user has turned on online lyrics (off by
   default), anonymous HTTPS to `lrclib.net` to look up the playing song's lyrics by title,
-  artist, album and length.
+  artist, album and length. Once the user has connected a Spotify account (off until they do,
+  with their own Spotify app's Client ID; no client secret exists), also HTTPS to
+  `accounts.spotify.com` and `api.spotify.com` as that user, and to Spotify's image hosts for
+  covers without the login. Nothing is asked of Spotify while the game is not linked.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
   `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
   `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
@@ -137,8 +145,9 @@ regardless of what it enables:
   state, no bot logic, no automation triggers).
 - No multi-client broadcasting of any input, ever.
 - Write only to the locations listed under the Go conventions. The registry value is the only
-  registry write. Network use is anonymous HTTPS to GitHub and, when the user opts in to online
-  lyrics, to `lrclib.net`; nothing else.
+  registry write. Network use is anonymous HTTPS to GitHub; when the user opts in to online
+  lyrics, to `lrclib.net`; and when the user connects their Spotify account, to Spotify as that
+  user; nothing else.
 
 ## What not to do
 

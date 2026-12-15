@@ -5,7 +5,10 @@ reading what Windows knows about the playing track. This extension adds what Win
 not offer: liking the current track from the game, a list of the upcoming queue and editing it,
 Spotify's volume, browsing and starting your playlists and albums, and searching Spotify.
 
-Spicetify modifies the Spotify app, which Spotify's terms do not allow.
+Spicetify modifies the Spotify app, which Spotify's terms do not allow. If you would rather
+not do that and you have Spotify Premium, the WoWify app can connect to your Spotify account
+instead: open its settings and choose "Connect your Spotify account". That gives the same
+features except lyrics from Spotify and removing songs from the queue.
 
 ## What it sends, and where
 
