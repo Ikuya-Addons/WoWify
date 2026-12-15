@@ -1385,3 +1385,58 @@ test("placeBadge does nothing while Spotify has no top bar", () => {
   assert.strictEqual(h.placeBadge(doc, true, "x"), null);
   assert.strictEqual(h.badgeHome(doc), null);
 });
+
+test("a playlist is left out only when Spotify says it does not exist, or when it cannot be viewed", () => {
+  const root = [
+    { type: "playlist", uri: "spotify:playlist:live", name: "Live", totalLength: 3, isLoaded: true, owner: { displayName: "Someone" } },
+    { type: "playlist", uri: "spotify:playlist:dead", name: "Old name", totalLength: 33, isLoaded: false, owner: { displayName: "" } },
+    { type: "folder", items: [
+      { type: "playlist", uri: "spotify:playlist:hidden", name: "", totalLength: 0 },
+      { type: "playlist", uri: "spotify:playlist:slow", name: "Slow", totalLength: 9, isLoaded: false, owner: { displayName: "Someone" } },
+    ] },
+  ];
+  const contents = [
+    { type: "playlist", uri: "spotify:playlist:live", isLoading: false, canView: true, lastPlayedAt: "2026-01-02T00:00:00Z" },
+    { type: "playlist", uri: "spotify:playlist:hidden", isLoading: true, canView: false, lastPlayedAt: "2026-01-03T00:00:00Z" },
+    { type: "playlist", uri: "spotify:playlist:dead", isLoading: true, canView: true, lastPlayedAt: "2026-01-04T00:00:00Z" },
+    { type: "playlist", uri: "spotify:playlist:slow", isLoading: true, canView: true },
+    { type: "playlist", uri: "spotify:playlist:stray", isLoading: true, canView: true, lastPlayedAt: "2026-01-05T00:00:00Z" },
+    { type: "album", uri: "spotify:album:a", isLoading: true, lastPlayedAt: "2026-01-01T00:00:00Z" },
+  ];
+  const suspects = h.suspectPlaylists(contents, root);
+  assert.deepStrictEqual(suspects, { hidden: { "spotify:playlist:hidden": true }, ask: ["spotify:playlist:dead", "spotify:playlist:stray"] });
+
+  // Before Spotify answered, only the unviewable one goes: a playlist that is
+  // merely not loaded yet stays.
+  const before = h.gonePlaylists(suspects, {});
+  assert.deepStrictEqual(before, { "spotify:playlist:hidden": true });
+  assert.deepStrictEqual(h.playlistItems(root, before).map((p) => p.uri), ["spotify:playlist:live", "spotify:playlist:dead", "spotify:playlist:slow"]);
+  assert.deepStrictEqual(h.playlistsToAsk(suspects.ask, {}, 1000), ["spotify:playlist:dead", "spotify:playlist:stray"]);
+
+  // Spotify refused the dead one and answered for the stray one.
+  const answers = { "spotify:playlist:dead": { gone: true, at: 1000 }, "spotify:playlist:stray": { gone: false, at: 1000 } };
+  const after = h.gonePlaylists(suspects, answers);
+  assert.deepStrictEqual(after, { "spotify:playlist:hidden": true, "spotify:playlist:dead": true });
+  assert.deepStrictEqual(h.playlistItems(root, after).map((p) => p.uri), ["spotify:playlist:live", "spotify:playlist:slow"]);
+  assert.deepStrictEqual(h.recentItems(contents, undefined, after).map((r) => r.uri), ["spotify:playlist:stray", "spotify:playlist:live", "spotify:album:a"]);
+
+  // An answer is kept for a while, then asked for again; the old one holds
+  // until a new one comes.
+  assert.deepStrictEqual(h.playlistsToAsk(suspects.ask, answers, 1000 + h.GONE_RECHECK_MS - 1), []);
+  assert.deepStrictEqual(h.playlistsToAsk(suspects.ask, answers, 1000 + h.GONE_RECHECK_MS), ["spotify:playlist:dead", "spotify:playlist:stray"]);
+  const many = [];
+  for (let i = 0; i < h.GONE_ASK_MAX + 5; i++) many.push("spotify:playlist:m" + i);
+  assert.strictEqual(h.playlistsToAsk(many, {}, 0).length, h.GONE_ASK_MAX);
+
+  // Only Spotify's own "no such playlist" counts; a slow or failed answer does not.
+  assert.strictEqual(h.saysGone(new Error("Invalid playlist or members response!")), true);
+  assert.strictEqual(h.saysGone(new Error("Invalid playlist response!")), true);
+  assert.strictEqual(h.saysGone(new Error("timeout")), false);
+  assert.strictEqual(h.saysGone(new Error("Failed to fetch")), false);
+  assert.strictEqual(h.saysGone(undefined), false);
+
+  // Nothing to go on, nothing gone; the builders work without the list.
+  assert.deepStrictEqual(h.suspectPlaylists(null, null), { hidden: {}, ask: [] });
+  assert.deepStrictEqual(h.gonePlaylists(null, null), {});
+  assert.strictEqual(h.playlistItems(root).length, 4);
+});
