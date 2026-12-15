@@ -1841,6 +1841,23 @@ function Player.IsQueueTabVisible()
         and tabStrip ~= nil and tabStrip:GetActiveTab() == "queue" and not tabStrip:IsCollapsed()
 end
 
+-- True while the Lyrics pane is on screen: the same conditions as the Queue
+-- tab's, with the Lyrics tab selected.
+function Player.IsLyricsTabVisible()
+    return panel ~= nil and panel:IsShown() and currentLayout == "expanded"
+        and tabStrip ~= nil and tabStrip:GetActiveTab() == "lyrics" and not tabStrip:IsCollapsed()
+end
+
+-- Seeks the song to `seconds` by the path the seek bar uses (Listen Along
+-- locks and the source's canSeek included). Returns false when seeking is not
+-- possible now.
+function Player.SeekTo(seconds)
+    if type(seconds) ~= "number" then return false end
+    if not Player.ComputeControlState(ns.State.Get(), TogetherState()).seek.enabled then return false end
+    Control("Seek", seconds)
+    return true
+end
+
 -- True while the Playlists window is on screen: the player shown, with the
 -- window open and visible. The layout does not matter, because the window
 -- stays open in every layout and must keep loading while it does.

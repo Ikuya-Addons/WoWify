@@ -1,48 +1,34 @@
 -- UI/Panes/Lyrics.lua -- the Lyrics tab pane for the expanded layout's tab
--- strip. Centred lines, the current line highlighted in
--- textAccent, advancing in time with ns.State.EffectivePosition() on a
--- C_Timer ticker that runs ONLY while this pane is visible AND the track
--- is playing -- never otherwise, and it stops the instant either stops
--- being true (both conditions re-checked on every
--- relevant event below, not just checked once).
+-- strip. It renders ns.State.Get().lyrics, an array of { time = seconds,
+-- text = string }, five lines at a time.
 --
--- The line-selection DECISION is kept in one pure function,
--- ns.Panes.Lyrics.LineAt(lines, position), so it is testable headlessly
--- (tests/panes_spec.lua) without a client -- the same split every other
--- UI file already uses (see UI/Panes/List.lua's own header comment
--- for the precedent list).
+-- SYNCED lyrics (lyricsSynced ~= false) follow the song: the current line is
+-- highlighted in textAccent and centred, and the view moves on exactly when the
+-- next line starts. That is done with one C_Timer timer aimed at the next
+-- line's start (Lyrics.NextWake), re-aimed after every render and on every
+-- State change (play, pause, seek, track), never more often than MIN_WAKE and
+-- never later than MAX_WAKE (so drift and seeks are caught). The timer exists
+-- ONLY while this pane is visible, lyrics are enabled, the link is connected
+-- and the track is playing; there is no OnUpdate. Clicking a line seeks the
+-- song to that line by the seek bar's own path (ns.Player.SeekTo).
 --
--- A real companion-backed timestamped-lyrics source does not exist yet,
--- but Fixture.lua now reports genuine
--- per-line timestamps for all three of its fake tracks, spread across
--- each track's own duration -- so the ticker, LineAt, and the visible
--- highlighted line all genuinely advance during a demo, not just
--- mechanically re-evaluate the same single answer every tick. a non-empty
--- string is still accepted and normalized to one line at time 0 (so a
--- future source that only reports a flat string, or a track with no
--- timing data, still renders correctly instead of erroring) -- see
--- NormalizeLines below. A table is assumed to already be in the real
--- {time, text} shape, so a future companion that reports real lines needs
--- no change here at all, matching the principle "a data source swapped
--- behind State.lua, not a UI change." nil (the disconnected default) is no
--- lyrics.
+-- UNSYNCED lyrics (lyricsSynced == false: every time is 0) are a plain list in
+-- the muted style, scrolled with the mouse wheel over the pane, one line per
+-- notch, starting at the top for each song. No highlight, no timer.
 --
--- Settings.lua's "Enable lyrics" checkbox
--- (ns.db.lyricsEnabled, default true when ns.db itself or the field is
--- unset -- same "missing means on" convention Settings.lua's own
--- showWhenDisconnected/debug checkboxes already use) now has a real
--- consumer here: LyricsEnabled() below gates both what Render() shows
--- (EmptyMessageKey) and whether the ticker is even allowed to exist
--- (ShouldTick) -- turning it off stops the pane from advancing at all,
--- not just from being looked at. There is no live ns.db change
--- notification (unlike ns.State/ns.Themes, which both have Subscribe()),
--- so a toggle flipped while this pane is already shown takes visible
--- effect on this pane's own next re-render -- the next State change
--- (at most ~1s away during an active demo, matching TICK_SECONDS below)
--- or the next time the pane is shown, whichever comes first -- rather
--- than instantaneously. Flagged rather than silently assumed to be
--- instant: wiring a live push for a plain ns.db field would mean adding
--- pub/sub to ns.db itself, well beyond this item's own scope.
+-- The decisions are kept in pure functions (LineAt, NextWake, WakeDelay,
+-- FirstVisible, ClampScroll, SlotText, EmptyMessageKey, ShouldTick), tested
+-- headlessly in tests/panes_spec.lua; the frames are checked in the simulator.
+--
+-- A non-empty string in State.lyrics is accepted and normalized to one line at
+-- time 0 (see NormalizeLines); a table is assumed to be in the real
+-- { time, text } shape. nil is no lyrics. Fixture.lua fills the lines of its
+-- fake tracks itself; the real ones come from Link/Lyrics.lua.
+--
+-- Settings.lua's "Enable lyrics" checkbox (ns.db.lyricsEnabled, on when unset)
+-- gates what Render() shows and whether the timer may exist. There is no change
+-- notification for a plain ns.db field, so a toggle flipped while the pane is
+-- shown takes effect on its next re-render (the next State change or show).
 
 local _, ns = ...
 
@@ -52,26 +38,23 @@ Panes.Lyrics = Panes.Lyrics or {}
 local Lyrics = Panes.Lyrics
 
 -- ============================================================================
--- Pure helper (headlessly tested -- tests/panes_spec.lua)
+-- Pure helpers (headlessly tested -- tests/panes_spec.lua)
 -- ============================================================================
+
+-- The timer is never aimed closer than this, nor farther than MAX_WAKE.
+local MIN_WAKE = 0.05
+local MAX_WAKE = 5
 
 -- ns.Panes.Lyrics.LineAt(lines, position) -> index | nil
 --
 -- `lines` is an array of { time = seconds, text = string }, ascending by
--- time (this function does not sort -- NormalizeLines below only ever
--- produces an already-sorted single-element array from today's fixture,
--- and a real future source is expected to report lines in order, the same
--- assumption every lyrics-sync format in the wild makes). Returns the
--- 1-based index of the LAST line whose time is <= position -- the
--- lyrics-sync convention ("the line that started most recently"), never
--- the nearest line or the next one.
+-- time (this function does not sort). Returns the 1-based index of the LAST
+-- line whose time is <= position -- the lyrics-sync convention ("the line that
+-- started most recently").
 --
 -- Returns nil, without erroring, for every "nothing to select" case: no
--- lines at all (nil or an empty table), no position to compare against
--- (nil -- e.g. a disconnected store, which reports no position), or a
--- position before the very first line's time (the pinned
--- distinction: "selects nothing, not line 1" -- a lyric line genuinely has
--- not started yet, so highlighting the first one anyway would be a lie).
+-- lines at all, no position to compare against (nil), or a position before the
+-- first line's time (selects nothing, not line 1: that line has not started).
 function Lyrics.LineAt(lines, position)
     if type(lines) ~= "table" or #lines == 0 or position == nil then
         return nil
@@ -88,37 +71,102 @@ function Lyrics.LineAt(lines, position)
     return selected
 end
 
--- ns.Panes.Lyrics.EmptyMessageKey(lyricsEnabled, hasLines) -> ns.L key name | nil
+-- ns.Panes.Lyrics.NextWake(lines, position) -> seconds | nil
 --
--- Pure: which of the two possible "nothing to show" messages (if any) the
--- empty-state label should carry. Lyrics being disabled takes precedence
--- over "no lyrics for this track" -- a disabled pane says so even for a
--- track that would otherwise have real lines, rather than rendering as if
--- it just happened to have none. Returns nil (no empty-state message --
--- render the real lines) only when enabled AND there is something to show.
-function Lyrics.EmptyMessageKey(lyricsEnabled, hasLines)
+-- Pure: how long until the next line starts, i.e. the first line whose time is
+-- after `position`. nil when there is none (the last line is current, the
+-- lyrics are unsynced, there are no lines) or when there is no position.
+function Lyrics.NextWake(lines, position)
+    if type(lines) ~= "table" or type(position) ~= "number" then
+        return nil
+    end
+    for i = 1, #lines do
+        local line = lines[i]
+        if type(line) == "table" and type(line.time) == "number" and line.time > position then
+            return line.time - position
+        end
+    end
+    return nil
+end
+
+-- ns.Panes.Lyrics.WakeDelay(wake) -> seconds | nil
+--
+-- Pure: the delay a timer is aimed with for a NextWake result, held between
+-- MIN_WAKE and MAX_WAKE. nil in, nil out.
+function Lyrics.WakeDelay(wake)
+    if type(wake) ~= "number" then
+        return nil
+    end
+    return math.max(MIN_WAKE, math.min(MAX_WAKE, wake))
+end
+
+-- ns.Panes.Lyrics.FirstVisible(count, currentIndex, slots, scroll, synced) -> index
+--
+-- Pure: the index of the line shown in the first slot. Synced lyrics keep the
+-- current line in the middle slot, but never start above line 1; before the
+-- first line starts (currentIndex nil) the lines are shown from the top.
+-- Unsynced lyrics start `scroll` lines down, clamped so the last slots stay full.
+function Lyrics.FirstVisible(count, currentIndex, slots, scroll, synced)
+    if synced == false then
+        local top = Lyrics.ClampScroll(scroll, count, slots)
+        return top + 1
+    end
+    if currentIndex == nil then
+        return 1
+    end
+    return math.max(1, currentIndex - math.floor(slots / 2))
+end
+
+-- ns.Panes.Lyrics.ClampScroll(scroll, count, slots) -> whole number
+--
+-- Pure: the number of lines scrolled past, held between 0 and what leaves the
+-- last line in the last slot.
+function Lyrics.ClampScroll(scroll, count, slots)
+    local most = math.max(0, (count or 0) - (slots or 0))
+    scroll = math.floor(tonumber(scroll) or 0)
+    return math.max(0, math.min(most, scroll))
+end
+
+-- ns.Panes.Lyrics.SlotText(text, isCurrent, pauseText) -> string
+--
+-- Pure: what a slot shows. An empty line is a pause between verses: blank,
+-- except as the current line, which shows `pauseText`.
+function Lyrics.SlotText(text, isCurrent, pauseText)
+    if text == nil or text == "" then
+        return isCurrent and pauseText or ""
+    end
+    return text
+end
+
+-- ns.Panes.Lyrics.EmptyMessageKey(lyricsEnabled, hasLines, status) -> ns.L key name | nil
+--
+-- Pure: which "nothing to show" message (if any) the empty-state label carries.
+-- Lyrics being disabled wins over everything. With no lines, a fetch in
+-- progress (status "loading") says so, anything else is "no lyrics". Returns nil
+-- (render the real lines) only when enabled AND there is something to show.
+function Lyrics.EmptyMessageKey(lyricsEnabled, hasLines, status)
     if not lyricsEnabled then
         return "WOWIFY_PANE_LYRICS_DISABLED"
     elseif not hasLines then
+        if status == "loading" then
+            return "WOWIFY_PANE_LYRICS_LOADING"
+        end
         return "WOWIFY_PANE_LYRICS_EMPTY"
     end
     return nil
 end
 
--- ns.Panes.Lyrics.ShouldTick(lyricsEnabled, isVisible, connected, playing) -> boolean
+-- ns.Panes.Lyrics.ShouldTick(lyricsEnabled, isVisible, connected, playing, synced) -> boolean
 --
--- Pure: every gating condition the real ticker lifecycle (RefreshTickerState,
--- below) must satisfy before a C_Timer.NewTicker is allowed to exist, pulled
--- out of that function so each one -- including the
--- lyricsEnabled gate -- is independently testable without a client. All
--- four must be true; any single false means no ticker (and an existing one
--- must stop).
-function Lyrics.ShouldTick(lyricsEnabled, isVisible, connected, playing)
+-- Pure: every condition under which the follow timer may exist; any single
+-- false means no timer (and an existing one must go). `synced` is the State
+-- field lyricsSynced: only an explicit false (unsynced lyrics) forbids it.
+function Lyrics.ShouldTick(lyricsEnabled, isVisible, connected, playing, synced)
     return lyricsEnabled == true and isVisible == true and connected == true and playing == true
+        and synced ~= false
 end
 
--- See this file's header comment for why this adapter exists and why it
--- never needs to change for a real timestamped source.
+-- See this file's header comment for why this adapter exists.
 local function NormalizeLines(rawLyrics)
     if type(rawLyrics) == "table" then
         return rawLyrics
@@ -135,13 +183,10 @@ end
 
 local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/below it.
 local LINE_HEIGHT = 18
-local TICK_SECONDS = 1 -- matches ns.Fixture's own tick granularity; no need to poll faster.
 
 -- Settings.lua's "Enable lyrics" checkbox, read fresh on every call (there
--- is no change notification for a plain ns.db field -- see this file's
--- header comment). Missing ns.db (never reached ADDON_LOADED yet) or a
--- never-set field both mean "on", the same default-true convention
--- Settings.lua's own showWhenDisconnected/debug checkboxes already use.
+-- is no change notification for a plain ns.db field). Missing ns.db or a
+-- never-set field both mean "on".
 local function LyricsEnabled()
     return (ns.db == nil) or (ns.db.lyricsEnabled ~= false)
 end
@@ -149,23 +194,51 @@ end
 function Lyrics.Create(parent)
     local frame = CreateFrame("Frame", nil, parent)
 
+    local shownLines = {} -- the lines of the last render, for the click targets
+    local scroll = 0 -- unsynced lyrics: lines scrolled past
+    local scrollKey -- the song the scroll belongs to
+    local onWheel -- forward-declared: the slots' click targets pass the wheel on to it
+
     frame.Slots = {}
+    frame.Buttons = {}
     for i = 1, VISIBLE_SLOTS do
         local fs = frame:CreateFontString(nil, "OVERLAY")
         -- Placeholder font immediately on creation, before anything else
-        -- touches it (UI/Widgets.lua's
-        -- SetPlaceholderFont comment): a freshly created FontString throws
-        -- on :SetText() if no font was ever set, and the real font below
-        -- only gets applied inside ApplyStyle, which does not run until
-        -- this pane becomes effectively visible.
+        -- touches it (UI/Widgets.lua's SetPlaceholderFont comment): a freshly
+        -- created FontString throws on :SetText() if no font was ever set, and
+        -- the real font below only gets applied in Render.
         local placeholderTheme = ns.Themes.Current()
         fs:SetFont(placeholderTheme.fontFace, placeholderTheme.fontSizeSmall, "")
         fs:SetJustifyH("CENTER")
+        -- One line per slot: a longer line is cut by the FontString, as titles are.
+        fs:SetWordWrap(false)
+        fs:SetHeight(LINE_HEIGHT)
         fs:SetPoint("TOP", frame, "TOP", 0, -(i - 1) * LINE_HEIGHT)
         fs:SetPoint("LEFT", frame, "LEFT", 0, 0)
         fs:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
         fs:Hide()
         frame.Slots[i] = fs
+
+        -- The slot's click target, created once.
+        local button = CreateFrame("Button", nil, frame)
+        button:SetHeight(LINE_HEIGHT)
+        button:SetPoint("TOP", frame, "TOP", 0, -(i - 1) * LINE_HEIGHT)
+        button:SetPoint("LEFT", frame, "LEFT", 0, 0)
+        button:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
+        button:RegisterForClicks("LeftButtonUp")
+        button:EnableMouseWheel(true)
+        button:SetScript("OnMouseWheel", function(_, delta)
+            if onWheel then onWheel(delta) end
+        end)
+        button:SetScript("OnClick", function()
+            local state = ns.State.Get()
+            local line = shownLines[button.lineIndex or 0]
+            if line and state.lyricsSynced ~= false and ns.Player and ns.Player.SeekTo then
+                ns.Player.SeekTo(line.time)
+            end
+        end)
+        button:Hide()
+        frame.Buttons[i] = button
     end
 
     frame.Empty = ns.Widgets.CreateLabel(frame, "muted")
@@ -173,34 +246,31 @@ function Lyrics.Create(parent)
     frame.Empty:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
     frame.Empty:SetJustifyH("CENTER")
     frame.Empty:SetWordWrap(true)
-    -- Real text is set on every Render() below (EmptyMessageKey picks one
-    -- of two possible messages now) -- this placeholder only has to be
-    -- non-empty before the first real font assignment, same precedent as
-    -- every FontString in this file.
+    -- Real text is set on every Render() below; this placeholder only has to
+    -- be non-empty before the first real font assignment.
     frame.Empty:SetText(ns.L.WOWIFY_PANE_LYRICS_EMPTY)
 
-    local ticker = nil
+    local timer = nil
 
-    local function StopTicker()
-        if ticker then
-            ticker:Cancel()
-            ticker = nil
+    local function CancelTimer()
+        if timer then
+            timer:Cancel()
+            timer = nil
         end
     end
 
-    -- Renders the current VISIBLE_SLOTS-line window centred on
-    -- LineAt's current selection (or on line 1 if nothing is selected yet
-    -- -- "before the first line" still needs SOME window shown, just with
-    -- no slot marked current).
+    -- Renders the VISIBLE_SLOTS-line window (see Lyrics.FirstVisible).
     local function Render()
         local theme = ns.Themes.Current()
         local state = ns.State.Get()
         local lines = NormalizeLines(state.lyrics)
+        shownLines = lines
 
-        local emptyKey = Lyrics.EmptyMessageKey(LyricsEnabled(), #lines > 0)
+        local emptyKey = Lyrics.EmptyMessageKey(LyricsEnabled(), #lines > 0, state.lyricsStatus)
         if emptyKey then
-            for _, fs in ipairs(frame.Slots) do
-                fs:Hide()
+            for i = 1, VISIBLE_SLOTS do
+                frame.Slots[i]:Hide()
+                frame.Buttons[i]:Hide()
             end
             frame.Empty:SetText(ns.L[emptyKey])
             frame.Empty:Show()
@@ -208,23 +278,40 @@ function Lyrics.Create(parent)
         end
         frame.Empty:Hide()
 
-        local position = state.connected and ns.State.EffectivePosition() or nil
-        local currentIndex = Lyrics.LineAt(lines, position)
-        local centerIndex = currentIndex or 1
-        local half = math.floor(VISIBLE_SLOTS / 2)
+        local synced = state.lyricsSynced ~= false
+
+        -- A new song starts at the top.
+        local key = tostring(state.lyricsHeldRev) .. "\n" .. tostring(state.title)
+        if key ~= scrollKey then
+            scrollKey, scroll = key, 0
+        end
+        scroll = Lyrics.ClampScroll(scroll, #lines, VISIBLE_SLOTS)
+
+        local currentIndex = nil
+        if synced then
+            local position = state.connected and ns.State.EffectivePosition() or nil
+            currentIndex = Lyrics.LineAt(lines, position)
+        end
+        local first = Lyrics.FirstVisible(#lines, currentIndex, VISIBLE_SLOTS, scroll, synced)
 
         for slot = 1, VISIBLE_SLOTS do
-            local lineIndex = centerIndex - half - 1 + slot
+            local lineIndex = first - 1 + slot
             local fs = frame.Slots[slot]
+            local button = frame.Buttons[slot]
             local line = lines[lineIndex]
 
             if not line then
                 fs:Hide()
+                button:Hide()
             else
-                fs:SetText(line.text or "")
+                local isCurrent = currentIndex ~= nil and lineIndex == currentIndex
+                fs:SetText(Lyrics.SlotText(line.text, isCurrent, ns.L.WOWIFY_PANE_LYRICS_PAUSE))
                 fs:Show()
+                button.lineIndex = lineIndex
+                button:EnableMouse(synced)
+                button:Show()
 
-                if currentIndex ~= nil and lineIndex == currentIndex then
+                if isCurrent then
                     fs:SetFont(theme.fontFace, theme.fontSizeBody, "")
                     fs:SetTextColor(theme.textAccent.r, theme.textAccent.g, theme.textAccent.b, theme.textAccent.a)
                 else
@@ -235,55 +322,68 @@ function Lyrics.Create(parent)
         end
     end
 
-    -- "Runs only while the pane is visible AND the track is playing (AND
-    -- lyrics are enabled)": re-evaluated every
-    -- time something that could change any part of that condition happens
-    -- (State change, show, hide) -- never just decided once. frame:IsVisible()
-    -- is the same effective, ancestor-aware check UI/Widgets.lua's
-    -- AttachThemeAutoRestyle relies on (this pane can be built while its
-    -- parent tab strip, or the whole player window, is still hidden).
-    local function RefreshTickerState()
+    -- Unsynced lyrics: one line per wheel notch. Synced lyrics follow the song,
+    -- so the wheel does nothing there.
+    function onWheel(delta)
         local state = ns.State.Get()
-        local shouldTick = Lyrics.ShouldTick(LyricsEnabled(), frame:IsVisible(), state.connected, state.playing)
+        if state.lyricsSynced ~= false or type(delta) ~= "number" or delta == 0 then return end
+        local count = #NormalizeLines(state.lyrics)
+        scroll = Lyrics.ClampScroll(scroll + (delta > 0 and -1 or 1), count, VISIBLE_SLOTS)
+        Render()
+    end
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", function(_, delta) onWheel(delta) end)
 
-        if shouldTick and not ticker then
-            ticker = C_Timer.NewTicker(TICK_SECONDS, Render)
-        elseif not shouldTick then
-            StopTicker()
+    local Aim
+
+    local function OnWake()
+        timer = nil
+        Render()
+        Aim()
+    end
+
+    -- Aims the one timer at the next line's start. Re-evaluated after every
+    -- render and on every State change, so it always matches what is playing.
+    function Aim()
+        CancelTimer()
+        local state = ns.State.Get()
+        if not Lyrics.ShouldTick(LyricsEnabled(), frame:IsVisible(), state.connected, state.playing,
+            state.lyricsSynced) then
+            return
+        end
+        local position = ns.State.EffectivePosition()
+        local delay = Lyrics.WakeDelay(Lyrics.NextWake(NormalizeLines(state.lyrics), position))
+        if delay then
+            timer = C_Timer.NewTimer(delay, OnWake)
         end
     end
 
     local stateUnsubscribe
 
     -- Theme half via the exported helper (handles the "already visible at
-    -- attach time" bootstrap correctly); State half + ticker lifecycle
-    -- layered on top via HookScript, same pattern as UI/Panes/List.lua and
-    -- Player.lua's own EnsureBuilt.
+    -- attach time" bootstrap correctly); State half + timer lifecycle layered
+    -- on top via HookScript, same pattern as UI/Panes/List.lua.
     ns.Widgets.AttachThemeAutoRestyle(frame, function()
         Render()
     end)
 
-    -- The identical latent bug List.lua's own fix comment describes, immune
-    -- here only by construction order: the
-    -- Lyrics pane is the tab strip's FIRST/default tab, so it has
-    -- always happened to build while the whole player window was still
-    -- hidden (UI/Player.lua's EnsureBuilt, "build every child while
-    -- hidden"), where this bootstrap was never needed. It was never
-    -- immune by design -- a future reordering of BuildTabSpecs (or a
-    -- second tab strip built lazily elsewhere) would hit the exact same
-    -- "built under an already-visible parent, OnShow never fires, ticker
-    -- never starts" failure List.lua had. Same fix: factor the OnShow body
-    -- out so it can also run once, directly, if already effectively
-    -- visible at construction.
+    -- Factored out of the OnShow hook so it can also run once, directly, when
+    -- the pane is already effectively visible at construction (OnShow never
+    -- fires then).
     local function OnShow()
         if not stateUnsubscribe then
             stateUnsubscribe = ns.State.Subscribe("*", function()
                 Render()
-                RefreshTickerState()
+                Aim()
             end)
         end
         Render()
-        RefreshTickerState()
+        Aim()
+        -- Opening the tab mid-song starts the fetch now, not at the link's next tick.
+        local session = ns.Link and ns.Link.Session
+        if session and session.Poke then
+            C_Timer.After(0, session.Poke)
+        end
     end
 
     local function OnHide()
@@ -291,9 +391,8 @@ function Lyrics.Create(parent)
             stateUnsubscribe()
             stateUnsubscribe = nil
         end
-        -- Unconditional: hidden must always mean "not ticking", regardless
-        -- of what connected/playing were the instant this fired.
-        StopTicker()
+        -- Unconditional: hidden must always mean "no timer".
+        CancelTimer()
     end
 
     frame:HookScript("OnShow", OnShow)

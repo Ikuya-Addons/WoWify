@@ -108,6 +108,10 @@ L.WOWIFY_PANE_LYRICS_EMPTY = "No lyrics available for this track."
 -- Shown instead of the above whenever Settings.lua's "Enable
 -- lyrics" checkbox is off, even for a track that otherwise has real lines.
 L.WOWIFY_PANE_LYRICS_DISABLED = "Lyrics are turned off. Enable them in Settings -> Lyrics."
+-- Shown while the lines of the playing song are being fetched.
+L.WOWIFY_PANE_LYRICS_LOADING = "Loading lyrics..."
+-- Shown in the slot of the current line when that line is a pause.
+L.WOWIFY_PANE_LYRICS_PAUSE = "..."
 
 -- Core.lua slash-command feedback.
 L.WOWIFY_CMD_USAGE = "WoWify commands: /wowify (toggle), /wowify demo, "
