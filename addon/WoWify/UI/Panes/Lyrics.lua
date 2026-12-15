@@ -256,6 +256,7 @@ local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/be
 local LINE_HEIGHT = 18 -- a one-row line; a wrapped line is taller
 local LINE_PADDING = 6 -- what a line's height adds to its text's
 local FOLLOW_BUTTON_SIZE = 18
+local FOLLOW_BUTTON_INSET = 4 -- from the pane's right and bottom edges
 
 -- Settings.lua's "Enable lyrics" checkbox, read fresh on every call (there
 -- is no change notification for a plain ns.db field). Missing ns.db or a
@@ -354,7 +355,7 @@ function Lyrics.Create(parent)
             Render()
         end,
     })
-    frame.Follow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    frame.Follow:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -FOLLOW_BUTTON_INSET, FOLLOW_BUTTON_INSET)
     frame.Follow:SetFrameLevel(frame:GetFrameLevel() + 5) -- above the lines' click targets
     frame.Follow:Hide()
 
