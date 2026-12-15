@@ -1487,27 +1487,40 @@ function Widgets.CreateStatusBar(parent, opts)
     -- other hover state). A bar that is both disabled AND indeterminate (e.g. disconnected,
     -- where Progress() also returns nil) shows the disabled reason, not "Unknown length".
     -- opts.hoverText(ratio), when given, names the place under the pointer (a
-    -- time, for the seek bar): shown in a tooltip that follows the pointer
-    -- along the bar, while the bar can be seeked. A child frame's OnUpdate
-    -- does the following, shown only while the pointer is over the bar; the
-    -- bar's own OnUpdate belongs to dragging.
-    local hoverTracker, hoverShown
+    -- time, for the seek bar): shown in a tooltip that sits above the bar and
+    -- moves along it with the pointer, while the bar can be seeked. A child
+    -- frame's OnUpdate does the following, shown only while the pointer is
+    -- over the bar; the bar's own OnUpdate belongs to dragging.
+    local HOVER_TEXT_GAP = 4 -- between the bar's top and the tooltip
+    local hoverTracker, hoverShown, hoverRatio
     local function UpdateHoverText()
         local ratio = canSeek and not indeterminate and ComputeSeekRatio() or nil
         local text = ratio and opts.hoverText(ratio) or nil
-        if text == hoverShown then return end
-        hoverShown = text
-        if text then
-            GameTooltip:SetOwner(bar, "ANCHOR_TOP")
+        if not text then
+            if hoverShown and GameTooltip:GetOwner() == bar then
+                GameTooltip:Hide()
+            end
+            hoverShown, hoverRatio = nil, nil
+            return
+        end
+        if text ~= hoverShown then
+            if GameTooltip:GetOwner() ~= bar then
+                GameTooltip:SetOwner(bar, "ANCHOR_NONE")
+                hoverRatio = nil
+            end
             GameTooltip:SetText(text, 1, 1, 1)
             GameTooltip:Show()
-        elseif GameTooltip:GetOwner() == bar then
-            GameTooltip:Hide()
+            hoverShown = text
+        end
+        if ratio ~= hoverRatio then
+            hoverRatio = ratio
+            GameTooltip:ClearAllPoints()
+            GameTooltip:SetPoint("BOTTOM", bar, "TOPLEFT", ratio * bar:GetWidth(), HOVER_TEXT_GAP)
         end
     end
     local function StopHoverText()
         if hoverTracker then hoverTracker:Hide() end
-        hoverShown = nil
+        hoverShown, hoverRatio = nil, nil
     end
 
     bar:SetScript("OnEnter", function(self)
@@ -1516,7 +1529,7 @@ function Widgets.CreateStatusBar(parent, opts)
                 hoverTracker = CreateFrame("Frame", nil, bar)
                 hoverTracker:SetScript("OnUpdate", UpdateHoverText)
             end
-            hoverShown = nil
+            hoverShown, hoverRatio = nil, nil
             hoverTracker:Show()
             UpdateHoverText()
             return
