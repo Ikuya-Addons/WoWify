@@ -961,6 +961,36 @@ test("a search asks each query it knows in turn, with every variable Spotify exp
   });
 });
 
+test("a search whose songs came without lengths asks for them once and fills them in", async () => {
+  const mixed = mixedSearch();
+  for (const e of mixed.data.searchV2.topResultsV2.itemsV2) if (e && e.item.data.duration) delete e.item.data.duration;
+  const asked = [];
+  const env = {
+    now: () => 0, timeout: (p) => p, searchDefs: ["s"], tracksDef: "t",
+    request: (def, vars) => {
+      if (def === "s") return Promise.resolve(mixed);
+      asked.push(vars);
+      return Promise.resolve({ data: { tracks: [{ uri: "spotify:track:" + sid(0), duration: { totalMilliseconds: 215400 } }, null, { uri: "spotify:track:" + sid(2), duration: {} }] } });
+    },
+  };
+  const out = await h.readSearchBudgeted(env, "abba", 5000);
+  assert.deepStrictEqual(asked, [{ uris: [0, 1, 2].map((n) => "spotify:track:" + sid(n)) }]);
+  assert.deepStrictEqual(out.items.slice(0, 3).map((i) => i.count), [215, 0, 0]);
+});
+
+test("a search keeps its rows when the lengths cannot be had, and asks nothing when it has them", async () => {
+  const mixed = mixedSearch();
+  let asks = 0;
+  const env = { now: () => 0, timeout: (p) => p, searchDefs: ["s"], tracksDef: "t", request: (def) => { if (def === "s") return Promise.resolve(mixed); asks++; return Promise.reject(new Error("no")); } };
+  assert.strictEqual((await h.readSearchBudgeted(env, "abba", 5000)).items[0].count, 215);
+  assert.strictEqual(asks, 0);
+  for (const e of mixed.data.searchV2.topResultsV2.itemsV2) if (e && e.item.data.duration) delete e.item.data.duration;
+  const out = await h.readSearchBudgeted(env, "abba", 5000);
+  assert.strictEqual(asks, 1);
+  assert.strictEqual(out.items.length, 9);
+  assert.strictEqual(out.items[0].count, 0);
+});
+
 test("parseSearchResponse keeps the cover addresses to itself and names the pictures by ck", () => {
   const out = h.parseSearchResponse(gqlSearch());
   const s = out.items[0];
