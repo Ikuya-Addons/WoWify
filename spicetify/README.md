@@ -32,7 +32,8 @@ all to Spotify itself. It sends:
 - on request, a small 128 by 128 picture of a playlist's cover, so the game can show it;
 - when you search from the game, the matching songs, artists, albums and playlists (names, first
   artist or owner, song length and Spotify address, at most 25 rows), and for an artist you open,
-  their top songs and albums. It does not search unless you do from the game. The text you typed
+  their top songs, their albums, singles, compilations and the releases they appear on, and
+  related artists (at most 53 rows). It does not search unless you do from the game. The text you typed
   is looked up through Spotify's own search, Spotify's client asking Spotify as it does for your
   library, and is used for that one request and kept nowhere. Covers of results are read like
   playlist covers;
@@ -48,7 +49,7 @@ The companion can ask it for exactly eighteen things: play, pause, next, previou
 repeat and like (eight); read a page of songs of a playlist or album; start a playlist or album
 (from the top or from a chosen song), listed in your library or found by a search from the game;
 `cover` (the small picture of a listed playlist or of a search result); `search` (look up the text
-you typed in the game) and `artist` (an artist's top songs and albums); `playTrack` and `queueTrack` (start one track and move into it, or add it to the
+you typed in the game) and `artist` (an artist's top songs, releases and related artists); `playTrack` and `queueTrack` (start one track and move into it, or add it to the
 queue); `setVolume` (set Spotify's volume); `lyrics` (the lyrics of one song); and `queueEdit` (remove a queued song, play it now,
 move it up or down, or clear the songs you queued yourself). `playTrack` is answered at once and
 finished in the background; a newer one replaces an older one still running. The companion asks

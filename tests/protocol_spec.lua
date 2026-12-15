@@ -846,6 +846,12 @@ test("golden search: constants agree with the file", function()
     assertEqual(P.LIST_SEARCH_COVERS, 6, "search covers list")
     assertEqual(P.ROW_SONG, 5, "song row")
     assertEqual(P.ROW_ARTIST, 6, "artist row")
+    assertEqual(P.ROW_SINGLE, 7, "single row")
+    assertEqual(P.ROW_COMPILATION, 8, "compilation row")
+    assertEqual(P.ROW_APPEARS_ON, 9, "appears-on row")
+    for kind = P.ROW_RECENT, P.ROW_APPEARS_ON do
+        assertEqual(P.IsAlbumRow(kind), kind == P.ROW_ALBUM or kind >= P.ROW_SINGLE, "album-like kind " .. kind)
+    end
     -- 1 id, 1 op, 2 item, 2 length and the text fill the 64 payload bytes of one
     -- strip frame (72 bytes less the 7-byte header and the CRC).
     assertEqual(6 + P.MAX_SEARCH_BYTES, 72 - P.HEADER_BYTES - 1, "the longest command fills one strip frame")
@@ -998,7 +1004,7 @@ test("DecodeList rejects broken search answers", function()
         assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 8 end)), nil, "kind 8")
     end
     local idx = golden.search.indexAnswer.bytes
-    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 7 end)), nil, "search row kind 7")
+    assertEqual(P.DecodeList(with(idx, function(b) b[11] = 10 end)), nil, "search row kind 10")
     assertEqual(P.DecodeList(with(idx, function(b) b[11] = 0 end)), nil, "search row kind 0")
     assertEqual(P.DecodeList(with(idx, function(b) b[10] = 41 end)), nil, "forty-one rows")
     local cov = golden.search.coversAnswer.bytes

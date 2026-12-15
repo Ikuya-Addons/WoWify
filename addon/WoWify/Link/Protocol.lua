@@ -318,7 +318,7 @@ Protocol.LIST_COVERS = 2
 -- song's index in it. The answer has count 0 or 1, the row a trackId str.
 Protocol.LIST_TRACK_ID = 3
 -- The search twins, asked with the search revision as rev: LIST_SEARCH is the
--- result rows (index rows, kinds up to ROW_ARTIST), LIST_SEARCH_TRACKS the songs
+-- result rows (index rows, kinds up to ROW_APPEARS_ON), LIST_SEARCH_TRACKS the songs
 -- of one result row (track rows), LIST_SEARCH_COVERS the cover file numbers of
 -- result rows (plain numbers).
 Protocol.LIST_SEARCH = 4
@@ -348,6 +348,17 @@ Protocol.ROW_ALBUM = 4
 -- in seconds) and an artist (sub empty, count 0).
 Protocol.ROW_SONG = 5
 Protocol.ROW_ARTIST = 6
+-- An artist's page only: a release that is an album in all but its heading (a
+-- single or EP, a compilation, another artist's release this artist appears on).
+Protocol.ROW_SINGLE = 7
+Protocol.ROW_COMPILATION = 8
+Protocol.ROW_APPEARS_ON = 9
+
+-- Protocol.IsAlbumRow(kind) -> whether a row of this kind opens and plays as an album.
+function Protocol.IsAlbumRow(kind)
+    return kind == Protocol.ROW_ALBUM or kind == Protocol.ROW_SINGLE
+        or kind == Protocol.ROW_COMPILATION or kind == Protocol.ROW_APPEARS_ON
+end
 Protocol.MAX_LIST_ROWS = 40
 -- A row's cover file is a sheet of COVER_SHEET_SIDE x COVER_SHEET_SIDE covers:
 -- library row n (0-based) is cell n % (side * side), cells counted along the
@@ -409,7 +420,7 @@ function Protocol.DecodeList(payload)
     -- Rows of a search kind have the shape of their library twin.
     local covers = list.kind == Protocol.LIST_COVERS or list.kind == Protocol.LIST_SEARCH_COVERS
     local index = list.kind == Protocol.LIST_INDEX or list.kind == Protocol.LIST_SEARCH
-    local lastRowKind = list.kind == Protocol.LIST_SEARCH and Protocol.ROW_ARTIST or Protocol.ROW_ALBUM
+    local lastRowKind = list.kind == Protocol.LIST_SEARCH and Protocol.ROW_APPEARS_ON or Protocol.ROW_ALBUM
     local maxRows = Protocol.MAX_LIST_ROWS
     if covers then
         maxRows = Protocol.MAX_COVER_ROWS

@@ -1086,13 +1086,43 @@ test("parseArtistResponse reads top songs and albums from the GraphQL shape", ()
   };
   const out = h.parseArtistResponse(resp);
   assert.strictEqual(out.items.filter((i) => i.kind === "song").length, 10);
-  assert.deepStrictEqual(out.items.filter((i) => i.kind === "album").map((i) => [i.name, i.sub]), [["Popular", "The Artist"], ["Release A", "The Artist"]]);
+  assert.deepStrictEqual(out.items.filter((i) => i.kind === "album").map((i) => [i.name, i.sub]), [["Release A", "The Artist"], ["Popular", "The Artist"]]);
   assert.strictEqual(out.items[0].kind, "song");
   assert.strictEqual(out.items[0].sub, "The Artist"); // the page's own artist stands in
   assert.strictEqual(out.items[0].count, 180);
   assert.ok(out.covers["spotify:album:" + sid(51)]);
   assert.strictEqual(h.parseArtistResponse({ data: {} }), null);
   assert.deepStrictEqual(h.parseArtistResponse({ data: { artistUnion: {} } }).items, []);
+});
+
+test("parseArtistResponse puts singles, compilations, appearances and related artists under kinds of their own", () => {
+  const rel = (n, name, more) => ({ releases: { items: [Object.assign({ uri: "spotify:album:" + sid(n), name: name, coverArt: gqlImg("c" + n) }, more || {})] } });
+  const resp = { data: { artistUnion: { profile: { name: "The Artist" },
+    discography: {
+      topTracks: { items: [{ track: { uri: "spotify:track:" + sid(1), name: "Top", duration: { totalMilliseconds: 1000 } } }] },
+      popularReleasesAlbums: { items: [{ uri: "spotify:album:" + sid(20), name: "A single that is popular" }] },
+      albums: { items: [rel(10, "Album"), rel(30, "Best of")] },
+      singles: { items: Array.from({ length: 12 }, (_, i) => rel(20 + i, "Single " + i)).concat([{ releases: { items: [] } }]) },
+      compilations: { items: [rel(30, "Best of")] },
+    },
+    relatedContent: {
+      appearsOn: { items: [rel(40, "Someone's album", { artists: { items: [{ profile: { name: "Someone" } }] } })] },
+      relatedArtists: { items: Array.from({ length: 9 }, (_, i) => ({ uri: "spotify:artist:" + sid(60 + i), profile: { name: "Related " + i }, visuals: { avatarImage: gqlImg("av" + i) } })) },
+      featuringV2: { items: [{ data: { uri: "spotify:playlist:" + sid(70), name: "This Is" } }] },
+    },
+  } } };
+  const out = h.parseArtistResponse(resp);
+  const of = (kind) => out.items.filter((i) => i.kind === kind);
+  assert.deepStrictEqual(out.items.map((i) => i.kind).filter((k, i, a) => a.indexOf(k) === i), ["song", "album", "single", "compilation", "appears", "artist"]);
+  assert.deepStrictEqual(of("album").map((i) => i.name), ["Album"], "a compilation is not listed among the albums as well, and a popular single is not an album");
+  assert.strictEqual(of("single").length, 10);
+  assert.deepStrictEqual([of("single")[0].name, of("single")[0].sub], ["Single 0", "The Artist"]);
+  assert.deepStrictEqual(of("compilation").map((i) => i.name), ["Best of"]);
+  assert.deepStrictEqual(of("appears").map((i) => [i.name, i.sub]), [["Someone's album", "Someone"]], "an appearance names the release's own artist");
+  assert.strictEqual(of("artist").length, 8);
+  assert.deepStrictEqual([of("artist")[0].name, of("artist")[0].uri, of("artist")[0].art], ["Related 0", "spotify:artist:" + sid(60), true]);
+  assert.ok(out.items.length <= 60);
+  assert.ok(out.items.every((i) => i.kind === "song" || i.kind === "artist" || i.uri.indexOf("spotify:album:") === 0));
 });
 
 test("parseArtistResponse caps albums at ten and reads the Web API pair", () => {

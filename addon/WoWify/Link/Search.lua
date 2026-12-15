@@ -237,12 +237,13 @@ function Search.OpenArtist(item)
     return true
 end
 
--- Opens the songs of result row `item` (0-based), an album or a playlist.
+-- Opens the songs of result row `item` (0-based): a playlist, or an album or
+-- another release of an artist's page.
 function Search.Open(item)
     local P = Protocol()
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
-    if not row or (row.kind ~= P.ROW_ALBUM and row.kind ~= P.ROW_PLAYLIST) then return false, "no such list" end
+    if not row or not (P.IsAlbumRow(row.kind) or row.kind == P.ROW_PLAYLIST) then return false, "no such list" end
     if s.open and s.open.item == item then return true end
     retryAt, lastVisible = nil, 0
     Patch({ open = { item = item, name = row.name, sub = row.sub, kind = row.kind,

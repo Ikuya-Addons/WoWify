@@ -523,6 +523,22 @@ test("only albums and playlists open, and only rows that exist", function()
     assertEqual(S.Open(9), false)
 end)
 
+test("the releases of an artist's page open like an album, and an artist opens from an artist's page", function()
+    for _, kind in ipairs({ P.ROW_SINGLE, P.ROW_COMPILATION, P.ROW_APPEARS_ON }) do
+        local ns, S = Searched(2, 3, kind)
+        assertEqual(S.Open(1), true, "kind " .. kind .. " opens")
+        assertEqual(ns.State.Get().search.open.kind, kind, "and keeps its kind")
+    end
+    local ns, S = Searched(2, 3, P.ROW_ARTIST)
+    assertEqual(S.OpenArtist(1), true)
+    ns.State.Set({ searchRev = 3 })
+    Ask(ns, S, function(r) return ResultList(3, r.offset, 2, Rows(1, 2, P.ROW_ARTIST)) end)
+    assertEqual(S.OpenArtist(0), true, "a related artist opens")
+    local s = ns.State.Get().search
+    assertEqual(s.depth, 1, "still one step from the results")
+    assertEqual(s.title, "N1", "under the new artist's name")
+end)
+
 test("back from an opened list sends nothing; back from an artist page asks the companion", function()
     local ns, S = Searched(2, 3, P.ROW_ALBUM)
     S.Open(0)

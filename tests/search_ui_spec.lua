@@ -65,6 +65,20 @@ test("an artist's page heads its songs as top songs", function()
     assertEqual(out[3].text, "Albums")
 end)
 
+test("an artist's page heads each kind of release, and the artists as the ones fans also like", function()
+    local S = Fresh()
+    local out = S.BuildRows(Results({
+        Row(P.ROW_SONG, "S1"), Row(P.ROW_ALBUM, "Al"), Row(P.ROW_SINGLE, "Si1"), Row(P.ROW_SINGLE, "Si2"),
+        Row(P.ROW_COMPILATION, "Co"), Row(P.ROW_APPEARS_ON, "Ap"), Row(P.ROW_ARTIST, "Ar"),
+    }, { depth = 1 }))
+    local kinds = {}
+    for i, r in ipairs(out) do kinds[i] = r.type == "header" and ("# " .. r.text) or r.name end
+    assertEqual(table.concat(kinds, ","),
+        "# Top songs,S1,# Albums,Al,# Singles and EPs,Si1,Si2,# Compilations,Co,# Appears on,Ap,# Fans also like,Ar")
+    assertEqual(out[6].kind, P.ROW_SINGLE, "a single keeps its kind")
+    assertEqual(out[6].item, 2, "and its place in the set")
+end)
+
 test("an opened list is its songs, numbered from 0", function()
     local S = Fresh()
     local out = S.BuildRows({ mode = "detail", rows = { { title = "T1", artist = "A", duration = 60 },

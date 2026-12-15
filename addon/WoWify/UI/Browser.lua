@@ -186,6 +186,8 @@ function Browser.DetailMeta(open)
     local parts = {}
     if open.kind == P.ROW_ALBUM then
         parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM
+    elseif open.kind == P.ROW_COMPILATION then
+        parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_COMPILATION
     elseif open.kind == P.ROW_PLAYLIST then
         parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST
     end

@@ -26,6 +26,9 @@ test("DetailMeta says what an opened list is, whose it is and how many songs it 
     assertEqual(Browser.DetailMeta({ kind = P.ROW_ALBUM, sub = "Deep Anvil", total = 12 }),
         "Album - Deep Anvil - 12 songs")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "", total = 1 }), "Playlist - 1 song")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_COMPILATION, sub = "Deep Anvil", total = 0 }),
+        "Compilation - Deep Anvil")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_SINGLE, sub = "Deep Anvil", total = 2 }), "Deep Anvil - 2 songs")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "Someone", total = 0 }), "Playlist - Someone")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_LIKED, sub = "x", total = 300 }), "300 songs", "Liked Songs")
     assertEqual(Browser.DetailMeta(nil), "")

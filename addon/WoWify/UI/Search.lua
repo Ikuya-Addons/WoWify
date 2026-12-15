@@ -35,14 +35,21 @@ local ROW_PADDING = 6
 -- ============================================================================
 
 -- Search.HeadingText(kind, depth) -> the heading over a run of rows of `kind`.
--- Songs on an artist's page (depth 1) are that artist's top songs.
+-- Songs on an artist's page (depth 1) are that artist's top songs, and the
+-- artists there are the ones listeners of that artist also like.
 function Search.HeadingText(kind, depth)
     local P = ns.Link.Protocol
+    local onArtistPage = (depth or 0) > 0
     if kind == P.ROW_SONG then
-        return (depth or 0) > 0 and ns.L.WOWIFY_SEARCH_TOP_SONGS or ns.L.WOWIFY_SEARCH_SONGS
+        return onArtistPage and ns.L.WOWIFY_SEARCH_TOP_SONGS or ns.L.WOWIFY_SEARCH_SONGS
     end
-    if kind == P.ROW_ARTIST then return ns.L.WOWIFY_SEARCH_ARTISTS end
+    if kind == P.ROW_ARTIST then
+        return onArtistPage and ns.L.WOWIFY_SEARCH_RELATED_ARTISTS or ns.L.WOWIFY_SEARCH_ARTISTS
+    end
     if kind == P.ROW_ALBUM then return ns.L.WOWIFY_SEARCH_ALBUMS end
+    if kind == P.ROW_SINGLE then return ns.L.WOWIFY_SEARCH_SINGLES end
+    if kind == P.ROW_COMPILATION then return ns.L.WOWIFY_SEARCH_COMPILATIONS end
+    if kind == P.ROW_APPEARS_ON then return ns.L.WOWIFY_SEARCH_APPEARS_ON end
     return ns.L.WOWIFY_SEARCH_PLAYLISTS
 end
 
