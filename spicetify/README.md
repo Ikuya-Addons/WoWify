@@ -7,7 +7,7 @@ Spotify's volume, browsing and starting your playlists and albums, and searching
 
 Spicetify modifies the Spotify app, which Spotify's terms do not allow. If you would rather
 not do that and you have Spotify Premium, the WoWify app can connect to your Spotify account
-instead: open its settings and choose "Connect your Spotify account". That gives the same
+instead: open its Spotify page and pick "Spotify Dev App". That gives the same
 features except lyrics from Spotify and removing songs from the queue.
 
 ## What it sends, and where
@@ -62,7 +62,7 @@ They can already read and control your playback directly, so it gives them nothi
 
 ## Install from the companion
 
-The companion's **Tools** page can install Spicetify itself, add this extension, apply it to
+The companion's **Spotify** page, with Spicetify picked, can install Spicetify itself, add this extension, apply it to
 Spotify again after a Spotify update, keep Spicetify up to date, and remove it. Nothing below
 is needed then.
 
@@ -83,7 +83,7 @@ You pair once. The extension reconnects by itself whenever Spotify or the compan
 
 ## Remove
 
-The Tools page does this in one click when the companion can run Spicetify. By hand:
+The Spotify page does this in one click when the companion can run Spicetify. By hand:
 
 1. Run `spicetify config extensions wowify.js-`
 2. Run `spicetify apply`
@@ -91,8 +91,8 @@ The Tools page does this in one click when the companion can run Spicetify. By h
 
 ## Without Spicetify: the direct connection
 
-The companion can also run this same extension in an unmodified Spotify, with its **Connect to
-Spotify** setting. Nothing is installed and no Spotify file is changed. The companion starts
+The companion can also run this same extension in an unmodified Spotify, with **Native** picked on its
+Spotify page. Nothing is installed and no Spotify file is changed. The companion starts
 Spotify itself with two private pipes that only the companion holds, and through them runs two
 scripts in Spotify's page: `wowify-direct.js`, then `wowify.js`.
 
@@ -112,4 +112,4 @@ search, as when you type in Spotify's search box.
 
 Things to know: Spotify opened this way closes when the companion closes, a Spotify that was
 opened another way is restarted, and this controls the Spotify app in a way Spotify's terms do
-not allow, like Spicetify does. It is optional and off until you turn it on.
+not allow, like Spicetify does. It is optional and does nothing until you press Connect.

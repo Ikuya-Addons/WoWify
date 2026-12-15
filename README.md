@@ -70,32 +70,42 @@ The link to the game works without it.
 
 More options, including themes, are in the game's Options under AddOns, WoWify.
 
-## Spotify extras through Spicetify (optional)
+## Spotify extras (optional)
 
-WoWify works without this. If you already use [Spicetify](https://spicetify.app), a small
-extension lets the companion do what Windows does not offer for Spotify: the like button, the
-list of upcoming tracks in the Queue tab, and the Playlists tab, where you can open your
-playlists, Liked Songs and saved albums and click a song to start it. It also makes shuffle and
-repeat reliable.
+WoWify works without this: play, pause, skip and the song's title come from Windows for any
+music app. For Spotify the companion can do more: the like button, the list of upcoming tracks
+in the Queue tab, and the Playlists tab, where you can open your playlists, Liked Songs and
+saved albums and click a song to start it. It also makes shuffle and repeat reliable.
+
+The companion window's Spotify page has one dropdown, "How WoWify connects", with three
+choices. Only the one you pick is used; picking another turns the first off and removes
+nothing.
+
+- **Native** (the default). Nothing to install and no sign-in. Press Connect once; the
+  companion then starts Spotify itself, and restarts a Spotify that is already open. Spotify
+  opened this way closes when the companion closes. No Spotify file is changed, but this
+  controls the Spotify app in a way Spotify's terms do not allow.
+- **Spicetify.** For people who use [Spicetify](https://spicetify.app), or want it. The page
+  can install Spicetify and the WoWify extension, and remove them again. Spicetify modifies
+  the Spotify app, which Spotify's terms do not allow.
+- **Spotify Dev App.** For Spotify Premium. You register a small app of your own with
+  Spotify (the page walks you through it, about five minutes) and sign in. The Spotify app is
+  left alone. Fewer features: no queue editing, and lyrics only when online lyrics are on.
+
+Whether to use any of them is your decision; WoWify never requires it.
 
 The Playlists tab opens a window of its own that you can drag anywhere by its title bar. Lists
 in it fill in a page at a time, about ten rows every few seconds, because the link between the
 companion and the game is slow by design. Playlist and album covers appear a moment after their
 rows.
 
-Spicetify modifies the Spotify app, which Spotify's terms do not allow. Whether to use it is
-your decision; WoWify never requires it.
+### Setting up Spicetify mode
 
-If you do not have Spicetify yet, the companion's Tools page installs it together with the
-extension, and you can skip to step 3. If you already have it:
-
-1. In the companion window, under Spotify, turn on "Connect to Spotify through Spicetify" and
-   press Install. The companion copies one file, `wowify.js`, into Spicetify's `Extensions`
-   folder.
-2. Run the two commands the window shows (`spicetify config extensions wowify.js`, then
-   `spicetify apply`). Spotify restarts.
-3. In Spotify, open your profile menu, choose WoWify, and type the code the companion window
-   shows. This is needed once.
+Pick Spicetify in the dropdown. If you do not have Spicetify yet, press Install Spicetify; the
+companion installs it together with the extension. If you already have it, press the button
+that adds the WoWify extension. Spotify restarts either way. Then, in Spotify, open your
+profile menu, choose WoWify, and type the code the companion window shows. This is needed
+once.
 
 The extension talks only to the companion on your own PC and sends nothing anywhere else. It
 reads what is playing, your queue, and the names of your playlists, albums and their songs, so

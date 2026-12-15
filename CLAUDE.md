@@ -90,15 +90,23 @@ Go:
 - `spicetify/wowify.js` (the extension) and `spicetify/wowify-direct.js` (the direct adapter)
   are the sources; the companion embeds copies that `tools/sync-extension.ps1` refreshes and Go
   tests compare.
-- The direct Spotify connection (off until the player turns it on): the companion starts the
+- The companion reaches Spotify in one of three modes, picked by the player on the Spotify
+  page, never more than one at a time: Native (the direct connection, the default, which does
+  nothing until the player clicks Connect once), Spicetify (the extension) and Spotify Dev App
+  (the player's own Spotify account). Whatever belongs to the other two modes is off: no
+  listener, no `spicetify.exe`, no request to Spotify. The Windows media session works in
+  every mode.
+- The direct Spotify connection (Native mode, off until the player clicks Connect): the companion starts the
   player's own Spotify desktop app by its full path with fixed arguments and two private pipes
   it created, and runs its two embedded scripts in Spotify's page through those pipes. It opens
   no port for this and connects to none, so no other program can use the connection. It closes
   Spotify only to start it again this way (when the companion starts, on the player's Reopen
   click, or under the automatic-reopen setting while nothing is playing). A Spotify it started
   closes when the connection ends: when the companion quits, when a start fails, or when the
-  player turns the connection off, which asks first while it is connected (as does a companion
-  update). The scripts change no Spotify file. The
+  player turns the connection off or picks another mode, which asks first while it is
+  connected (as does a companion update). When the player picks another mode while it is
+  connected, the companion starts Spotify once more the ordinary way, with no arguments and no
+  pipes. The scripts change no Spotify file. The
   player's Spotify login stays inside Spotify's page: it is never given to the extension, the
   companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
   message bodies.
@@ -114,15 +122,16 @@ Go:
 - The companion runs `spicetify.exe` by its full path with fixed arguments and no shell. It
   changes something only on the user's click or under the automatic-update setting (off by
   default). To show what is installed it also asks an installed Spicetify for its version and
-  its extension list: once when the companion starts, after one of its own jobs, when Spicetify's files changed, or when the
-  Settings or Tools page is shown, never on a timer. Spicetify, not the companion, changes the
+  its extension list, only in Spicetify mode: once when the companion starts, after one of
+  its own jobs, when Spicetify's files changed, or when the Spotify page is shown, never on
+  a timer. Spicetify, not the companion, changes the
   Spotify app's files. Nothing the
   user typed is ever passed to it, and its output is shown in the window, never logged. A
   Spicetify release is unpacked only after its SHA-256 matches the one GitHub publishes for it.
   The companion does not change `PATH`.
 - The companion's own code makes no network request other than anonymous HTTPS to GitHub for
   release lookup and download: its own releases; the latest `spicetify/cli` release, looked
-  up only while a Spicetify is installed or the Tools page is shown; and, when the user
+  up only in Spicetify mode, while a Spicetify is installed or the Spotify page is shown; and, when the user
   installs or updates Spicetify from the companion, the `spicetify/cli` and
   `spicetify/marketplace` downloads plus the one `color.ini` file of Marketplace's placeholder
   theme from `raw.githubusercontent.com`. And,
@@ -131,7 +140,8 @@ Go:
   artist, album and length. Once the user has connected a Spotify account (off until they do,
   with their own Spotify app's Client ID; no client secret exists), also HTTPS to
   `accounts.spotify.com` and `api.spotify.com` as that user, and to Spotify's image hosts for
-  covers without the login. Nothing is asked of Spotify while the game is not linked.
+  covers without the login. Nothing is asked of Spotify while the game is not linked, or
+  while another mode than Spotify Dev App is picked.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
   `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
   `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
