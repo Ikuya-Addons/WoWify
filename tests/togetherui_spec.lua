@@ -403,7 +403,7 @@ test("the strip says what is in the way of a listener", function()
     assertEqual(notes[1], "Waiting for Thrall-Realm...")
     assertEqual(notes[2], "Spotify can't play this song")
     assertEqual(notes[3], "Waiting for your Spotify to finish what it is playing.")
-    assertEqual(notes[4], "You see the session but hear nothing: install the Spotify extension to listen")
+    assertEqual(notes[4], "You see the session but hear nothing: connect Spotify in the WoWify app to listen")
     assertEqual(T.NowStrip(view, "Realm", false).notes[1], "Waiting for Thrall...", "own realm left off")
     local calm = { role = "listener", people = {}, song = { title = "T", artist = "" } }
     assertEqual(#T.NowStrip(calm, "R", true).notes, 0)

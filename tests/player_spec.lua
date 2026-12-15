@@ -784,7 +784,7 @@ test("volume needs canVolume, with a reason; Listen Along never locks it", funct
     local Player = FreshPlayer()
     local off = Player.ComputeControlState(ConnectedSnapshot({ canVolume = false }))
     assertEqual(off.volume.enabled, false)
-    assertEqual(off.volume.disabledReason, "Volume needs the Spotify extension")
+    assertEqual(off.volume.disabledReason, "Volume needs a Spotify connection")
     local gone = Player.ComputeControlState(DisconnectedSnapshot())
     assertEqual(gone.volume.disabledReason, "Not connected to a source yet.")
     local listening = Player.ComputeControlState(ConnectedSnapshot(), LOCKED)
