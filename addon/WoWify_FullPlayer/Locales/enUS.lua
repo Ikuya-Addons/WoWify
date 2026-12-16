@@ -37,4 +37,10 @@ L.FULLPLAYER_SEARCH_CLEAR = "Clear"
 L.FULLPLAYER_SIDEBAR_LOADING = "Loading..."
 L.FULLPLAYER_SIDEBAR_EMPTY = "Your library is empty"
 
+-- UI/Page.lua.
+L.FULLPLAYER_PAGE_LOADING = "Loading..."
+L.FULLPLAYER_PAGE_EMPTY_LIBRARY = "Your library is empty"
+L.FULLPLAYER_PAGE_EMPTY_LIST = "Nothing here"
+L.FULLPLAYER_TRY_AGAIN = "Try again"
+
 ns.L = L
