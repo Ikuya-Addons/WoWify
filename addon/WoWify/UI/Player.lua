@@ -584,6 +584,9 @@ local function Control(name, ...)
     if controls then controls[name](...) end
 end
 
+-- The same dispatcher for the Full Player's buttons: same Listen Along routing, same refusals.
+Player.Control = Control
+
 -- Sets the volume (percent). Any way in but the mute click drops what a mute
 -- kept: the level was changed by other means.
 local function SetVolumePercent(percent, keepMute)

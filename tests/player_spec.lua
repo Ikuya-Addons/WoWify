@@ -973,3 +973,63 @@ test("SetSuppressed with the same value twice changes nothing", function()
     Player.SetSuppressed(true, 0)
     assertEqual(Player.WantedShown(), true, "a repeated suppress keeps the record")
 end)
+
+-- ============================================================================
+-- Player.Control: the public alias of the dispatcher the buttons use
+-- ============================================================================
+
+local function ControlRig(together, strict)
+    local Player, ns = FreshPlayerWithDB()
+    local calls, asked = {}, {}
+    ns.Link = {
+        Controls = setmetatable({}, { __index = function(_, name)
+            if strict then return nil end
+            return function(...) calls[#calls + 1] = { name = name, args = { ... } } end
+        end }),
+        TogetherWire = {
+            PlayerState = function() return together end,
+            Session = function()
+                return { Control = function(_, action, ...)
+                    asked[#asked + 1] = { action = action, args = { ... } }
+                end }
+            end,
+        },
+    }
+    return Player, calls, asked
+end
+
+test("Control reaches the link's control of that name with the same arguments", function()
+    local Player, calls = ControlRig(nil)
+    Player.Control("SetShuffle", true)
+    Player.Control("Seek", 42)
+    assertEqual(#calls, 2, "two commands")
+    assertEqual(calls[1].name, "SetShuffle")
+    assertEqual(calls[1].args[1], true)
+    assertEqual(calls[2].name, "Seek")
+    assertEqual(calls[2].args[1], 42)
+end)
+
+test("Control routes like the small player while listening: blocked, or asked of the host", function()
+    local Player, calls, asked = ControlRig(LOCKED)
+    Player.Control("Next")
+    Player.Control("SetShuffle", true)
+    assertEqual(#calls, 0, "nothing runs locally")
+    assertEqual(#asked, 0, "and nothing goes to the host")
+    local Let, letCalls, letAsked = ControlRig(LET_IN)
+    Let.Control("Seek", 10)
+    Let.Control("SetShuffle", true)
+    assertEqual(#letCalls, 0, "nothing runs locally")
+    assertEqual(#letAsked, 1, "only what the host allows is asked")
+    assertEqual(letAsked[1].action, "seek")
+    assertEqual(letAsked[1].args[1], 10)
+    local Like, likeCalls = ControlRig(LOCKED)
+    Like.Control("SetLike", true)
+    assertEqual(#likeCalls, 1, "like is the listener's own")
+end)
+
+test("Control refuses a name the link does not know the way the dispatcher does", function()
+    local Player = ControlRig(nil, true)
+    assertEqual(pcall(Player.Control, "Bogus"), false, "an unknown control is an error, as in the dispatcher")
+    local Locked = ControlRig(LOCKED, true)
+    assertEqual(pcall(Locked.Control, "Bogus"), true, "while listening it is simply blocked")
+end)
