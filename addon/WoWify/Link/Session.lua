@@ -165,6 +165,16 @@ local COMMAND_DWELL_SECONDS = 0.3
 local COMMAND_REPEATS = 5
 -- Seconds between requests while disconnected: every one spends a slot.
 local ROLL_STEPS = { 3, 6, 12, 24, 48, 60 }
+-- A link that was up and went quiet usually comes back (the game was covered
+-- for a while, the companion was restarted), so for this long after it is lost
+-- no wait between requests is longer than RECOVER_STEP_SECONDS: about twenty
+-- slots, against a minute of "not connected" with the companion already there.
+local RECOVER_SECONDS = 120
+local RECOVER_STEP_SECONDS = 6
+-- Ticks come every TICK_SECONDS. A gap this long between two of them means the
+-- client's timers stood still (a loading screen): nothing was read meanwhile,
+-- so the silence is not counted toward staleness.
+local TICK_GAP_SECONDS = 5
 local QUEUE_ASK_SECONDS = 5
 -- After a list answer, look once more this much later: just past the library's
 -- wait after a "loading" answer.
@@ -193,6 +203,8 @@ local lastHelloAt = -math.huge -- the last hello queued while connected
 local queue = {}          -- items waiting for the strip: { bytes, gen?, command? }
 local showing             -- the item on the strip: { bytes, gen?, command?, shownAt }
 local discFrame, discRolledAt
+local recoverUntil -- while Now() is before this, a lost link is asked for often
+local lastTickAt
 local pollFrame, tickTicker
 local unsubs = {}
 local wasVisible = true
@@ -310,7 +322,9 @@ local function DisconnectedFrame()
         end
         return RequestFrame(gen)
     end
-    if not discRolledAt or now - discRolledAt >= ROLL_STEPS[math.max(discStep, 1)] then
+    local wait = ROLL_STEPS[math.max(discStep, 1)]
+    if recoverUntil and now < recoverUntil then wait = math.min(wait, RECOVER_STEP_SECONDS) end
+    if not discRolledAt or now - discRolledAt >= wait then
         local gen
         discFrame, gen = NewRequest()
         if gen then
@@ -808,6 +822,10 @@ function Session.Tick()
     if not running then return end
     local now = Now()
     local state = ns.State.Get()
+    if lastTickAt and now - lastTickAt > TICK_GAP_SECONDS and lastPayloadAt then
+        lastPayloadAt = now
+    end
+    lastTickAt = now
 
     -- Hidden: the strip is blanked, nothing is requested and nothing is judged
     -- stale (cadence mode is the harness and keeps its rate regardless). Coming
@@ -832,6 +850,7 @@ function Session.Tick()
         if lastPayloadAt and now - lastPayloadAt > STALE_SECONDS then
             stats.stale = stats.stale + 1
             lastPayloadAt = nil
+            recoverUntil = now + RECOVER_SECONDS
             -- What the player could do goes with the link, so no control
             -- looks usable while nothing can answer it.
             ns.State.Set({ connected = false, playing = false, canSearch = false, canQueueEdit = false,
@@ -1019,6 +1038,7 @@ function Session.Start(fixedNonce)
     lastHelloAt = -math.huge
     lastGen = math.max(lastGen, tonumber(Store().slot) or 0)
     booting, poolMissing, exhausted, discStep = true, false, false, 0
+    recoverUntil, lastTickAt = nil, nil
     ns.Link.Strip.SetSessionToken(0)
 
     unsubs[#unsubs + 1] = ns.State.Subscribe("connected", function(_, state)

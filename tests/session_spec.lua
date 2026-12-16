@@ -403,6 +403,56 @@ test("staleness: connected drops after 15 s of silence, announcing resumes", fun
     ns.Link.Session.Stop()
 end)
 
+-- A link that was up and went quiet (the game was covered, or the companion
+-- restarted) is likely to come back soon, so it is asked for every few seconds
+-- for a while; only after that do the requests thin out to save slots.
+test("after a lost link the requests stay close together for two minutes, then thin out", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    Step(17)
+    assertEqual(ns.State.Get().connected, false, "precondition: stale")
+    local P = ns.Link.Protocol
+    local function Gaps(seconds)
+        local last, lastAt, widest, count = nil, nil, 0, 0
+        for _ = 1, seconds * 4 do
+            WowStub.AdvanceTime(0.25)
+            local f = OnStrip(ns)
+            if f and f.msgType == P.MSG_REQUEST and GenOf(f) ~= last then
+                last = GenOf(f)
+                if lastAt then widest = math.max(widest, GetTime() - lastAt) end
+                lastAt, count = GetTime(), count + 1
+            end
+        end
+        return widest, count
+    end
+    local widest, count = Gaps(100)
+    assert(widest <= 7, "a request at least every 6 s while the link may come back, widest gap " .. widest)
+    assert(count >= 14 and count <= 40, "about one request every 6 s, got " .. count)
+    Step(30) -- past the two minutes
+    widest = Gaps(200)
+    assert(widest >= 20, "the requests thin out afterwards, widest gap " .. widest)
+    ns.Link.Session.Stop()
+end)
+
+-- A loading screen can stop the client's timers for longer than the staleness
+-- window. Nothing could have been read meanwhile, so the silence is not held
+-- against the companion.
+test("a clock that jumped while no tick ran does not make the link stale", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    WowStub.SetTime(GetTime() + 30) -- no timer ran for 30 s
+    ns.Link.Session.Tick()
+    assertEqual(ns.State.Get().connected, true, "still connected after the jump")
+    assertEqual(ns.Link.Session.Stats().stale, 0, "not counted as stale")
+    Step(12)
+    assertEqual(ns.State.Get().connected, true, "the window starts again at the jump")
+    Step(5)
+    assertEqual(ns.State.Get().connected, false, "real silence afterwards is still noticed")
+    ns.Link.Session.Stop()
+end)
+
 -- The disconnect path cleared the strip queue but not the reader's, so
 -- generations named before the companion died stayed queued and the first
 -- thing a returning companion had to answer was a generation it had never
