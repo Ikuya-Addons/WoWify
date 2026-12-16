@@ -26,6 +26,7 @@ local function Load(db)
     local ns = { Link = {}, L = STRINGS, db = db }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Views.lua"))("WoWify", ns)
     local files = { "Protocol", "Probe", "Reader", "Library", "Search", "Lyrics", "Ingest", "Strip", "Session" }
     for _, f in ipairs(files) do
         assert(loadfile(base .. "Link/" .. f .. ".lua"))("WoWify", ns)
@@ -2095,5 +2096,94 @@ test("losing the companion forgets the lyrics", function()
     assertEqual(s.lyrics, nil, "lines gone")
     assertEqual(s.lyricsStatus, nil, "status gone")
     assertEqual(s.lyricsRev, 0, "lyricsRev reset")
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- Views: a second window tells the link what is on screen
+-- ---------------------------------------------------------------------------
+
+test("a view that is on screen lets a hidden small player's link ask and command", function()
+    local ns, disk = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    shown = false
+    Step(1)
+    assertEqual(ns.Link.Session.CanCommand(), false, "nothing shows the player")
+    ns.Views.Register("full", { IsVisible = function() return true end })
+    assertEqual(ns.Link.Session.CanCommand(), true, "a view is on screen")
+    local log = RecordFrames(ns)
+    Step(4)
+    assert(#OfType(log, ns.Link.Protocol.MSG_REQUEST) >= 1, "the tick asks")
+    ns.Link.Session.Stop()
+end)
+
+test("a view that is on screen with the small player's IsVisible false keeps the link asking", function()
+    local ns, disk = Fresh()
+    local visible, playerVisible = false, true
+    ns.Player = { IsVisible = function() return playerVisible end }
+    Connected(ns, disk)
+    playerVisible = false
+    ns.Views.Register("full", { IsVisible = function() return visible end })
+    Step(1)
+    assertEqual(ns.Link.Session.CanCommand(), false, "view hidden")
+    visible = true
+    assertEqual(ns.Link.Session.CanCommand(), true, "view shown")
+    ns.Link.Session.Stop()
+end)
+
+test("QueueWanted is true when a view shows the queue, and not for a view that does not", function()
+    local ns = Fresh()
+    local S = ns.Link.Session
+    ns.Player = { IsShown = function() return false end }
+    assertEqual(S.QueueWanted(), false, "nothing")
+    ns.Views.Register("full", { IsVisible = function() return true end })
+    assertEqual(S.QueueWanted(), false, "a view that is shown but has no queue")
+    local queue = false
+    ns.Views.Register("full", { IsVisible = function() return true end, ShowsQueue = function() return queue end })
+    assertEqual(S.QueueWanted(), false, "queue not shown")
+    queue = true
+    assertEqual(S.QueueWanted(), true, "queue shown")
+end)
+
+-- A library session whose small player is hidden, with loading ahead off so
+-- only a visible list makes the library asked for.
+local function HiddenPlayerSession(open)
+    local ns, tab = LibrarySession(2)
+    tab.shown = false
+    ns.db.preloadPlaylists = false
+    local view = { IsVisible = function() return true end }
+    for question, flag in pairs(open) do view[question] = function() return flag end end
+    ns.Views.Register("full", view)
+    return ns, tab
+end
+
+test("a view showing the library gets list requests while the small player is hidden", function()
+    local ns = HiddenPlayerSession({})
+    local requests = ListCompanion(ns, 5, 2, PagesOf(ns, 10, 2))
+    assertEqual(#requests, 0, "a view that shows no library asks for none")
+    ns.Link.Session.Stop()
+    ns = HiddenPlayerSession({ ShowsLibrary = true })
+    requests = ListCompanion(ns, 5, 2, PagesOf(ns, 10, 2))
+    assertEqual(#requests >= 1, true, "the library is asked for")
+    assertEqual(requests[1].kind, 0, "the playlist index")
+    ns.Link.Session.Stop()
+end)
+
+test("a view showing search gets search requests while the small player is hidden", function()
+    local ns = HiddenPlayerSession({ ShowsSearch = true })
+    ns.State.Set({ canSearch = true, searchRev = 4,
+        search = { query = "abba", rev = 0, status = "loading", total = 0, rows = {}, depth = 0 } })
+    local requests = ListCompanion(ns, 6, 2, SearchAnswerer(ns, 3), 4)
+    assertEqual(requests[1] ~= nil and requests[1].kind, 4, "the search results")
+    ns.Link.Session.Stop()
+end)
+
+test("a view showing lyrics gets lyrics requests while the small player is hidden", function()
+    local ns = HiddenPlayerSession({ ShowsLyrics = true })
+    ns.State.Set({ lyricsRev = 6 })
+    local requests = ListCompanion(ns, 8, 2, LyricsAnswerer(ns, 10, 6), nil, 6)
+    assertEqual(requests[1] ~= nil and requests[1].kind, 7, "the lyrics")
     ns.Link.Session.Stop()
 end)

@@ -207,14 +207,24 @@ local messageAskedAt           -- the first chunk's request time of the message 
 
 local function Now() return GetTime() end
 
+-- Does a registered view (see Views.lua) answer `true` to `question`? False
+-- where the registry is not loaded.
+local function ViewsAny(question)
+    return ns.Views ~= nil and ns.Views.Any(question)
+end
+
 -- Is the player on screen? True when there is no player to ask (headless).
 local function Visible()
     local player = ns.Player
     -- IsVisible, where there is one: a player that is shown inside a hidden
     -- interface draws no strip, and a request nobody can see wastes its slot.
-    if player and player.IsVisible then return player.IsVisible() end
-    if player and player.IsShown then return player.IsShown() end
-    return true
+    local shown = true
+    if player and player.IsVisible then
+        shown = player.IsVisible()
+    elseif player and player.IsShown then
+        shown = player.IsShown()
+    end
+    return shown or ViewsAny("IsVisible")
 end
 
 -- Where the slot counter and the session token survive a /reload.
@@ -452,7 +462,8 @@ end
 -- of what is selected; the session never builds a frame.
 local function QueueTabVisible()
     local player = ns.Player
-    return player ~= nil and player.IsQueueTabVisible ~= nil and player.IsQueueTabVisible() == true
+    if player ~= nil and player.IsQueueTabVisible ~= nil and player.IsQueueTabVisible() == true then return true end
+    return ViewsAny("ShowsQueue")
 end
 
 -- Is this player hosting a Listen Along session? That module loads after this
@@ -496,7 +507,10 @@ end
 -- Is the Playlists tab on screen? Absent until the player offers it.
 local function ListTabVisible()
     local player = ns.Player
-    return player ~= nil and player.IsPlaylistsTabVisible ~= nil and player.IsPlaylistsTabVisible() == true
+    if player ~= nil and player.IsPlaylistsTabVisible ~= nil and player.IsPlaylistsTabVisible() == true then
+        return true
+    end
+    return ViewsAny("ShowsLibrary")
 end
 
 -- Asks for the next page of the library when the Library module wants one
@@ -518,7 +532,8 @@ end
 -- Is the Search window on screen? Absent until the player offers it.
 local function SearchVisible()
     local player = ns.Player
-    return player ~= nil and player.IsSearchVisible ~= nil and player.IsSearchVisible() == true
+    if player ~= nil and player.IsSearchVisible ~= nil and player.IsSearchVisible() == true then return true end
+    return ViewsAny("ShowsSearch")
 end
 
 -- Asks for what the Search module wants next (see Link/Search.lua), if there is
@@ -540,7 +555,8 @@ end
 -- Is the Lyrics pane on screen? Absent until the player offers it.
 local function LyricsTabVisible()
     local player = ns.Player
-    return player ~= nil and player.IsLyricsTabVisible ~= nil and player.IsLyricsTabVisible() == true
+    if player ~= nil and player.IsLyricsTabVisible ~= nil and player.IsLyricsTabVisible() == true then return true end
+    return ViewsAny("ShowsLyrics")
 end
 
 -- Asks for the next page of the playing song's lyrics when the Lyrics module
