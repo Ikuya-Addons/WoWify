@@ -17,7 +17,7 @@ local _, ns = ...
 local TopBar = {}
 ns.TopBar = TopBar
 
-local BUTTON = 32 -- back, forward and close
+local BUTTON = 32 -- back, forward, home and close
 local CLEAR = 22 -- the clear button inside the box
 local PAD = 16 -- bar edge to the first button
 local GAP = 8
@@ -53,7 +53,7 @@ end
 
 -- Width of the search box for a bar of this width.
 function TopBar.SearchWidth(barWidth)
-    local side = PAD + BUTTON * 2 + GAP
+    local side = PAD + BUTTON * 3 + GAP * 2
     local width = barWidth - 2 * (side + GAP)
     if width > BOX_MAX then width = BOX_MAX end
     if width < BOX_MIN then width = BOX_MIN end
@@ -67,7 +67,7 @@ end
 -- Widgets and what was painted: replaced as a whole by every Build, because the shell
 -- throws a failed frame away and builds again on new regions.
 local bar
-local back, forward, close
+local back, forward, home, close
 local searchBg, searchIcon, box, hint, clear
 local timer, timerToken
 local shown = {} -- the model last painted
@@ -206,6 +206,11 @@ function TopBar.Build(regions)
     end, CLEAR)
     clear:SetPoint("RIGHT", searchBg, "RIGHT", -4, 0)
 
+    -- Home is the page the window opens on.
+    home = IconButton(bar, "home", L.FULLPLAYER_HOME,
+        Navigating(function() ns.Window.Go({ kind = "library" }) end), BUTTON, true)
+    home:SetPoint("LEFT", forward, "RIGHT", GAP, 0)
+
     box = CreateFrame("EditBox", nil, searchBg)
     box:SetPoint("TOPLEFT", searchBg, "TOPLEFT", INSET + ICON + 4, 0)
     box:SetPoint("BOTTOMRIGHT", searchBg, "BOTTOMRIGHT", -(CLEAR + 8), 0)
@@ -247,6 +252,7 @@ function TopBar.Theme(theme)
     hint:SetTextColor(m.r, m.g, m.b, m.a)
     back:Restyle()
     forward:Restyle()
+    home:Restyle()
     close:Restyle()
     clear:Restyle()
 end

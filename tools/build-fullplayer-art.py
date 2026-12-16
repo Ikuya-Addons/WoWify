@@ -55,6 +55,7 @@ ICONS = [
     ("list-music", "list-music"),
     ("maximize-2", "maximize-2"),
     ("heart-filled", "heart-filled"),  # Lucide heart, filled (see the note above)
+    ("home", "house"),
 ]
 
 SHEET = 512

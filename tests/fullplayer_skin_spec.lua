@@ -11,7 +11,7 @@ end
 local ICON_NAMES = {
     "chevron-left", "chevron-right", "search", "x", "library", "play", "pause", "skip-back",
     "skip-forward", "shuffle", "repeat", "repeat-1", "heart", "volume-2", "volume-x", "music",
-    "user", "disc", "list-music", "maximize-2",
+    "user", "disc", "list-music", "maximize-2", "heart-filled", "home",
 }
 
 local function FakeTheme()

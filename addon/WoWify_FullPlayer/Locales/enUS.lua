@@ -27,6 +27,7 @@ L.FULLPLAYER_REFUSED = "WoWify: that page cannot be opened right now."
 -- UI/TopBar.lua.
 L.FULLPLAYER_BACK = "Back"
 L.FULLPLAYER_FORWARD = "Forward"
+L.FULLPLAYER_HOME = "Home"
 L.FULLPLAYER_NO_BACK = "There is no earlier page"
 L.FULLPLAYER_NO_FORWARD = "There is no later page"
 L.FULLPLAYER_CLOSE = "Close"

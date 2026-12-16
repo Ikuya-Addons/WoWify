@@ -67,6 +67,7 @@ local ICON_NAMES = {
     "list-music",  -- cell 18 (column 2, row 2)
     "maximize-2",  -- cell 19 (column 3, row 2)
     "heart-filled",  -- cell 20 (column 4, row 2)
+    "home",  -- cell 21 (column 5, row 2)  -- Lucide house
 }
 
 local CELLS = {}
