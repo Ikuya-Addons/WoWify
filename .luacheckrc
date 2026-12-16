@@ -94,8 +94,7 @@ read_globals = {
     -- to that bare global (CreateFrame's naming side effect creates it),
     -- so it is read-only from luacheck's point of view, same reasoning
     -- as every other Blizzard-provided global in this list.
-    "MenuUtil", "EventRegistry", "issecretvalue", "ChatFrameUtil", "ChatFrame_AddMessageEventFilter",
-    "SetItemRef", "UISpecialFrames", "Minimap", "ChatFontNormal", "WoWifyEventFrame",
+    "MenuUtil", "EventRegistry", "SetItemRef", "UISpecialFrames", "Minimap", "ChatFontNormal", "WoWifyEventFrame",
 
     -- UI/Panes/List.lua: the ScrollBox/ScrollUtil list system. The two
     -- template names it passes as CreateFrame's 4th argument

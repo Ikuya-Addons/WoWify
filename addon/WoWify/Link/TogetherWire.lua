@@ -6,16 +6,13 @@ local _, ns = ...
 -- it that is not the session's own logic: the invite prompt, the chat lines,
 -- the lock on a listener's player and the /wowify commands.
 --
--- Costs next to nothing while idle: the session ticks twice a second only while
--- there is a session or an invite waiting. The one event frame sees addon messages
--- of the two prefixes, and whispers, each of which costs one plain search for the
--- invite mark.
+-- Costs nothing while idle: the session ticks twice a second only while there
+-- is a session or an invite waiting, and the one event frame sees only addon
+-- messages of the two prefixes.
 --
--- AN INVITE OF ONE PLAYER GOES OUT TWICE: as an addon message, and as one whisper
--- the host's click sends, which only that player sees (the host's own copy of it
--- is hidden). The whisper ends with a mark that carries the session id. An addon that reads it treats
--- it as the invite and shows the line with a link to join. Whichever arrives first
--- counts; the other one finds the invite already there.
+-- AN INVITE IS SHOWN TWICE, both only to the invited player: the invite window,
+-- and one line the addon prints in that player's own chat frame with a link to
+-- join. Nothing is written into a chat that anyone else reads.
 --
 -- NAMES. The game hands names with a realm when the player is from another
 -- realm and without one for the same realm, and it is not documented what
@@ -131,66 +128,26 @@ local function Send(prefix, text, chatType, target)
 end
 
 -- ---------------------------------------------------------------------------
--- The invite as a line of chat.
+-- The invite as a line in the invited player's own chat frame.
 
-local CHAT_MARK = "[WoWify:%s]"
-local CHAT_MARK_PATTERN = "%[WoWify:(%w+)%]"
-local CHAT_MARK_PLAIN = "[WoWify:"
 local LINK_PATTERN = "^addon:WoWify:join:(%w+)$"
-local CHAT_INVITE_EVERY = 10 -- seconds before the same chat gets the line again
-local MAX_CHAT_INVITES = 20
+local MAX_LINKS = 20
 
-local chatInvites, chatInviteOrder = {}, {} -- session id -> { host, carrier }, of lines read
-local chatSentAt = {}                       -- destination -> when it last got the line
+local linkInvites, linkOrder = {}, {} -- session id -> { host, carrier }, of the lines printed
+local announcedSid                    -- the invite the chat frame was last told about
 local lastLinkAt
 
--- A chat line read in a dungeon or a fight may be a value the addon cannot look into.
-local function Readable(text)
-    if issecretvalue and issecretvalue(text) then return false end
-    return type(text) == "string"
-end
-
--- The line the host's chat sends. Pure.
-function TogetherWire.InviteChatText(sid)
-    return ns.L.WOWIFY_TOGETHER_CHAT_INVITE:format(CHAT_MARK:format(sid))
-end
-
--- The session id of an invite line, or nil. Pure.
-function TogetherWire.ParseInviteChat(text)
-    if not Readable(text) or not text:find(CHAT_MARK_PLAIN, 1, true) then return nil end
-    return text:match(CHAT_MARK_PATTERN)
-end
-
--- The invite line as this player's chat frame shows it, with the link. Pure.
-function TogetherWire.InviteChatLine(sender, sid)
+-- The line, with the link. Pure.
+function TogetherWire.InviteLine(host, sid)
     local L = ns.L
-    local link = ("|cff71d5ff|Haddon:WoWify:join:%s|h%s|h|r"):format(sid, L.WOWIFY_TOGETHER_CHAT_INVITE_LINK)
-    return L.WOWIFY_TOGETHER_CHAT_INVITE_SHOWN:format(tostring(sender), link)
+    local link = ("|cff71d5ff|Haddon:WoWify:join:%s|h%s|h|r"):format(sid, L.WOWIFY_TOGETHER_INVITE_LINK)
+    return L.WOWIFY_TOGETHER_INVITE_LINE:format(tostring(host), link)
 end
 
 -- The session id a clicked link carries, or nil. Pure.
 function TogetherWire.ParseInviteLink(link)
     if type(link) ~= "string" then return nil end
     return link:match(LINK_PATTERN)
-end
-
--- Sends the invite line to one player, as a whisper: nobody else sees it. A group
--- or guild invite sends no chat line at all, since that would show in a chat
--- everyone there reads. At most once in CHAT_INVITE_EVERY seconds to the same
--- player, however often Invite is clicked.
-local function SendChatInvite(sid, target, name)
-    if target == "group" or target == "guild" or type(name) ~= "string" or name == "" then return false end
-    local api = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-    if not api then return false end
-    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
-        return false
-    end
-    local key = name:lower()
-    local t = GetTime()
-    if chatSentAt[key] and t - chatSentAt[key] < CHAT_INVITE_EVERY then return false end
-    chatSentAt[key] = t
-    -- UNVERIFIED: in game, that Forever lets an addon send a whisper on the player's click.
-    return (pcall(api, TogetherWire.InviteChatText(sid), "WHISPER", nil, name))
 end
 
 local function IsIgnored(name)
@@ -565,7 +522,22 @@ local function Refresh(view)
     local visible = together ~= nil and together.IsVisible ~= nil and together.IsVisible() == true
     wlog:Deliver(reporter:Events(view), visible, Say)
 
-    if view.invite then ShowPrompt(view.invite) else HidePrompt() end
+    local invite = view.invite
+    if invite then
+        ShowPrompt(invite)
+        if invite.sid ~= announcedSid then
+            announcedSid = invite.sid
+            if not linkInvites[invite.sid] then
+                linkOrder[#linkOrder + 1] = invite.sid
+                if #linkOrder > MAX_LINKS then linkInvites[table.remove(linkOrder, 1)] = nil end
+            end
+            linkInvites[invite.sid] = { host = invite.host, carrier = invite.carrier }
+            Say(TogetherWire.InviteLine(invite.host, invite.sid))
+        end
+    else
+        announcedSid = nil
+        HidePrompt()
+    end
 
     playerState = TogetherWire.PlayerStateOf(view)
     local key = playerState
@@ -601,47 +573,15 @@ function handlers.CHAT_MSG_ADDON(prefix, text, channel, sender)
     session:OnMessage(prefix, text, channel, TogetherWire.NormalizeName(sender))
 end
 
--- A chat line: an invite when it carries the mark.
-local function OnChatLine(carrier, text, sender)
-    if not session then return end
-    local sid = TogetherWire.ParseInviteChat(text)
-    if not sid or not Readable(sender) or sender == "" then return end
-    if not chatInvites[sid] then
-        chatInviteOrder[#chatInviteOrder + 1] = sid
-        if #chatInviteOrder > MAX_CHAT_INVITES then chatInvites[table.remove(chatInviteOrder, 1)] = nil end
-    end
-    chatInvites[sid] = { host = sender, carrier = carrier }
-    diag.heard, diag.last = diag.heard + 1, "chat " .. carrier .. " " .. sender
-    session:OnChatInvite(sid, sender, carrier)
-end
-
-function handlers.CHAT_MSG_WHISPER(text, sender)
-    OnChatLine("WHISPER", text, sender)
-end
-
--- What a chat frame shows for an invite line of someone else: the sentence with the
--- link. Everything else, and the host's own line, passes as it is.
-local function ChatFilter(_, _, text, sender, ...)
-    local sid = TogetherWire.ParseInviteChat(text)
-    if not sid or not Readable(sender) or (session and session:IsHosting()) then return false end
-    return false, TogetherWire.InviteChatLine(sender, sid), sender, ...
-end
-
--- The host's own copy of the whisper ("To Name: ...") is not shown: the addon
--- already said whom it invited.
-local function OwnChatFilter(_, _, text)
-    return TogetherWire.ParseInviteChat(text) ~= nil
-end
-
--- A click on the link of an invite line: the invite is taken as if it had just
--- come, and accepted.
+-- A click on the link of an invite line accepts that invite. One whose window has
+-- timed out meanwhile is taken as if it had just come.
 function TogetherWire.JoinFromLink(sid)
-    local known = chatInvites[sid]
+    local known = linkInvites[sid]
     if not (session and known) then
         Say(ns.L.WOWIFY_TOGETHER_WHY_NO_INVITE)
         return false
     end
-    session:OnChatInvite(sid, known.host, known.carrier)
+    session:OnInviteAgain(sid, known.host, known.carrier)
     local invite = session:View().invite
     if not (invite and invite.sid == sid) then
         Say(ns.L.WOWIFY_TOGETHER_WHY_NO_INVITE)
@@ -662,17 +602,11 @@ local function OnLink(link)
     TogetherWire.JoinFromLink(sid)
 end
 
-local chatHooked = false
+local linkHooked = false
 
-local function HookChat()
-    if chatHooked then return end
-    chatHooked = true
-    -- UNVERIFIED: which of the two names Forever has for the chat filter list.
-    local add = (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter) or ChatFrame_AddMessageEventFilter
-    if add then
-        pcall(add, "CHAT_MSG_WHISPER", ChatFilter)
-        pcall(add, "CHAT_MSG_WHISPER_INFORM", OwnChatFilter)
-    end
+local function HookLink()
+    if linkHooked then return end
+    linkHooked = true
     -- UNVERIFIED: in game, that Forever passes a click on an "addon:" link to the
     -- "SetItemRef" callback, as the mainline client does. The invite window and
     -- /wowify accept answer the same invite without the link.
@@ -701,7 +635,7 @@ function TogetherWire.Start()
         end)
         ns.RegisterEvents(eventFrame, handlers)
     end
-    HookChat()
+    HookLink()
     reporter = TogetherWire.NewReporter()
     wlog = TogetherWire.NewLog()
     playerState, playerKey = nil, ""
@@ -799,9 +733,8 @@ function TogetherWire.DoInvite(target, name)
         done = L.WOWIFY_TOGETHER_INVITED_PLAYER:format(name)
     end
     if not ok then return false, TogetherWire.ReasonText(why) end
-    local chatted = SendChatInvite(session.sid, target, name)
-    if diag.refused > refusedBefore and not chatted then
-        -- Neither way out worked: say what the game answered instead of "invited".
+    if diag.refused > refusedBefore then
+        -- Say what the game answered instead of "invited".
         return false, L.WOWIFY_TOGETHER_INVITE_REFUSED:format(diag.refusal or "?")
     end
     return true, done

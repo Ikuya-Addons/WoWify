@@ -1058,7 +1058,7 @@ local function OnInvite(self, f, sender, chatType, sid)
     -- compared: a client may spell the sender (a surname, a realm) unlike the host itself does.
     local declined = self.declined[Key(sender)]
     if declined and d.now() - declined < INVITE_COOLDOWN then self.inviteDrop = "declined lately"; return end
-    self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX), at = d.now() }
+    self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX), at = d.now(), carrier = chatType }
     Mark(self)
 end
 
@@ -1324,12 +1324,12 @@ Public("OnMessage", function(self, prefix, text, chatType, sender)
     Receive(self, prefix, text, chatType, sender)
 end)
 
--- An invite that came as a line of ordinary chat (the wire puts the session id in
--- it): the same invite as the addon message, by whoever the game says wrote the line.
-Public("OnChatInvite", function(self, sid, sender, chatType)
+-- An invite this player was already shown, asked for again (a click on the link of
+-- its chat line after the window timed out).
+Public("OnInviteAgain", function(self, sid, sender, chatType)
     sid = ValidId(sid)
     if sid == "" or type(sender) ~= "string" or sender == "" then return false, "invalid" end
-    if Same(sender, self.deps.me()) then return false, "invalid" end
+    if self.pending and self.pending.sid == sid then return true end
     OnInvite(self, { "", "" }, sender, chatType, sid)
     return true
 end)
@@ -1351,7 +1351,8 @@ function Session:View()
     local v = { role = role, people = {}, queue = {}, chat = {}, waiting = self.waiting, endReason = self.endReason }
     v.host = role == "host" and MyName(self) or self.host
     if self.pending and not PendingExpired(self) then
-        v.invite = { host = self.pending.host, note = self.pending.note, sid = self.pending.sid }
+        v.invite = { host = self.pending.host, note = self.pending.note, sid = self.pending.sid,
+            carrier = self.pending.carrier }
     end
     v.canControl = MayControl(self)
     v.controlOn = (role == "host" or role == "listener") and self.control or false
