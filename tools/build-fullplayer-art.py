@@ -16,8 +16,8 @@ into an uncompressed 32-bit TGA, the same format as the files in
 addon/WoWify/media. Python standard library only. Run by hand; the outputs are
 committed and CI does not run this.
 
-Usage: python tools/build-fullplayer-art.py [path-to-resvg]
-(without an argument, .superpowers/bin/resvg.exe is used, then resvg on PATH).
+Usage: python tools/build-fullplayer-art.py [--resvg PATH]
+(without the argument, resvg is taken from PATH).
 
 The script prints the icon cell table as Lua; paste it into UI/Skin.lua.
 """
@@ -76,15 +76,15 @@ MAIN_MEDIA = os.path.join(ROOT, "addon", "WoWify", "media")
 
 
 def find_resvg(argv):
-    if len(argv) > 1:
-        return argv[1]
-    local = os.path.join(ROOT, ".superpowers", "bin", "resvg.exe")
-    if os.path.exists(local):
-        return local
+    if "--resvg" in argv:
+        index = argv.index("--resvg")
+        if index + 1 >= len(argv):
+            sys.exit("--resvg needs the path of the resvg program")
+        return argv[index + 1]
     found = shutil.which("resvg")
     if found:
         return found
-    sys.exit("resvg not found: pass its path as the first argument")
+    sys.exit("resvg not found: put it on PATH or pass --resvg PATH")
 
 
 def paeth(a, b, c):
