@@ -21,6 +21,8 @@ UI\Window.lua
 UI\TopBar.lua
 UI\Sidebar.lua
 UI\Page.lua
+UI\Tiles.lua
 UI\Pages\Library.lua
 UI\Pages\List.lua
+UI\Pages\Search.lua
 Core.lua
