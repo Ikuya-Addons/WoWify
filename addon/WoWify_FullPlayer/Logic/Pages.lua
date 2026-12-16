@@ -259,6 +259,23 @@ local function Rebind(self, pending, item)
     if self.nav:Current() == old then self.nav:Replace(moved) end
 end
 
+-- The index is asked to load through row `index` while the step waits for it.
+local function WantRow(self, pending, index)
+    local Library = self.api.Link.Library
+    if Library.WantIndexThrough then
+        Library.WantIndexThrough(index)
+        pending.wanted = true
+    end
+end
+
+-- The step no longer waits for an index row.
+local function UnwantRow(self, pending)
+    if pending and pending.wanted then
+        pending.wanted = nil
+        self.api.Link.Library.WantIndexThrough(nil)
+    end
+end
+
 -- One step of a list page. Same results as SearchStep.
 local function ListStep(self, pending)
     local api = self.api
@@ -269,11 +286,18 @@ local function ListStep(self, pending)
         local view = Library.IndexView(state)
         local rows = view.rows or {}
         local row = rows[(tonumber(a.item) or -1) + 1]
+        local library = state.library
+        if (state.libraryRev or 0) == 0 or (library and library.rev ~= state.libraryRev) then
+            -- No library yet, or an index of another revision that is about to be dropped.
+            return "wait"
+        end
         if not (row and SameRow(row, a)) then
             local found = FindList(rows, a)
             if found == nil then
                 if view.failed then return "gone", L("FULLPLAYER_FAILED") end
                 if not view.loading then return "gone", L("FULLPLAYER_LIST_GONE") end
+                -- The row is not loaded yet: the index must page in up to it.
+                WantRow(self, pending, (tonumber(a.item) or 0) + 1)
                 return "wait"
             end
             Rebind(self, pending, found)
@@ -308,7 +332,12 @@ local function Settle(self)
     local ok, status, reason = pcall(pending.address.kind == "list" and ListStep or SearchStep, self, pending)
     pending.running = false
     if not ok then error(status, 0) end
-    if self.pending ~= pending or status == "wait" then return true end
+    if self.pending ~= pending then
+        UnwantRow(self, pending)
+        return true
+    end
+    if status == "wait" then return true end
+    UnwantRow(self, pending)
     self.pending = nil
     if status == "gone" then
         self.problem = reason
@@ -322,6 +351,7 @@ end
 -- may have moved in the index), or false and the model's reason, with everything as it was.
 local function Enter(self, address, from, opts)
     local oldPending, oldProblem = self.pending, self.problem
+    UnwantRow(self, oldPending)
     self.pending, self.problem = nil, nil
     local kind = address.kind
     local Library = self.api.Link.Library
@@ -334,6 +364,7 @@ local function Enter(self, address, from, opts)
         local ok, reason = Settle(self)
         if not ok then
             self.pending, self.problem = oldPending, oldProblem
+            if oldPending then oldPending.wanted = nil end
             return false, reason
         end
         if from and from.kind == "list" and SEARCH_KINDS[kind] and self.api.State.Get().openList ~= nil then
@@ -405,7 +436,19 @@ end
 -- Called on every model change, before Remember: sends the next pending step.
 function Methods:Advance()
     local pending = self.pending
-    if not pending then return end
+    if not pending then
+        -- A list on screen that moved in the index (the model found it again): the address follows.
+        local a = self.nav:Current()
+        if a and a.kind == "list" and a.name ~= nil then
+            local o = self.api.State.Get().openList
+            if o and o.item ~= a.item and SameRow(o, a) then
+                local moved = Copy(a)
+                moved.item = o.item
+                self.nav:Replace(moved)
+            end
+        end
+        return
+    end
     local ok = Settle(self)
     if not ok then
         self.problem = L(pending.address.kind == "list" and "FULLPLAYER_LIST_GONE" or "FULLPLAYER_SEARCH_LOST")
@@ -436,13 +479,26 @@ function Methods:Remember()
     self.cache:Put(KeyOf(self, a), rev, model, #model.rows)
 end
 
+-- Is the cached table the page the address names (the key alone may have held another
+-- list's rows after the index changed)?
+local function Identity(snap, a)
+    local kind = a.kind
+    if kind == "list" then return SameRow(snap, a) end
+    if kind == "search" then return snap.query == a.query and (snap.depth or 0) == 0 end
+    if kind == "artist" then return snap.query == a.query and snap.depth == 1 and snap.title == a.name end
+    if kind == "searchList" then return a.name == nil or snap.name == a.name end
+    return false
+end
+
 -- The cached rows of the current page while the live model has none for it yet.
 function Methods:Held()
     local a = self.nav:Current()
     if not a or a.kind == "library" then return nil end
     local model = Model(self, a)
     if model and (#model.rows > 0 or model.status == "failed" or Restorable(model)) then return nil end
-    return self.cache:Peek(KeyOf(self, a))
+    local snap = self.cache:Peek(KeyOf(self, a))
+    if snap and not Identity(snap, a) then return nil end
+    return snap
 end
 
 -- What the header shows at once: { title, sub, meta, art, artItem, kind }.

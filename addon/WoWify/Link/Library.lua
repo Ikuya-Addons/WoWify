@@ -105,6 +105,7 @@ local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not ask
 local lastVisible = 0
 local split = false      -- a window shows the index and an opened list at once
 local indexLastVisible = 0 -- the last index row on screen, while split
+local indexWanted = 0    -- index rows a caller waits for: the index pages in until that many are loaded
 local coverAskedAt   -- when a covers request was last shown
 local lastWasCover = false -- was the request last shown a covers request?
 local viewRows = DEFAULT_VIEW_ROWS -- rows the window shows at once
@@ -124,6 +125,7 @@ end
 local function Drop()
     FinishTrackID(nil)
     asked, retryAt, indexStatus, lastVisible, indexLastVisible = nil, nil, nil, 0, 0
+    indexWanted = 0
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
@@ -181,6 +183,11 @@ end
 -- Is the last row on screen close enough to the loaded end to want more?
 local function WantsMore(loaded, total, last)
     return loaded < total and (last or lastVisible) >= loaded - LOOK_AHEAD
+end
+
+-- Does a caller wait for index rows that are not loaded yet?
+local function IndexWanted(loaded, total)
+    return loaded < total and loaded < indexWanted
 end
 
 -- The last index row on screen: its own while split, else the one number.
@@ -287,7 +294,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
     end
     local page
-    if WantsMore(#library.rows, library.total, IndexLast()) then
+    if IndexWanted(#library.rows, library.total) or WantsMore(#library.rows, library.total, IndexLast()) then
         page = { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
     end
     local cover = CoverRequest(now, rev, library, true)
@@ -643,6 +650,13 @@ end
 -- leave it alone.
 function Library.SetIndexLastVisible(index)
     indexLastVisible = tonumber(index) or 0
+end
+
+-- The 1-based index row a caller waits for (nil or 0: none). While set, index pages
+-- are due until that many rows are loaded or the index is complete, whatever the
+-- pane shows. Cleared by Drop.
+function Library.WantIndexThrough(index)
+    indexWanted = tonumber(index) or 0
 end
 
 -- While on, an open list does not stop the index (see NextRequest).
