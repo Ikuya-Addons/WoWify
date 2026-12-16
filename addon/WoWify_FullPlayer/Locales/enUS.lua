@@ -37,6 +37,17 @@ L.FULLPLAYER_SEARCH_CLEAR = "Clear"
 L.FULLPLAYER_SIDEBAR_LOADING = "Loading..."
 L.FULLPLAYER_SIDEBAR_EMPTY = "Your library is empty"
 
+-- UI/BottomBar.lua. The volume's Mute and Unmute and the reasons are the main addon's.
+L.FULLPLAYER_BAR_SHUFFLE = "Shuffle"
+L.FULLPLAYER_BAR_PREVIOUS = "Previous"
+L.FULLPLAYER_BAR_PLAY = "Play"
+L.FULLPLAYER_BAR_PAUSE = "Pause"
+L.FULLPLAYER_BAR_NEXT = "Next"
+L.FULLPLAYER_BAR_REPEAT = "Repeat"
+L.FULLPLAYER_BAR_REPEAT_ONE = "Repeat one"
+L.FULLPLAYER_BAR_LIKE = "Like"
+L.FULLPLAYER_BAR_UNLIKE = "Remove like"
+
 -- UI/Page.lua.
 L.FULLPLAYER_PAGE_LOADING = "Loading..."
 L.FULLPLAYER_PAGE_EMPTY_LIBRARY = "Your library is empty"

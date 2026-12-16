@@ -1,0 +1,608 @@
+-- tests/fullplayer_bottombar_spec.lua -- spec for the full player's bottom bar: the pure
+-- zones and model, then the behaviour of the widgets against fake frames, window and skin,
+-- with the main addon's real State and Player logic behind them. Nothing here draws
+-- anything: layout and look are checked in game.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local PATH = WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/BottomBar.lua"
+local MAIN = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+
+-- Counters that show which widgets a repaint touched.
+local counts
+
+-- A frame that remembers what the bar asks of it. Unknown methods return the frame. Like the
+-- client, a font string refuses text until a font was set.
+local function NewFrame(kind, parent, rig)
+    local f = { kind = kind, parent = parent, scripts = {}, shown = true, text = "", children = {} }
+    if parent and parent.children then parent.children[#parent.children + 1] = f end
+    rig.frames[#rig.frames + 1] = f
+    function f:SetScript(name, fn) self.scripts[name] = fn end
+    function f:SetShown(v) counts.shown = counts.shown + 1; self.shown = v and true or false end
+    function f:Show() counts.shown = counts.shown + 1; self.shown = true end
+    function f:Hide() counts.shown = counts.shown + 1; self.shown = false end
+    function f:IsShown() return self.shown end
+    function f:IsVisible() return self.visible ~= false and self.shown end
+    function f:GetWidth() return self.width or 1180 end
+    function f:SetWidth(w) self.width = w end
+    function f:SetSize(w) self.width = w end
+    function f:SetFont() self.hasFont = true end
+    function f:SetText(t)
+        if kind == "FontString" and not self.hasFont then error("Font not set", 2) end
+        self.text = t
+        counts.texts = counts.texts + 1
+    end
+    function f:SetTexture(t) self.texture = t; counts.textures = counts.textures + 1 end
+    function f:CreateTexture() return NewFrame("Texture", self, rig) end
+    function f:CreateFontString() return NewFrame("FontString", self, rig) end
+    setmetatable(f, { __index = function(_, _)
+        return function(obj) return obj end
+    end })
+    return f
+end
+
+local THEME = { name = "theme" }
+
+local function Rig(opts)
+    opts = opts or {}
+    local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer"),
+        GameTooltip = rawget(_G, "GameTooltip") }
+    counts = { shown = 0, texts = 0, textures = 0, buttons = 0 }
+    local rig = { frames = {}, builders = {}, byIcon = {}, bars = {}, tickers = {}, commands = {},
+        painters = { state = {}, theme = {}, layout = {} }, hosted = {}, together = opts.together }
+    rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent, rig) end)
+    rawset(_G, "GameTooltip", nil)
+    rawset(_G, "C_Timer", { NewTicker = function(seconds, fn)
+        local t = { seconds = seconds, fn = fn, cancelled = false }
+        function t:Cancel() self.cancelled = true end
+        rig.tickers[#rig.tickers + 1] = t
+        return t
+    end })
+
+    -- The main addon's own logic, not a copy of it.
+    local main = {}
+    assert(loadfile(MAIN .. "Locales/enUS.lua"))("WoWify", main)
+    assert(loadfile(MAIN .. "State.lua"))("WoWify", main)
+    assert(loadfile(MAIN .. "UI/Player.lua"))("WoWify", main)
+    main.Link = {
+        Controls = setmetatable({}, { __index = function(_, name)
+            return function(...) rig.commands[#rig.commands + 1] = { name = name, args = { ... } } end
+        end }),
+        TogetherWire = {
+            PlayerState = function() return rig.together end,
+            Session = function()
+                return { Control = function(_, action, ...)
+                    rig.hosted[#rig.hosted + 1] = { action = action, args = { ... } }
+                end }
+            end,
+        },
+    }
+    main.State.Reset()
+    rig.state = main.State
+    rig.main = main
+
+    local ns = {
+        L = setmetatable({}, { __index = function(_, k) return k end }),
+        Layout = { DEFAULT_WIDTH = 1180 },
+        Skin = {
+            Icon = function(name) return "icons/" .. name, 0, 1, 0, 1 end,
+            SetIcon = function(texture, name) texture.icon = name; return true end,
+            ApplyRound = function(frame, colour) frame.roundColour = colour end,
+            Font = function(fontString) fontString.hasFont = true; return true end,
+            Colours = function()
+                local c = { r = 1, g = 1, b = 1, a = 1 }
+                return { raised = c, text = c, muted = c, accent = { r = 2, g = 2, b = 2, a = 1 }, base = c }
+            end,
+        },
+        api = {
+            State = main.State,
+            Player = main.Player,
+            L = main.L,
+            Link = main.Link,
+            Themes = { Current = function() return THEME end },
+            Widgets = {
+                CreateIconButton = function(parent, o)
+                    local b = NewFrame("Button", parent, rig)
+                    b.enabled = true
+                    b.Icon = NewFrame("Texture", b, rig)
+                    function b:SetButtonEnabled(on, reason)
+                        counts.buttons = counts.buttons + 1
+                        self.enabled = on
+                        self.reason = reason
+                    end
+                    function b:SetActive(active) counts.buttons = counts.buttons + 1; self.active = active end
+                    function b:SetTooltip(text) counts.buttons = counts.buttons + 1; self.tooltip = text end
+                    function b:Click() if self.enabled then o.onClick(self) end end
+                    b.opts = o
+                    rig.byIcon[(o.icon.texture):gsub("^icons/", "")] = b
+                    return b
+                end,
+                CreateStatusBar = function(parent, o)
+                    local b = NewFrame("StatusBar", parent, rig)
+                    b.opts = o
+                    b.progressCalls = 0
+                    function b:SetProgress(ratio) self.progressCalls = self.progressCalls + 1; self.ratio = ratio end
+                    function b:SetIndeterminate(v, static) self.indeterminate, self.static = v, static end
+                    function b:SetCanSeek(v, reason) self.canSeek, self.reason = v, reason end
+                    rig.bars[#rig.bars + 1] = b
+                    return b
+                end,
+            },
+        },
+        Window = {
+            OnBuild = function(fn) rig.builders[#rig.builders + 1] = fn end,
+            OnState = function(fn) rig.painters.state[#rig.painters.state + 1] = fn end,
+            OnTheme = function(fn) rig.painters.theme[#rig.painters.theme + 1] = fn end,
+            OnLayout = function(fn) rig.painters.layout[#rig.painters.layout + 1] = fn end,
+        },
+    }
+    assert(loadfile(PATH))("WoWify_FullPlayer", ns)
+    rig.ns = ns
+    function rig.build(region)
+        rig.region = region or NewFrame("Frame", nil, rig)
+        rig.region.visible = false -- the window is not shown yet
+        rig.builders[1]({ bottom = rig.region }, {})
+        local zones = rig.region.children
+        rig.left, rig.right, rig.centre = zones[1], zones[2], zones[3]
+        rig.seekBar, rig.volumeBar = rig.bars[#rig.bars - 1], rig.bars[#rig.bars]
+        return rig.region
+    end
+    function rig.paint(changed) rig.painters.state[1](changed, main.State.Get()) end
+    function rig.show() rig.region.visible = true; rig.region.scripts.OnShow(rig.region) end
+    function rig.hide() rig.region.visible = false; rig.region.scripts.OnHide(rig.region) end
+    -- Sets state and paints with the keys that changed.
+    function rig.set(patch)
+        local changed = {}
+        for k in pairs(patch) do changed[k] = true end
+        main.State.Set(patch)
+        rig.paint(changed)
+    end
+    function rig.texts()
+        local out = {}
+        for _, f in ipairs(rig.frames) do
+            if f.kind == "FontString" and f.parent then out[#out + 1] = f end
+        end
+        return out
+    end
+    function rig.restore()
+        rawset(_G, "CreateFrame", saved.CreateFrame)
+        rawset(_G, "C_Timer", saved.C_Timer)
+        rawset(_G, "GameTooltip", saved.GameTooltip)
+    end
+    return rig
+end
+
+local function With(opts, fn)
+    local rig = Rig(opts)
+    local ok, err = pcall(fn, rig)
+    rig.restore()
+    if not ok then error(err, 0) end
+end
+
+local function Pure()
+    local rig = Rig()
+    rig.restore()
+    return rig.ns.BottomBar, rig
+end
+
+local PLAYING = {
+    connected = true, playing = false, title = "Song", artist = "Band", artSlot = 3,
+    canShuffle = true, canRepeat = true, canLike = true, canNext = true, canPrev = true,
+    canSeek = true, canVolume = true, volume = 0.4, duration = 200, position = 10,
+    shuffle = false, repeatMode = "off", liked = false,
+}
+
+-- A rig built, shown, with a connected state painted.
+local function Ready(rig, patch)
+    rig.build()
+    local state = {}
+    for k, v in pairs(PLAYING) do state[k] = v end
+    for k, v in pairs(patch or {}) do state[k] = v end
+    rig.state.Set(state)
+    rig.show()
+    rig.paint(nil)
+end
+
+local function Names(commands)
+    local out = {}
+    for i, c in ipairs(commands) do out[i] = c.name end
+    return table.concat(out, ",")
+end
+
+-- ============================================================================
+-- Pure parts
+-- ============================================================================
+
+test("zones: 30 / 40 / 30 of the width, the left one at least 180, filling the width", function()
+    local Zones = Pure().Zones
+    local z = Zones(1180)
+    assertEqual(z.left.x, 0, "left x")
+    assertEqual(z.left.width, 354, "left")
+    assertEqual(z.centre.x, 354, "centre x")
+    assertEqual(z.centre.width, 472, "centre")
+    assertEqual(z.right.x, 826, "right x")
+    assertEqual(z.right.width, 354, "right")
+    assertEqual(z.left.width + z.centre.width + z.right.width, 1180, "fills")
+    local narrow = Zones(500)
+    assertEqual(narrow.left.width, 180, "minimum")
+    assertEqual(narrow.left.width + narrow.centre.width + narrow.right.width, 500, "fills")
+    assertEqual(Zones(nil).left.width, 354, "no width falls back to the default window")
+end)
+
+test("zones: the slider needs 900 units", function()
+    local Zones = Pure().Zones
+    assertEqual(Zones(900).sliderShown, true, "at 900")
+    assertEqual(Zones(899).sliderShown, false, "below")
+end)
+
+test("model: every control has present, enabled, active and its reason while not enabled", function()
+    local BottomBar, rig = Pure()
+    rig.state.Set({ connected = true, canNext = false, canVolume = false, volume = 0, shuffle = true,
+        repeatMode = "one", liked = true, playing = true })
+    local state = rig.state.Get()
+    local m = BottomBar.Model(state, rig.main.Player.ComputeControlState(state))
+    assertEqual(m.next.present, true, "next is drawn")
+    assertEqual(m.next.enabled, false, "next cannot")
+    assertEqual(m.next.reason, "This source doesn't support skipping forward.", "its reason")
+    assertEqual(m.prev.enabled, false, "prev has no can flag in this state")
+    assertEqual(m.play.enabled, true, "play")
+    assertEqual(m.play.reason, nil, "an enabled one has no reason")
+    assertEqual(m.play.active, true, "playing")
+    assertEqual(m.shuffle.active, true, "shuffle lit")
+    assertEqual(m.repeatMode.mode, "one", "repeat one")
+    assertEqual(m.like.enabled, false, "like has no canLike")
+    assertEqual(m.like.active, true, "liked stays lit while greyed")
+    assertEqual(m.volume.muted, false, "a source that cannot set it is not muted")
+end)
+
+test("model: the volume is drawn only when the source can set it, and reads muted at zero", function()
+    local BottomBar, rig = Pure()
+    rig.state.Set({ connected = true, canVolume = false })
+    local state = rig.state.Get()
+    local m = BottomBar.Model(state, rig.main.Player.ComputeControlState(state))
+    assertEqual(m.volume.present, false, "absent without canVolume")
+    rig.state.Set({ canVolume = true, volume = 0 })
+    state = rig.state.Get()
+    m = BottomBar.Model(state, rig.main.Player.ComputeControlState(state))
+    assertEqual(m.volume.present, true, "present")
+    assertEqual(m.volume.muted, true, "muted at zero")
+    local into = {}
+    assertEqual(BottomBar.Model(state, rig.main.Player.ComputeControlState(state), into), into, "reuses the table")
+end)
+
+-- ============================================================================
+-- Widgets
+-- ============================================================================
+
+test("callbacks are registered once at load; nothing exists or paints before the build", function()
+    With(nil, function(rig)
+        assertEqual(#rig.builders, 1, "builder")
+        assertEqual(#rig.painters.state, 1, "state painter")
+        assertEqual(#rig.painters.theme, 1, "theme painter")
+        assertEqual(#rig.painters.layout, 1, "layout painter")
+        rig.painters.state[1](nil, rig.state.Get())
+        rig.painters.theme[1](THEME)
+        rig.painters.layout[1]()
+        assertEqual(#rig.frames, 0, "no widgets yet")
+        rig.build()
+        assertEqual(#rig.painters.state, 1, "still one state painter")
+    end)
+end)
+
+test("a second build makes a fresh set on the new region and the painters act on it", function()
+    With(nil, function(rig)
+        local first = rig.build()
+        local second = rig.build()
+        assertEqual(second ~= first, true, "a new region")
+        assertEqual(rig.left.parent, second, "the zones are on the new region")
+        assertEqual(first.children[1] ~= rig.left, true, "the old zones stay on the old region")
+        rig.state.Set(PLAYING)
+        rig.paint(nil)
+        assertEqual(rig.byIcon["skip-forward"].enabled, true, "new next button painted")
+        assertEqual(rig.left.shown, true)
+    end)
+end)
+
+test("every font string has a font before its first text, also after a theme change", function()
+    With(nil, function(rig)
+        Ready(rig)
+        for _, fs in ipairs(rig.texts()) do assertEqual(fs.hasFont, true, "a font string without a font") end
+        for _, fs in ipairs(rig.texts()) do fs.hasFont = false end
+        rig.painters.theme[1](THEME)
+        for _, fs in ipairs(rig.texts()) do assertEqual(fs.hasFont, true, "the theme sets the font again") end
+    end)
+end)
+
+test("the left zone shows the title, the artist and the cover, and falls back to a placeholder", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local texts = rig.texts()
+        local title, artist
+        for _, fs in ipairs(texts) do
+            if fs.text == "Song" then title = fs end
+            if fs.text == "Band" then artist = fs end
+        end
+        assertEqual(title ~= nil, true, "title text")
+        assertEqual(artist ~= nil, true, "artist text")
+        local covers = 0
+        for _, f in ipairs(rig.frames) do
+            if f.texture == "Interface\\AddOns\\WoWify\\art\\a003" then
+                covers = covers + 1
+                assertEqual(f.shown, true)
+            end
+        end
+        assertEqual(covers, 1, "the cover texture")
+        rig.set({ artSlot = rig.state.CLEAR })
+        local texture
+        for _, f in ipairs(rig.frames) do
+            if f.texture == "Interface\\AddOns\\WoWify\\art\\a003" then texture = f end
+        end
+        assertEqual(texture.shown, false, "no art hides the cover")
+    end)
+end)
+
+test("a disconnected player shows the not connected title and every control greyed with its reason", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.paint(nil)
+        for _, icon in ipairs({ "shuffle", "skip-back", "skip-forward", "repeat", "heart" }) do
+            local b = rig.byIcon[icon]
+            assertEqual(b.enabled, false, icon .. " greyed")
+            assertEqual(b.reason, "Not connected to a source yet.", icon .. " reason")
+        end
+        assertEqual(rig.seekBar.canSeek, false, "bar locked")
+        assertEqual(rig.seekBar.static, true, "static indeterminate")
+        assertEqual(rig.right.shown, false, "no volume while disconnected")
+    end)
+end)
+
+test("a click sends the small player's control with the same arguments", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local b = rig.byIcon
+        b.shuffle:Click()
+        b["skip-back"]:Click()
+        b["skip-forward"]:Click()
+        b["repeat"]:Click()
+        b.heart:Click()
+        assertEqual(Names(rig.commands), "SetShuffle,Prev,Next,SetRepeat,SetLike", "names")
+        assertEqual(rig.commands[1].args[1], true, "shuffle on")
+        assertEqual(rig.commands[4].args[1], "all", "repeat steps to all")
+        assertEqual(rig.commands[5].args[1], true, "like on")
+        rig.commands = {}
+        -- The play button is the bar's own round button.
+        local play
+        for _, f in ipairs(rig.frames) do
+            if f.scripts.OnClick and rawget(f, "Icon") and not rawget(f, "opts") then play = f end
+        end
+        play.scripts.OnClick(play)
+        assertEqual(Names(rig.commands), "Play", "play when paused")
+        rig.set({ playing = true })
+        play.scripts.OnClick(play)
+        assertEqual(Names(rig.commands), "Play,Pause", "pause when playing")
+        rig.set({ shuffle = true, repeatMode = "one", liked = true })
+        rig.commands = {}
+        b.shuffle:Click()
+        b["repeat"]:Click()
+        b.heart:Click()
+        assertEqual(rig.commands[1].args[1], false, "shuffle off")
+        assertEqual(rig.commands[2].args[1], "off", "repeat one steps to off")
+        assertEqual(rig.commands[3].args[1], false, "like off")
+        assertEqual(b["repeat"].tooltip, "FULLPLAYER_BAR_REPEAT_ONE", "repeat one is named")
+        assertEqual(b["repeat"].Icon.icon, "repeat-1", "and drawn")
+    end)
+end)
+
+test("a button that cannot be used sends nothing and exposes the reason", function()
+    With(nil, function(rig)
+        Ready(rig, { canNext = false, canShuffle = false })
+        local b = rig.byIcon
+        assertEqual(b["skip-forward"].enabled, false, "next greyed")
+        assertEqual(b["skip-forward"].reason, "This source doesn't support skipping forward.", "its reason")
+        assertEqual(b.shuffle.reason, "This source doesn't support shuffle.", "shuffle reason")
+        b["skip-forward"].opts.onClick(b["skip-forward"]) -- even if the widget let a click through
+        b.shuffle.opts.onClick(b.shuffle)
+        assertEqual(#rig.commands, 0, "nothing sent")
+    end)
+end)
+
+test("Listen Along locks the transport with its reason, and a host's permission routes to the session", function()
+    With({ together = { listening = true, locked = true, canControl = false, host = "Host-Realm" } }, function(rig)
+        Ready(rig)
+        local next = rig.byIcon["skip-forward"]
+        assertEqual(next.enabled, false, "locked")
+        assertEqual(next.reason, "Listening with Host-Realm", "reason")
+        assertEqual(rig.byIcon.heart.enabled, true, "like is the listener's own")
+        next.opts.onClick(next)
+        assertEqual(#rig.commands + #rig.hosted, 0, "nothing sent")
+        rig.together = { listening = true, locked = false, canControl = true, host = "Host-Realm" }
+        rig.paint(nil)
+        assertEqual(next.enabled, true, "unlocked after a repaint")
+        next.Click(next)
+        assertEqual(#rig.commands, 0, "not done here")
+        assertEqual(rig.hosted[1].action, "next", "asked of the host")
+    end)
+end)
+
+test("the bar seeks through the small player's path on release only", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local o = rig.seekBar.opts
+        o.onSeek(0.25)
+        o.onSeek(0.5)
+        assertEqual(#rig.commands, 0, "nothing while dragging")
+        o.onSeekRelease()
+        assertEqual(Names(rig.commands), "Seek", "one seek")
+        assertEqual(rig.commands[1].args[1], 100, "half of 200 seconds")
+        assertEqual(o.hoverText(0.5), "1:40", "hover time")
+    end)
+    With(nil, function(rig)
+        Ready(rig, { canSeek = false })
+        assertEqual(rig.seekBar.canSeek, false, "bar locked")
+        assertEqual(rig.seekBar.reason, "This source doesn't support seeking.", "reason")
+        rig.seekBar.opts.onSeek(0.5)
+        rig.seekBar.opts.onSeekRelease()
+        assertEqual(#rig.commands, 0, "a locked bar seeks nothing")
+    end)
+end)
+
+test("the volume button mutes and brings the level back; the slider sets the level on release", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local button = rig.byIcon["volume-2"]
+        assertEqual(button.tooltip, "Mute", "mute tooltip")
+        button:Click()
+        assertEqual(Names(rig.commands), "SetVolume", "sets the volume")
+        assertEqual(rig.commands[1].args[1], 0, "to zero")
+        rig.set({ volume = 0 })
+        assertEqual(button.Icon.icon, "volume-x", "muted icon")
+        assertEqual(button.tooltip, "Unmute", "unmute tooltip")
+        button:Click()
+        assertEqual(rig.commands[2].args[1], 40, "the kept level returns")
+        rig.set({ volume = 0.4 })
+        local o = rig.volumeBar.opts
+        o.onSeek(0.5)
+        assertEqual(#rig.commands, 2, "nothing while dragging")
+        o.onSeekRelease()
+        assertEqual(rig.commands[3].name, "SetVolume")
+        assertEqual(rig.commands[3].args[1], 50, "the dragged level")
+    end)
+end)
+
+test("the volume is never locked by Listen Along and never routed", function()
+    With({ together = { listening = true, locked = true, canControl = false, host = "H" } }, function(rig)
+        Ready(rig)
+        rig.byIcon["volume-2"]:Click()
+        assertEqual(Names(rig.commands), "SetVolume", "goes straight to the link")
+        assertEqual(#rig.hosted, 0, "not asked of the host")
+    end)
+end)
+
+test("without canVolume the whole right zone is absent; with it, present", function()
+    With(nil, function(rig)
+        Ready(rig, { canVolume = false })
+        assertEqual(rig.right.shown, false, "absent")
+        rig.set({ canVolume = true })
+        assertEqual(rig.right.shown, true, "present")
+        rig.set({ canVolume = false })
+        assertEqual(rig.right.shown, false, "absent again")
+    end)
+end)
+
+test("below 900 units the slider hides and the button stays", function()
+    With(nil, function(rig)
+        Ready(rig)
+        assertEqual(rig.volumeBar.shown, true, "slider at the default width")
+        rig.region.width = 800
+        rig.painters.layout[1]()
+        assertEqual(rig.volumeBar.shown, false, "slider hidden")
+        assertEqual(rig.right.shown, true, "zone stays")
+        assertEqual(rig.byIcon["volume-2"].shown, true, "button stays")
+        rig.region.width = 1000
+        rig.painters.layout[1]()
+        assertEqual(rig.volumeBar.shown, true, "slider back")
+    end)
+end)
+
+test("a position-only change touches only the bar and the two time labels", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local before = { shown = counts.shown, buttons = counts.buttons, textures = counts.textures }
+        local bars = rig.seekBar.progressCalls
+        local texts = counts.texts
+        rig.set({ position = 20 })
+        assertEqual(counts.shown, before.shown, "no frame shown or hidden")
+        assertEqual(counts.buttons, before.buttons, "no button touched")
+        assertEqual(counts.textures, before.textures, "no texture set")
+        assertEqual(rig.seekBar.progressCalls, bars + 1, "the bar moved")
+        assertEqual(counts.texts, texts + 1, "only the elapsed time changed")
+        local elapsed
+        for _, fs in ipairs(rig.texts()) do if fs.text == "0:20" then elapsed = fs end end
+        assertEqual(elapsed ~= nil, true, "elapsed label")
+        -- A change no label or button shows costs nothing.
+        local progressCalls = rig.seekBar.progressCalls
+        rig.set({ album = "x" })
+        assertEqual(rig.seekBar.progressCalls, progressCalls, "unrelated key: nothing")
+    end)
+end)
+
+test("the ticker exists only while the bar is shown and a song plays", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.state.Set(PLAYING)
+        rig.set({ playing = true })
+        assertEqual(#rig.tickers, 0, "none before the bar is shown")
+        rig.show()
+        assertEqual(#rig.tickers, 1, "created on show")
+        assertEqual(rig.tickers[1].seconds, 0.5, "twice a second")
+        rig.set({ playing = false })
+        assertEqual(rig.tickers[1].cancelled, true, "cancelled on pause")
+        rig.set({ playing = true })
+        assertEqual(#rig.tickers, 2, "restarted on play")
+        rig.paint(nil)
+        assertEqual(#rig.tickers, 2, "a repaint does not start another")
+        rig.hide()
+        assertEqual(rig.tickers[2].cancelled, true, "cancelled on hide")
+    end)
+    With(nil, function(rig)
+        rig.build()
+        rig.state.Set(PLAYING) -- paused
+        rig.show()
+        assertEqual(#rig.tickers, 0, "shown while paused: none")
+    end)
+end)
+
+test("a tick moves the bar and makes a string only when the second changed", function()
+    With(nil, function(rig)
+        WowStub.SetTime(100)
+        rig.build()
+        rig.state.Set(PLAYING)
+        rig.state.Set({ playing = true, position = 10, positionAt = 100 })
+        rig.show()
+        rig.paint(nil)
+        local tick = rig.tickers[1].fn
+        local texts, bars, before = counts.texts, rig.seekBar.progressCalls, counts.buttons
+        WowStub.SetTime(100.5)
+        tick()
+        assertEqual(counts.texts, texts, "same second: no string")
+        assertEqual(rig.seekBar.progressCalls, bars + 1, "but the bar moved")
+        WowStub.SetTime(101)
+        tick()
+        assertEqual(counts.texts, texts + 1, "a new second: one string")
+        assertEqual(counts.buttons, before, "buttons untouched")
+        rig.seekBar.opts.onSeek(0.5)
+        local dragTexts = counts.texts
+        WowStub.SetTime(102)
+        tick()
+        assertEqual(counts.texts, dragTexts, "the ticker leaves a dragged bar alone")
+    end)
+end)
+
+test("hiding the bar releases the ticker and the drags", function()
+    With(nil, function(rig)
+        Ready(rig, { playing = true })
+        rig.seekBar.opts.onSeek(0.3)
+        rig.hide()
+        rig.commands = {}
+        rig.seekBar.opts.onSeekRelease()
+        assertEqual(#rig.commands, 0, "a drag cancelled by the hide seeks nothing")
+        assertEqual(rig.tickers[#rig.tickers].cancelled, true, "ticker")
+    end)
+end)
+
+test("the theme painter tints the round play button and the placeholder", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.painters.theme[1](THEME)
+        local play
+        for _, f in ipairs(rig.frames) do if rawget(f, "roundColour") and rawget(f, "Icon") then play = f end end
+        assertEqual(play.roundColour.r, 2, "accent while enabled")
+        rig.set({ connected = false })
+        assertEqual(play.roundColour.r, 1, "muted while disabled")
+    end)
+end)
