@@ -14,6 +14,11 @@ such as a browser tab or another music player.
 
 **Not affiliated with Spotify or Blizzard Entertainment.**
 
+<p align="center">
+  <img src="screenshots/addon-player.png" alt="The player in game, showing the playing song and its controls" width="336">
+  <img src="screenshots/addon-lyrics.png" alt="The expanded player with lyrics that follow the song" width="334">
+</p>
+
 ## What you get
 
 - **A player in game** with the track title, artists, album, cover art, and a progress bar that
@@ -36,6 +41,11 @@ such as a browser tab or another music player.
 Lyrics, the queue, playlists, search, like and listen along need Spotify and one of the
 connections under [Spotify extras](#spotify-extras-optional). Everything else works with any
 music app.
+
+<p align="center">
+  <img src="screenshots/addon-playlists.png" alt="The Playlists tab, with recently played and your playlists" width="300">
+  <img src="screenshots/addon-search.png" alt="The Search tab, with songs and artists" width="300">
+</p>
 
 ## What you need
 
@@ -99,6 +109,10 @@ The Full Player is a second, larger window: your library on the left, a page in 
 on the right a panel with three views, Now playing, Queue and Lyrics. It is a separate addon
 that loads only when you open it, so it costs nothing until then.
 
+<p align="center">
+  <img src="screenshots/addon-full-player.png" alt="The Full Player: library on the left, an album page in the middle, the queue on the right" width="820">
+</p>
+
 Turn on **Install Full Player** on the companion's Settings page, then restart the game. Open it
 with the expand button on the player, with `/wowify full`, or with a key you choose in the
 game's key bindings. Turning the switch off removes it again.
@@ -107,6 +121,10 @@ game's key bindings. Turning the switch off removes it again.
 
 One player hosts and the others follow: every listener hears the host's song, at the same
 place, on their own Spotify. The host's music always leads.
+
+<p align="center">
+  <img src="screenshots/addon-listen-along.png" alt="The Listen Along window, with the people listening, the songs up next and a chat" width="380">
+</p>
 
 Open the Together tab or type `/wowify host`, then invite your group, your guild or one player.
 They get a line in their chat window, visible only to them, with a link to click. Nothing is
