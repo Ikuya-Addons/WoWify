@@ -118,9 +118,9 @@ Go:
   player's Spotify login stays inside Spotify's page: it is never given to the extension, the
   companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
   message bodies.
-- Write locations are exactly: the game's `Interface\AddOns\WoWify` (and, only while the player
-  has installed it from the Updates page, `Interface\AddOns\WoWify_FullPlayer`, which Remove
-  undoes), `%APPDATA%\WoWify`, the
+- Write locations are exactly: the game's `Interface\AddOns\WoWify` (and `Interface\AddOns\WoWify_FullPlayer`, which the companion writes only on the player's click
+  on the Full Player row of the Updates page, Update all, or that row's own switch, whoever put
+  the folder there, and which Remove deletes), `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
   during an update the companion's own exe and a `.old` copy beside it. When the user installs
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
