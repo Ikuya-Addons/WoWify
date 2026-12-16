@@ -110,12 +110,17 @@ end
 
 -- Opens the window, loading the addon on first use. Returns true, or false
 -- and a reason. A failure prints one line and leaves the small player alone.
+local declined = false
 function FullPlayer.Open(instant)
     local ok, reason = EnsureLoaded()
     if ok and not impl then
-        -- Loaded, but it never registered: it declined (a version mismatch) and has
-        -- already said why, so this does not add a second line.
-        return false
+        -- Loaded, but it never registered: it declined (a version mismatch) and said why
+        -- itself, once. Only a later attempt gets this addon's own line.
+        if not declined then
+            declined = true
+            return false
+        end
+        ok = false
     end
     if not ok then
         PrintLoadFailed(reason)

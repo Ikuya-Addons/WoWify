@@ -183,9 +183,12 @@ test("Open returns false when the addon loads but never registers", function()
     local lines, restorePrint = CapturePrint()
 
     assertEqual(ns.FullPlayer.Open(), false, "open result")
-
     restorePrint()
     assertEqual(#lines, 0, "no second line: the addon that declined already said why")
+    lines, restorePrint = CapturePrint()
+    assertEqual(ns.FullPlayer.Open(), false, "asked again")
+    restorePrint()
+    assertEqual(#lines > 0, true, "a later attempt is answered")
     restore()
 end)
 
