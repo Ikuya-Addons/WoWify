@@ -25,4 +25,5 @@ UI\Tiles.lua
 UI\Pages\Library.lua
 UI\Pages\List.lua
 UI\Pages\Search.lua
+UI\BottomBar.lua
 Core.lua

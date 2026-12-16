@@ -318,7 +318,13 @@ local function OnLastVisible(position, data)
     local box = list and list.ScrollBox
     local height = box and box:GetHeight() or 0
     if type(height) == "number" and height >= ROW_HEIGHT and Library.SetViewRows then
-        Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
+        local rows = math.ceil(height / ROW_HEIGHT)
+        -- Shared with the open list's page: the larger of the two is what the model hears.
+        if ns.Page and ns.Page.ReportViewRows then
+            ns.Page.ReportViewRows("sidebar", rows)
+        else
+            Library.SetViewRows(rows)
+        end
     end
     local view = Library.IndexView(state)
     local row = Sidebar.IndexRowAt(data, position, #view.rows)
