@@ -973,6 +973,11 @@ local ICON_BUTTON_FEEDBACK_LEVEL = 5 -- above the native skin child
 local ICON_BUTTON_HOVER_ALPHA = 0.14 -- tint strength, of the icon colour
 local ICON_BUTTON_PRESSED_ALPHA = 0.26
 local ICON_BUTTON_PRESSED_OFFSET = 1
+-- The native square button's picture is drawn smaller than its file: the frame
+-- line sits this far in from each edge, as a share of the button's side
+-- (measured on the 32-unit art). The hover tint fills the inside of that
+-- frame, so it lines up with the outline at every button size.
+local ICON_BUTTON_NATIVE_INSET = { left = 5 / 32, right = 6 / 32, top = 6 / 32, bottom = 6 / 32 }
 
 -- CreateIconButton(parent, opts) -- opts:
 --   size           pixel width/height (default 26; the "main"
@@ -1182,6 +1187,17 @@ function Widgets.CreateIconButton(parent, opts)
         button.FlatBorderBottom:SetShown(not isNative)
         button.FlatBorderLeft:SetShown(not isNative)
         button.FlatBorderRight:SetShown(not isNative)
+
+        button.Tint:ClearAllPoints()
+        if isNative then
+            local side = button:GetWidth()
+            local inset = ICON_BUTTON_NATIVE_INSET
+            button.Tint:SetPoint("TOPLEFT", button.Feedback, "TOPLEFT", side * inset.left, -side * inset.top)
+            button.Tint:SetPoint("BOTTOMRIGHT", button.Feedback, "BOTTOMRIGHT",
+                -side * inset.right, side * inset.bottom)
+        else
+            button.Tint:SetAllPoints(button.Feedback)
+        end
 
         if not isNative then
             PaintGradient(button.FlatBg, theme.buttonBg)
