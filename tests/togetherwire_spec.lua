@@ -18,7 +18,8 @@ end
 
 local ID = "4uLU6hMCjMI75M1A2tKUQC"
 local SAVED_GLOBALS = { "C_ChatInfo", "C_FriendList", "UnitName", "GetNormalizedRealmName", "GetRealmName",
-    "GetServerTime", "IsInGroup", "IsInGuild", "Enum", "print", "UIParent", "C_Timer" }
+    "GetServerTime", "IsInGroup", "IsInGuild", "Enum", "print", "UIParent", "C_Timer", "IsInRaid",
+    "ChatFrame_AddMessageEventFilter", "ChatFrameUtil", "SetItemRef", "EventRegistry", "issecretvalue" }
 
 local env, printed
 local originals = {}
@@ -35,7 +36,10 @@ local function Load(opts)
         originals.CreateFrame = _G.CreateFrame
     end
     env = { frames = {}, sent = {}, prefixes = {}, cmds = {}, tickers = 0, cancelled = 0, ignored = {}, result = 0,
-        group = true, instanceGroup = false, guild = true, refreshes = 0 }
+        group = true, instanceGroup = false, guild = true, refreshes = 0, chat = {}, filters = {}, raid = false }
+    _G.IsInRaid = function() return env.raid end
+    _G.ChatFrameUtil, _G.SetItemRef, _G.EventRegistry, _G.issecretvalue = nil, nil, nil, nil
+    _G.ChatFrame_AddMessageEventFilter = function(event, fn) env.filters[event] = fn end
     printed = {}
     _G.print = function(s) printed[#printed + 1] = s end
     _G.UnitName = function() return "Me" end
@@ -59,6 +63,11 @@ local function Load(opts)
             return env.result
         end,
     }
+    if not opts.noChat then
+        _G.C_ChatInfo.SendChatMessage = function(text, chatType, _, target)
+            env.chat[#env.chat + 1] = { text = text, chatType = chatType, target = target }
+        end
+    end
     _G.C_FriendList = { IsIgnored = function(name) return env.ignored[name] == true end }
     local realTimer = originals.C_Timer
     _G.CreateFrame = function(...)
@@ -375,7 +384,7 @@ test("wire: slash commands drive the session and answer through ns.L", function(
     W.HandleSlash("invite", "")
     assertEqual(printed[2], "[WoWify] Usage: /wowify invite group|guild|<name>")
     W.HandleSlash("invite", "Ann")
-    assertEqual(printed[3], "[WoWify] Invited Ann-Realm.")
+    assertEqual(printed[3], "[WoWify] Invited Ann.")
     env.group = false
     W.HandleSlash("invite", "group")
     assertEqual(printed[4], "[WoWify] You are not in a group.")
@@ -531,6 +540,114 @@ test("wire: a saved session of another character is not resumed", function()
         host = "Host-Realm", time = 1700000100 } } })
     W.Start()
     assertEqual(W.Session():View().role, "none")
+    W.Stop()
+    Cleanup()
+end)
+
+-- The game delivering a line of chat to the frame Start made.
+local function DeliverChat(event, text, sender)
+    for _, f in ipairs(env.frames) do
+        if f.events and f.events[event] then f.scripts.OnEvent(f, event, text, sender) end
+    end
+end
+
+test("wire: an invite also goes out as one chat line, to the name as typed", function()
+    local _, W = Load()
+    W.Start()
+    W.Session():Host()
+    local sid = W.Session().sid
+    assertEqual(select(2, W.DoInvite("player", "  Gero Hoofman-PvP ")), "Invited Gero Hoofman-PvP.")
+    assertEqual(#env.chat, 1)
+    assertEqual(env.chat[1].chatType, "WHISPER")
+    assertEqual(env.chat[1].target, "Gero Hoofman-PvP")
+    assertEqual(W.ParseInviteChat(env.chat[1].text), sid, "the line carries the session")
+    assertEqual(env.sent[#env.sent].target, "Gero Hoofman-PvP", "the addon message goes to the same name")
+    W.DoInvite("player", "Gero Hoofman-PvP")
+    assertEqual(#env.chat, 1, "clicking again at once does not repeat the line")
+    Step(11)
+    W.DoInvite("player", "Gero Hoofman-PvP")
+    assertEqual(#env.chat, 2)
+    W.DoInvite("group")
+    assertEqual(env.chat[3].chatType, "PARTY")
+    assertEqual(env.chat[3].target, nil)
+    env.raid = true
+    Step(11)
+    W.DoInvite("group")
+    assertEqual(env.chat[4].chatType, "RAID")
+    W.DoInvite("guild")
+    assertEqual(env.chat[5].chatType, "GUILD")
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: a chat line with the mark is the invite, and its link joins", function()
+    local _, W = Load()
+    W.Start()
+    local text = W.InviteChatText("sid12345")
+    DeliverChat("CHAT_MSG_PARTY", "just talking", "Gero Hoofman-PvP")
+    assertEqual(W.Session():View().invite, nil, "ordinary chat is nothing")
+    DeliverChat("CHAT_MSG_WHISPER", text, "Gero Hoofman-PvP")
+    local invite = W.Session():View().invite
+    assertTrue(invite ~= nil, "the invite is waiting")
+    assertEqual(invite.host, "Gero Hoofman-PvP")
+
+    local filter = env.filters.CHAT_MSG_WHISPER
+    assertTrue(filter ~= nil, "the whisper filter is set")
+    local drop, shown, author, extra = filter(nil, "CHAT_MSG_WHISPER", text, "Gero Hoofman-PvP", "x")
+    assertEqual(drop, false)
+    assertEqual(shown, "Gero Hoofman-PvP invited you to listen together on WoWify! "
+        .. "|cff71d5ff|Haddon:WoWify:join:sid12345|h[Click here]|h|r to join.")
+    assertEqual(author, "Gero Hoofman-PvP")
+    assertEqual(extra, "x", "the rest of the line passes through")
+    assertEqual(filter(nil, "CHAT_MSG_WHISPER", "hello", "Gero Hoofman-PvP"), false)
+    assertEqual(select("#", filter(nil, "CHAT_MSG_WHISPER", "hello", "Gero Hoofman-PvP")), 1, "untouched")
+
+    assertEqual(W.ParseInviteLink("addon:WoWify:join:sid12345"), "sid12345")
+    assertEqual(W.ParseInviteLink("item:1234"), nil)
+    assertEqual(W.JoinFromLink("nosuchsid"), false)
+    assertEqual(W.JoinFromLink("sid12345"), true)
+    assertEqual(W.Session():View().role, "listener")
+    local join = env.sent[#env.sent]
+    assertEqual(join.chatType, "WHISPER")
+    assertEqual(join.target, "Gero Hoofman-PvP", "the join goes to the name the game gave")
+    assertEqual(join.text, Raw("join", "sid12345", "0"))
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: the link still joins after the invite window timed out", function()
+    local _, W = Load()
+    W.Start()
+    DeliverChat("CHAT_MSG_GUILD", W.InviteChatText("sid12345"), "Host Name-PvP")
+    Step(600)
+    W.Session():Tick()
+    assertEqual(W.Session():View().invite, nil, "the window is gone")
+    assertEqual(W.JoinFromLink("sid12345"), true)
+    assertEqual(W.Session():View().host, "Host Name-PvP")
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: a chat line the addon may not read is left alone", function()
+    local _, W = Load()
+    W.Start()
+    _G.issecretvalue = function() return true end
+    DeliverChat("CHAT_MSG_PARTY", W.InviteChatText("sid12345"), "Host Name-PvP")
+    assertEqual(W.Session():View().invite, nil)
+    assertEqual(env.filters.CHAT_MSG_PARTY(nil, "CHAT_MSG_PARTY", "x", "y"), false)
+    W.Stop()
+    Cleanup()
+end)
+
+test("wire: an invite the game refused both ways is not called sent", function()
+    local _, W = Load({ noChat = true })
+    W.Start()
+    W.Session():Host()
+    env.result = 11
+    _G.Enum.SendAddonMessageResult.AddOnMessageLockdown = 11
+    local ok, text = W.DoInvite("group")
+    assertEqual(ok, false)
+    assertEqual(text, "The game did not send the invite (RAID AddOnMessageLockdown).")
     W.Stop()
     Cleanup()
 end)

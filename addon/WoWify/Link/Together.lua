@@ -1324,6 +1324,16 @@ Public("OnMessage", function(self, prefix, text, chatType, sender)
     Receive(self, prefix, text, chatType, sender)
 end)
 
+-- An invite that came as a line of ordinary chat (the wire puts the session id in
+-- it): the same invite as the addon message, by whoever the game says wrote the line.
+Public("OnChatInvite", function(self, sid, sender, chatType)
+    sid = ValidId(sid)
+    if sid == "" or type(sender) ~= "string" or sender == "" then return false, "invalid" end
+    if Same(sender, self.deps.me()) then return false, "invalid" end
+    OnInvite(self, { "", "" }, sender, chatType, sid)
+    return true
+end)
+
 Public("Tick", function(self)
     ExpirePending(self)
     if self.role == "host" then
@@ -1341,7 +1351,7 @@ function Session:View()
     local v = { role = role, people = {}, queue = {}, chat = {}, waiting = self.waiting, endReason = self.endReason }
     v.host = role == "host" and MyName(self) or self.host
     if self.pending and not PendingExpired(self) then
-        v.invite = { host = self.pending.host, note = self.pending.note }
+        v.invite = { host = self.pending.host, note = self.pending.note, sid = self.pending.sid }
     end
     v.canControl = MayControl(self)
     v.controlOn = (role == "host" or role == "listener") and self.control or false

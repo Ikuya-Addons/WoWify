@@ -213,6 +213,12 @@ L.WOWIFY_TOGETHER_NOT_IN_GUILD = "You are not in a guild."
 L.WOWIFY_TOGETHER_INVITED_GROUP = "Invited your group."
 L.WOWIFY_TOGETHER_INVITED_GUILD = "Invited your guild."
 L.WOWIFY_TOGETHER_INVITED_PLAYER = "Invited %s."
+L.WOWIFY_TOGETHER_INVITE_REFUSED = "The game did not send the invite (%s)."
+-- The chat line the host sends (%s is the mark the addon reads), and what a
+-- player with the addon sees in its place (who, then the link).
+L.WOWIFY_TOGETHER_CHAT_INVITE = "Listen along with me on WoWify! You need the WoWify addon to join. %s"
+L.WOWIFY_TOGETHER_CHAT_INVITE_SHOWN = "%s invited you to listen together on WoWify! %s to join."
+L.WOWIFY_TOGETHER_CHAT_INVITE_LINK = "[Click here]"
 L.WOWIFY_TOGETHER_CONTROL_ON = "Listeners can now control the music."
 L.WOWIFY_TOGETHER_CONTROL_OFF = "Listeners can no longer control the music."
 L.WOWIFY_TOGETHER_STATUS_IDLE = "You are not in a listen along."
