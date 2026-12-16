@@ -146,10 +146,6 @@ local seekDrag, volumeDrag
 local ticker
 local visible = false
 local sliderRoom = true -- whether the bar is wide enough for the slider
--- The level a mute kept, for this window only. The small player keeps its own (a local
--- of its file, not published), so a mute made there is not known here and an unmute
--- here then falls back to the same default its own rule gives (Player.NextMute).
-local muteMemory
 local colours, colourTheme
 local shown = {} -- the model last painted
 local scratch = {} -- reused for each new model
@@ -224,7 +220,7 @@ end
 -- The volume is the listener's own loudness: not routed (Listen Along never locks it),
 -- as the small player sets it. Any way in but the mute click drops what a mute kept.
 local function SetVolumePercent(percent, keepMute)
-    if not keepMute then muteMemory = nil end
+    if not keepMute then Api().Player.SetMuteMemory(nil) end
     local controls = Api().Link and Api().Link.Controls
     if controls then controls.SetVolume(percent) end
 end
@@ -233,8 +229,10 @@ local function ToggleMute()
     local entry = shown.volume
     if not entry or entry.enabled ~= true then return end
     local percent = math.floor((Api().State.Get().volume or 0) * 100 + 0.5)
-    local target, keep = Api().Player.NextMute(percent, muteMemory)
-    muteMemory = keep
+    -- The level a mute kept is the small player's: one memory for both mute buttons.
+    local player = Api().Player
+    local target, keep = player.NextMute(percent, player.GetMuteMemory())
+    player.SetMuteMemory(keep)
     SetVolumePercent(target, true)
 end
 
@@ -449,7 +447,6 @@ function BottomBar.Build(regions)
     shown, scratch = {}, {}
     shownTitle, shownArtist, shownCover = nil, nil, nil
     shownElapsed, shownTotal = NEVER, NEVER
-    muteMemory = nil
     visible = false
     seekDrag = Api().Player.NewSeekDrag()
     volumeDrag = nil

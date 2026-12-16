@@ -81,6 +81,7 @@ local function Rig(opts)
         Skin = {
             Font = function(fs) fs.hasFont = true; return true end,
             ApplyRound = function(frame, c) frame.roundColour = c end,
+            ApplyCircle = function(frame, c) frame.roundColour = c end,
             SetIcon = function() return true end,
             Colours = function()
                 local function C(r) return { r = r, g = 0, b = 0, a = 1 } end

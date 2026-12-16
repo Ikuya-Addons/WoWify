@@ -224,7 +224,7 @@ end
 local function PaintPlayButton()
     if not (play and colours) then return end
     local blocked = BlockedReason() ~= nil
-    ns.Skin.ApplyRound(play, blocked and colours.raised or colours.accent)
+    ns.Skin.ApplyCircle(play, blocked and colours.raised or colours.accent)
     local icon = blocked and colours.muted or colours.base
     playIcon:SetVertexColor(icon.r, icon.g, icon.b, icon.a)
     if play.blocked ~= blocked and GameTooltip and GameTooltip:GetOwner() == play then ShowPlayTip(play) end

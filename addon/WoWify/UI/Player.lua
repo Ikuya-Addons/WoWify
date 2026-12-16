@@ -613,6 +613,16 @@ function Player.NudgeVolume(delta)
     return true
 end
 
+-- The level a mute kept, shared with any other view that has a mute button, so a
+-- mute made in one is undone to the same level in the other.
+function Player.GetMuteMemory()
+    return muteMemory
+end
+
+function Player.SetMuteMemory(percent)
+    muteMemory = percent
+end
+
 -- The volume label's click: mute, or bring the kept level back.
 local function ToggleMute()
     if not VolumeAvailable() then return end

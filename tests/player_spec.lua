@@ -1033,3 +1033,12 @@ test("Control refuses a name the link does not know the way the dispatcher does"
     local Locked = ControlRig(LOCKED, true)
     assertEqual(pcall(Locked.Control, "Bogus"), true, "while listening it is simply blocked")
 end)
+
+test("the level a mute kept is one value that another view can read and set", function()
+    local Player = ControlRig(nil, true)
+    assertEqual(Player.GetMuteMemory(), nil, "nothing kept at first")
+    Player.SetMuteMemory(70)
+    assertEqual(Player.GetMuteMemory(), 70, "kept")
+    Player.SetMuteMemory(nil)
+    assertEqual(Player.GetMuteMemory(), nil, "dropped")
+end)
