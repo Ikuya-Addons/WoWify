@@ -59,4 +59,10 @@ L.FULLPLAYER_COL_NUMBER = "#"
 L.FULLPLAYER_COL_TITLE = "Title"
 L.FULLPLAYER_COL_LENGTH = "Length"
 
+
+-- UI/Notice.lua.
+L.FULLPLAYER_NOTICE_SLOTS = "WoWify's link is running low for this game session. Restarting the game frees it."
+L.FULLPLAYER_NOTICE_COVERS = "Cover pictures are running low. Type /reload to free them."
+L.FULLPLAYER_NOTICE_DISMISS = "Dismiss"
+
 ns.L = L
