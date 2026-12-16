@@ -97,6 +97,12 @@ local function Generator(_owner, rootDescription)
         function() return ns.Player.IsLocked() end,
         function() ns.Player.Lock(not ns.Player.IsLocked()) end))
 
+    if ns.FullPlayer and ns.FullPlayer.IsAvailable() then
+        rootDescription:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_QUICKMENU_OPEN_FULLPLAYER, function()
+            ns.FullPlayer.Open()
+        end))
+    end
+
     rootDescription:Insert(MenuUtil.CreateButton(ns.L.WOWIFY_QUICKMENU_HIDE, function()
         ns.Player.Hide()
     end))

@@ -665,6 +665,8 @@ function Player.Init()
     BINDING_HEADER_WOWIFY = ns.L.WOWIFY_BINDING_HEADER
     BINDING_NAME_WOWIFY_VOLUME_UP = ns.L.WOWIFY_BINDING_VOLUME_UP
     BINDING_NAME_WOWIFY_VOLUME_DOWN = ns.L.WOWIFY_BINDING_VOLUME_DOWN
+    -- The binding itself lives in the Full Player addon's own Bindings.xml.
+    BINDING_NAME_WOWIFY_FULLPLAYER_TOGGLE = ns.L.WOWIFY_BINDING_FULLPLAYER_TOGGLE
 
     -- Bindings.xml cannot reach `ns` (its scripts run in the global environment),
     -- so each binding triggers a named callback on the game's EventRegistry and
@@ -677,6 +679,8 @@ function Player.Init()
             function() Player.NudgeVolume(1) end, Player)
         pcall(EventRegistry.RegisterCallback, EventRegistry, "WoWify.VolumeDown",
             function() Player.NudgeVolume(-1) end, Player)
+        pcall(EventRegistry.RegisterCallback, EventRegistry, "WoWify.FullPlayerToggle",
+            function() if ns.FullPlayer then ns.FullPlayer.Toggle() end end, Player)
     end
 end
 
@@ -1536,6 +1540,18 @@ local function EnsureBuilt()
     panel:SetClampedToScreen(true)
 
     header = ns.Widgets.CreateHeader(panel, ns.L.WOWIFY_UI_NOW_PLAYING)
+    -- Drawn only when the optional Full Player addon is installed and loadable.
+    if ns.FullPlayer and ns.FullPlayer.IsAvailable() then
+        header:SetRightButton(ns.Widgets.CreateIconButton(header, {
+            size = 24,
+            -- The texture file arrives with the Full Player's art; until then the
+            -- button works and its tooltip names it.
+            icon = { texture = "Interface\\AddOns\\WoWify\\media\\expand" },
+            tooltip = ns.L.WOWIFY_FULLPLAYER_OPEN,
+            tooltipAnchor = "ANCHOR_LEFT",
+            onClick = function() ns.FullPlayer.Open() end,
+        }))
+    end
     -- The header drags the panel in the standard and expanded layouts; the
     -- compact bar drags via panel's own OnDragStop further down. Both have to
     -- persist the result, or the next RestorePosition -- scale change, login,

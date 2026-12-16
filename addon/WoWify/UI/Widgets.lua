@@ -842,6 +842,10 @@ function Widgets.CreateHeader(panel, titleText)
         onClick = function() panel:Hide() end,
     })
 
+    -- An optional second control left of the close button (the small
+    -- player's "open the Full Player" button); the right bar ends at it.
+    local rightButton
+
     local function ApplyStyle(theme)
         header:SetHeight(HeaderBandHeight(theme))
 
@@ -882,6 +886,10 @@ function Widgets.CreateHeader(panel, titleText)
         -- stays flush with the header's own new right edge.
         header.CloseButton:ClearAllPoints()
         header.CloseButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -theme.panelInset, -theme.panelInset)
+        if rightButton then
+            rightButton:ClearAllPoints()
+            rightButton:SetPoint("RIGHT", header.CloseButton, "LEFT", -theme.spacing, 0)
+        end
 
         if visible then
             PaintColor(header.LeftBar, theme.headerBorder)
@@ -910,11 +918,20 @@ function Widgets.CreateHeader(panel, titleText)
 
             header.RightBar:ClearAllPoints()
             header.RightBar:SetPoint("LEFT", header.Plate, "RIGHT", theme.spacing, 0)
-            header.RightBar:SetPoint("RIGHT", header.CloseButton, "LEFT", -theme.spacing, 0)
+            header.RightBar:SetPoint("RIGHT", rightButton or header.CloseButton, "LEFT", -theme.spacing, 0)
         end
     end
 
     AttachThemeAutoRestyle(header, ApplyStyle)
+
+    -- header:SetRightButton(button) -- puts `button` (a child of the header)
+    -- left of the close button and ends the right bar at it.
+    function header:SetRightButton(button)
+        rightButton = button
+        if header:IsVisible() then
+            ApplyStyle(ns.Themes.Current())
+        end
+    end
 
     return header
 end

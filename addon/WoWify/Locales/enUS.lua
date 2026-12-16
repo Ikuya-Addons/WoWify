@@ -72,6 +72,7 @@ L.WOWIFY_QUEUE_UNCHANGED = "Spotify did not change the queue"
 L.WOWIFY_BINDING_HEADER = "WoWify"
 L.WOWIFY_BINDING_VOLUME_UP = "Volume up"
 L.WOWIFY_BINDING_VOLUME_DOWN = "Volume down"
+L.WOWIFY_BINDING_FULLPLAYER_TOGGLE = "Open or close the Full Player"
 
 -- UI/Tabs.lua / UI/Player.lua's expanded-layout tab specs. Order matches the
 -- tab strip (Lyrics, Playlists, Search, Queue, Together).
@@ -128,6 +129,11 @@ L.WOWIFY_CMD_DEMO_STOPPED = "WoWify demo stopped."
 L.WOWIFY_CMD_LAYOUT_USAGE = "Usage: /wowify layout compact|standard|expanded"
 L.WOWIFY_CMD_LOCKED = "WoWify player locked."
 L.WOWIFY_CMD_UNLOCKED = "WoWify player unlocked."
+
+-- FullPlayerBridge.lua: the optional Full Player addon.
+L.WOWIFY_FULLPLAYER_OPEN = "Open the Full Player"
+L.WOWIFY_FULLPLAYER_LOAD_FAILED = "WoWify: the Full Player could not be loaded (%s)." -- %s = the reason
+L.WOWIFY_FULLPLAYER_LOAD_FAILED_NOREASON = "WoWify: the Full Player could not be loaded."
 
 -- Settings.lua / UI/QuickMenu.lua / Minimap.lua (chrome -- quick
 -- menu, minimap/compartment entry, Blizzard settings panel).
@@ -427,6 +433,7 @@ L.WOWIFY_QUICKMENU_THEME_MINIMAL = "Minimal Theme"
 L.WOWIFY_QUICKMENU_LOCK = "Lock Position"
 L.WOWIFY_QUICKMENU_HIDE = "Hide Player"
 L.WOWIFY_QUICKMENU_OPEN_SETTINGS = "Open Settings"
+L.WOWIFY_QUICKMENU_OPEN_FULLPLAYER = "Open Full Player"
 L.WOWIFY_QUICKMENU_UNAVAILABLE = "WoWify: the quick menu isn't available on this client."
 
 -- Link/Session.lua and /wowify debug. The nonce is 8 hex digits (a %s).
