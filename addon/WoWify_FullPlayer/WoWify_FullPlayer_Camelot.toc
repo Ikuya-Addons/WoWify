@@ -16,4 +16,6 @@ Logic\Layout.lua
 Logic\Transition.lua
 Logic\Rows.lua
 Logic\Pages.lua
+UI\Skin.lua
+UI\Window.lua
 Core.lua
