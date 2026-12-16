@@ -311,7 +311,7 @@ local function HideSong(button)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
-local function RenderRow(button, data)
+local function RenderRowBody(button, data)
     button.tooltipText = nil
     ns.Skin.QuietRow(button)
     local c = Colours()
@@ -374,6 +374,18 @@ local function RenderRow(button, data)
     button.FSLength:SetText(type(duration) == "number" and duration > 0 and Api().Player.FormatTime(duration) or "")
     SetColour(button.FSLength, c.muted)
     button.FSLength:Show()
+end
+
+-- Times one bind while Logic/Timing.lua is on; the body is RenderRowBody.
+local function RenderRow(button, data)
+    local timing = ns.Timing
+    if timing and timing.IsOn() then
+        local from = timing.Now()
+        RenderRowBody(button, data)
+        timing.Bind("search", timing.Now() - from)
+        return
+    end
+    RenderRowBody(button, data)
 end
 
 local function OnRowClick(data, _, button)
@@ -535,6 +547,7 @@ function Search.Paint(changed, state, _, status, source)
         shownTitle = text
         title:SetText(text)
     end
+    if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("header") end
     local count = state and state.searchNotice
     if count and count ~= seenNotice then
         if count > seenNotice then ShowNotice(Api().L.WOWIFY_SEARCH_FAILED) end
@@ -556,6 +569,10 @@ function Search.Paint(changed, state, _, status, source)
         model = EMPTY
     end
     list:Refresh(true)
+    if model ~= EMPTY and ns.Timing and ns.Timing.IsOn() then
+        ns.Timing.Flag("rows", #model)
+        ns.Timing.Mark("rows")
+    end
 end
 
 ns.Page.Register("search", Search)

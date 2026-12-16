@@ -127,7 +127,7 @@ local function RenderStatus(button, data, c)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
-local function RenderRow(button, data)
+local function RenderRowBody(button, data)
     button.tooltipText = nil
     ns.Skin.QuietRow(button)
     if data.type ~= "tiles" then
@@ -137,6 +137,18 @@ local function RenderRow(button, data)
     end
     if button.FGStatus then button.FGStatus:Hide() end
     tiles:Render(button, data)
+end
+
+-- Times one bind while Logic/Timing.lua is on; the body is RenderRowBody.
+local function RenderRow(button, data)
+    local timing = ns.Timing
+    if timing and timing.IsOn() then
+        local from = timing.Now()
+        RenderRowBody(button, data)
+        timing.Bind("library", timing.Now() - from)
+        return
+    end
+    RenderRowBody(button, data)
 end
 
 local function OnRowClick(data, _, button)
@@ -256,6 +268,7 @@ function Library.Paint(changed, _, _, status, source)
         shownTitle = text
         title:SetText(text)
     end
+    if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("header") end
     local rebuild = changed == nil or changed.library ~= nil or changed.libraryRev ~= nil
         or changed.libraryFailed ~= nil or status ~= shownStatus
     if rebuild and status then
@@ -267,6 +280,10 @@ function Library.Paint(changed, _, _, status, source)
             model, loaded = EMPTY, 0
         end
         list:Refresh(true)
+        if status == "rows" and ns.Timing and ns.Timing.IsOn() then
+            ns.Timing.Flag("rows", #model)
+            ns.Timing.Mark("rows")
+        end
     end
 end
 

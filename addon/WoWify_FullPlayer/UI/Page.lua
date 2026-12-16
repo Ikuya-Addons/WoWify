@@ -373,6 +373,13 @@ function Page.Layout(newLayout)
     if shownPage then shownPage.Layout(newLayout) end
 end
 
+-- Timing (Logic/Timing.lua), called only while it is on: the first paint that can draw
+-- rows is the answer; rows held from the page cache say so.
+local function TimeStatus(status)
+    if status == "held" then ns.Timing.Flag("cached", true) end
+    if status == "rows" or status == "held" then ns.Timing.Mark("answer") end
+end
+
 -- Repaints what changed. `changed == nil` means everything.
 function Page.Paint(changed, snapshot)
     if not panel then return end
@@ -391,6 +398,7 @@ function Page.Paint(changed, snapshot)
         end
         active = true
         RememberAddress(address)
+        if ns.Timing and ns.Timing.IsOn() then ns.Timing.SetLabel(kind) end
     end
     if not page then
         PaintOverlay("loading", StateText("loading", nil, address, nil), nil)
@@ -399,8 +407,10 @@ function Page.Paint(changed, snapshot)
     local state = snapshot or Api().State.Get()
     local view = page.View(state, address)
     local status, source, problem = Page.Resolve(view)
+    if ns.Timing and ns.Timing.IsOn() then TimeStatus(status) end
     PaintOverlay(status, StateText(status, problem, address, page), page)
     page.Paint(changed, state, address, status, source)
+    if ns.Timing and ns.Timing.IsOn() and ns.Timing.Marked("art") then ns.Timing.End() end
 end
 
 ns.Window.OnBuild(Page.Build)

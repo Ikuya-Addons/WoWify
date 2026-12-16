@@ -491,3 +491,65 @@ test("one page registered under two kinds is built once and told each address", 
         assertEqual(search.themed, true)
     end)
 end)
+
+local function WithTiming(fn)
+    With(nil, function(rig)
+        assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/Logic/Timing.lua"))("WoWify_FullPlayer", rig.ns)
+        rig.ns.L.FULLPLAYER_TIMING_MS = "%.0f ms"
+        rig.ns.db = {}
+        rig.ns.Timing.SetOn(true)
+        local now = 0
+        rig.ns.Timing.SetClock(function() return now end)
+        fn(rig, rig.ns.Timing, function(ms) now = ms end)
+    end)
+end
+
+test("timing: the host marks the answer and names the page kind, and ends the record once a cover shows", function()
+    WithTiming(function(rig, Timing, setNow)
+        local page = rig.register("list")
+        rig.build()
+        rig.current = { kind = "list", item = 0 }
+        rig.view = { rows = {}, loading = true, failed = false }
+        Timing.Begin("page", nil)
+        rig.paint(nil)
+        assertEqual(Timing.Records()[1].label, "list", "named by the page shown")
+        assertEqual(Timing.Records()[1].steps.answer, nil, "no rows yet, no answer")
+        setNow(30)
+        rig.view = { rows = { { name = "a" } }, loading = false, failed = false }
+        local paint = page.Paint
+        page.Paint = function(...)
+            paint(...)
+            Timing.Mark("art")
+        end
+        rig.paint(nil)
+        assertEqual(Timing.Records()[1].steps.answer, 30, "the first paint that could draw rows")
+        assertEqual(Timing.Records()[1].steps.art, 30, "the page's mark")
+        setNow(50)
+        Timing.Mark("rows")
+        assertEqual(Timing.Records()[1].steps.rows, nil, "ended with the art: nothing more is stamped")
+    end)
+end)
+
+test("timing: rows held from the cache say so", function()
+    WithTiming(function(rig, Timing)
+        rig.register("list")
+        rig.build()
+        rig.current = { kind = "list", item = 0 }
+        rig.view = { rows = {}, loading = true, failed = false }
+        rig.held = { rows = { { name = "a" } } }
+        Timing.Begin("page", "list")
+        rig.paint(nil)
+        assertEqual(Timing.Records()[1].cached, true, "cached")
+        assertEqual(Timing.Records()[1].steps.answer, 0, "answered at once")
+    end)
+end)
+
+test("timing: off, the host records nothing", function()
+    WithTiming(function(rig, Timing)
+        Timing.SetOn(false)
+        rig.register("library")
+        rig.build()
+        rig.paint(nil)
+        assertEqual(#Timing.Records(), 0, "no records")
+    end)
+end)

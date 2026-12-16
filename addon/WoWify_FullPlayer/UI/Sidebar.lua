@@ -274,7 +274,7 @@ local function DrawCover(button, data, theme, c)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
-local function RenderRow(button, data)
+local function RenderRowBody(button, data)
     EnsureFields(button)
     ns.Skin.QuietRow(button)
     local c, theme = Colours()
@@ -322,6 +322,18 @@ local function RenderRow(button, data)
         button.tooltipText = browser.CutTooltip({ layout = "two", top = title, bottom = detail },
             StringWidth(name), StringWidth(sub), box)
     end
+end
+
+-- Times one bind while Logic/Timing.lua is on; the body is RenderRowBody.
+local function RenderRow(button, data)
+    local timing = ns.Timing
+    if timing and timing.IsOn() then
+        local from = timing.Now()
+        RenderRowBody(button, data)
+        timing.Bind("sidebar", timing.Now() - from)
+        return
+    end
+    RenderRowBody(button, data)
 end
 
 local function OpenRow(data)

@@ -275,8 +275,23 @@ local Build
 
 local EnsureFirstPage
 
+-- Timing (Logic/Timing.lua): the record of an open starts before the build, under the kind
+-- of page the window opens on.
+local function TimeOpen()
+    if ns.Timing and ns.Timing.IsOn() then
+        local address = ns.pages and ns.pages:Current()
+        ns.Timing.Begin("open", address and address.kind or "library")
+    end
+end
+
+local function TimeBuilt()
+    if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("built") end
+end
+
 function Actions.playOpen()
+    TimeOpen()
     Build()
+    TimeBuilt()
     StopRunning()
     -- Faded out before it is shown, so no frame is drawn whole before the fade-in.
     if groups then frame:SetAlpha(0) end
@@ -287,7 +302,9 @@ function Actions.playOpen()
 end
 
 function Actions.snapOpen()
+    TimeOpen()
     Build()
+    TimeBuilt()
     StopRunning()
     frame:Show()
     EnsureFirstPage()
@@ -324,6 +341,7 @@ function Window.Event(event)
     local new, action = ns.Transition.Next(state, event)
     state = new
     if action then Actions[action]() end
+    if new == "open" and ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("shown") end
     local isOpen = Window.IsOpen()
     if isOpen ~= wasOpen then
         Api().FullPlayer.NoteOpen(isOpen)
@@ -371,9 +389,14 @@ local function SayRefusal()
     end
 end
 
-local function Navigate(method, ...)
+local opening = false -- the first page of an open is part of the open's record
+
+local function Navigate(method, address, ...)
+    if not opening and ns.Timing and ns.Timing.IsOn() then
+        ns.Timing.Begin("page", address and address.kind or nil)
+    end
     local pages = ns.pages
-    local ok, reason = pages[method](pages, ...)
+    local ok, reason = pages[method](pages, address, ...)
     if frame and frame:IsShown() then
         Window.Changed(nil, Api().State.Get())
     end
@@ -388,7 +411,10 @@ function Window.Forward() return Navigate("Forward") end
 
 function EnsureFirstPage()
     if ns.nav:Current() == nil then
-        Window.Go({ kind = "library" })
+        opening = true
+        local ok, err = pcall(Window.Go, { kind = "library" })
+        opening = false
+        if not ok then error(err, 0) end
     end
 end
 
@@ -462,6 +488,7 @@ local function OnHidden()
     pcall(frame.UnregisterEvent, frame, "UI_SCALE_CHANGED")
     frame:StopMovingOrSizing()
     StopRunning()
+    if ns.Timing and ns.Timing.IsOn() then ns.Timing.End() end
     -- Hidden by the game (Escape) or by anything else: the state machine learns of it.
     if state ~= "closed" then Window.Event("hidden") end
 end

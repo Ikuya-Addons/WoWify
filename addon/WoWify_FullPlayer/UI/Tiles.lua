@@ -214,6 +214,7 @@ function Instance:DrawCover(tile, data, side, c)
     local drawn = isIcon and math.floor(side * 0.5) or side
     cover:SetSize(drawn, drawn)
     cover:SetTexture(path)
+    if not isIcon and ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("art") end
     if isIcon then
         cover:SetTexCoord(0, 1, 0, 1)
         local tint = self.iconTint and self.iconTint()

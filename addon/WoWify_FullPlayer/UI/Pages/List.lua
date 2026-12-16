@@ -346,7 +346,7 @@ local function AnchorStatus(button)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
-local function RenderRow(button, data)
+local function RenderRowBody(button, data)
     EnsureFields(button)
     ns.Skin.QuietRow(button)
     local c = Colours()
@@ -396,6 +396,18 @@ local function RenderRow(button, data)
     button.FLLength:Show()
 end
 
+-- Times one bind while Logic/Timing.lua is on; the body is RenderRowBody.
+local function RenderRow(button, data)
+    local timing = ns.Timing
+    if timing and timing.IsOn() then
+        local from = timing.Now()
+        RenderRowBody(button, data)
+        timing.Bind("list", timing.Now() - from)
+        return
+    end
+    RenderRowBody(button, data)
+end
+
 local function IsClickable(data)
     return type(data) == "table" and data.type == "track"
 end
@@ -434,6 +446,7 @@ local function DrawCover(header)
     local side = isIcon and math.floor(COVER * 0.5) or COVER
     cover:SetSize(side, side)
     cover:SetTexture(path)
+    if not isIcon and ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("art") end
     if isIcon then
         cover:SetTexCoord(0, 1, 0, 1)
         if iconTint then
@@ -471,6 +484,7 @@ local function PaintHeader()
         shownHeader.art, shownHeader.item, shownHeader.coverKind = header.art, header.artItem, header.kind
         DrawCover(header)
     end
+    if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("header") end
 end
 
 -- The band's gradient: the accent mixed into the panel colour at the top, the panel colour
@@ -692,6 +706,10 @@ function List.Paint(changed, state, _, status, view)
     end
     shownStatus = status
     list:Refresh(true)
+    if showRows and ns.Timing and ns.Timing.IsOn() then
+        ns.Timing.Flag("rows", #model)
+        ns.Timing.Mark("rows")
+    end
 end
 
 ns.Page.Register("list", List)
