@@ -383,7 +383,6 @@ end
 
 if ns.State and ns.State.Subscribe then
     ns.State.Subscribe("library", OnLibraryChanged)
-    ns.State.Subscribe("libraryFailed", OnLibraryChanged)
 end
 
 -- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's

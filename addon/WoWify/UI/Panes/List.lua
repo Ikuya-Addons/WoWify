@@ -242,24 +242,26 @@ local ROW_DIVIDER_UNITS = 1
 
 -- ns.Panes.List.ConfigureExtent(view, rowHeight, rowHeightFor) -> usesCalculator
 --
--- Sets how tall the view's rows are. The fixed `rowHeight` is always set (it is what a
--- view without a calculator uses, and the fallback for a row the calculator cannot size).
--- With `rowHeightFor(data) -> number` the view's per-element calculator asks for each row's
--- height from the row's data. UNVERIFIED: ScrollBoxListLinearViewMixin:
--- SetElementExtentCalculator(function(dataIndex, elementData) -> extent) on this client
--- (Blizzard's own ScrollBox view; not found in the generated documentation). It is
--- feature-tested and called under pcall: a client without it keeps the fixed height.
+-- Sets how tall the view's rows are, from exactly one source. With `rowHeightFor(data) ->
+-- number` the view's per-element calculator is asked for each row's height from the row's
+-- data (`rowHeight` is only the answer for a row it cannot size), and no fixed extent is set
+-- beside it. Without it, or on a view that has no calculator or refuses it, every row is the
+-- fixed `rowHeight`.
+-- Confirmed: SetElementExtentCalculator(function(dataIndex, elementData) -> extent) exists
+-- on the view CreateScrollBoxListLinearView makes on this client, and is called as written
+-- (seen in two addons that target it). UNVERIFIED: which of a fixed extent and a calculator
+-- the view obeys when both are set, which is why only one is ever set.
 function List.ConfigureExtent(view, rowHeight, rowHeightFor)
-    view:SetElementExtent(rowHeight)
-    if type(rowHeightFor) ~= "function" or type(view.SetElementExtentCalculator) ~= "function" then
-        return false
+    if type(rowHeightFor) == "function" and type(view.SetElementExtentCalculator) == "function" then
+        local ok = pcall(view.SetElementExtentCalculator, view, function(_, elementData)
+            local height = rowHeightFor(elementData and elementData.data)
+            if type(height) == "number" and height > 0 then return height end
+            return rowHeight
+        end)
+        if ok then return true end
     end
-    local ok = pcall(view.SetElementExtentCalculator, view, function(_, elementData)
-        local height = rowHeightFor(elementData and elementData.data)
-        if type(height) == "number" and height > 0 then return height end
-        return rowHeight
-    end)
-    return ok
+    view:SetElementExtent(rowHeight)
+    return false
 end
 
 -- Whether the cursor is over `frame`. UNVERIFIED: Frame:IsMouseOver() on
@@ -603,7 +605,13 @@ function List.Create(parent, opts)
         frame.ScrollBox:SetShown(not isEmpty)
         frame.ScrollBar:SetShown(not isEmpty)
 
-        if not isEmpty then
+        if isEmpty then
+            -- The ScrollBox is only hidden: a page that starts empty (loading) must not hand
+            -- its old offset to the rows that arrive under the same key.
+            if not keepScroll then
+                frame.ScrollBox:SetDataProvider(CreateDataProvider(), false)
+            end
+        else
             local provider = CreateDataProvider()
             for index = 1, count do
                 provider:Insert({ data = data[index], index = index })

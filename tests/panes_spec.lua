@@ -255,7 +255,7 @@ test("ConfigureExtent with rowHeightFor hands each row's data to it and uses its
     local view = FakeView(true)
     local seen
     assertEqual(List.ConfigureExtent(view, 20, function(data) seen = data; return data and data.h end), true)
-    assertEqual(view.extent, 20, "the fixed height stays as the fallback")
+    assertEqual(view.extent, nil, "the calculator is the only source: no fixed extent beside it")
     assertEqual(view.calculator(7, { data = { h = 44 }, index = 7 }), 44)
     assertEqual(seen.h, 44, "the calculator received the row data, not the element")
     assertEqual(view.calculator(1, { data = { h = "x" }, index = 1 }), 20, "an unusable height falls back")
@@ -267,6 +267,100 @@ test("ConfigureExtent on a view without a calculator keeps the fixed height", fu
     local view = FakeView(false)
     assertEqual(List.ConfigureExtent(view, 230, function() return 44 end), false)
     assertEqual(view.extent, 230)
+end)
+
+test("ConfigureExtent sets the fixed height when the view refuses the calculator", function()
+    local List = FreshList()
+    local view = FakeView(true)
+    function view:SetElementExtentCalculator() error("not accepted") end
+    assertEqual(List.ConfigureExtent(view, 230, function() return 44 end), false)
+    assertEqual(view.extent, 230)
+end)
+
+-- ============================================================================
+-- ns.Panes.List.Create: what Refresh does with the scroll position
+-- ============================================================================
+
+-- Fakes just enough of the client for Create: frames that accept any call, a ScrollBox that
+-- records its data provider and whether it was asked to keep the scroll offset.
+local function ListRig(getData, getViewKey)
+    local saved = {}
+    local names = { "CreateFrame", "CreateScrollBoxListLinearView", "ScrollUtil", "CreateDataProvider" }
+    for _, name in ipairs(names) do saved[name] = rawget(_G, name) end
+    local rig = { sets = {} }
+    local function Frame()
+        local f = { shown = true }
+        function f:SetShown(v) self.shown = v and true or false end
+        function f:IsVisible() return false end
+        return setmetatable(f, { __index = function(_, key)
+            if key == "Empty" or key == "Header" then return nil end
+            return function(self) return self end
+        end })
+    end
+    rawset(_G, "CreateFrame", function()
+        local f = Frame()
+        function f:SetDataProvider(provider, retain)
+            rig.sets[#rig.sets + 1] = { provider = provider, retain = retain }
+        end
+        return f
+    end)
+    rawset(_G, "CreateScrollBoxListLinearView", function()
+        return setmetatable({}, { __index = function() return function() end end })
+    end)
+    rawset(_G, "ScrollUtil", { InitScrollBoxListWithScrollBar = function() end })
+    rawset(_G, "CreateDataProvider", function()
+        local provider = { n = 0 }
+        function provider:Insert() self.n = self.n + 1 end
+        return provider
+    end)
+    local ns = { L = { WOWIFY_PANE_LIST_EMPTY_DEFAULT = "" } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))("WoWify", ns)
+    ns.Widgets = { CreateLabel = Frame, AttachThemeAutoRestyle = function() end, SetHairline = function() end }
+    ns.State = { Subscribe = function() return function() end end }
+    rig.frame = ns.Panes.List.Create(Frame(), { getData = getData, getViewKey = getViewKey })
+    function rig.restore()
+        for _, name in ipairs(names) do rawset(_G, name, saved[name]) end
+    end
+    return rig
+end
+
+test("a list that starts a new page empty does not keep the old page's scroll offset", function()
+    local key, rows = "A", { { id = 1 }, { id = 2 } }
+    local rig = ListRig(function() return rows end, function() return key end)
+    local ok, err = pcall(function()
+        rig.frame:Refresh(true)
+        assertEqual(#rig.sets, 1)
+        assertEqual(rig.sets[1].retain, false, "the first paint starts at the top")
+        rig.frame:Refresh(true)
+        assertEqual(rig.sets[2].retain, true, "the same page keeps its offset")
+        key, rows = "B", {}
+        rig.frame:Refresh(true)
+        local reset = rig.sets[#rig.sets]
+        assertEqual(#rig.sets, 3, "the empty first paint of a new page resets the scroll box")
+        assertEqual(reset.retain, false)
+        assertEqual(reset.provider.n, 0, "to an empty list: the old offset is gone")
+        rows = { { id = 3 } }
+        rig.frame:Refresh(true)
+        assertEqual(rig.sets[#rig.sets].retain, true, "the rows then arrive on the reset list")
+        assertEqual(rig.sets[#rig.sets].provider.n, 1)
+    end)
+    rig.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("a list that goes empty on the same page and returns keeps its scroll offset", function()
+    local rows = { { id = 1 } }
+    local rig = ListRig(function() return rows end, function() return "A" end)
+    local ok, err = pcall(function()
+        rig.frame:Refresh(true)
+        rows = {}
+        rig.frame:Refresh(true)
+        rows = { { id = 1 } }
+        rig.frame:Refresh(true)
+        assertEqual(rig.sets[#rig.sets].retain, true)
+    end)
+    rig.restore()
+    if not ok then error(err, 0) end
 end)
 
 -- ============================================================================
