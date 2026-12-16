@@ -153,11 +153,15 @@ Go:
   covers without the login. Nothing is asked of Spotify while the game is not linked, or
   while another mode than Spotify Dev App is picked.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
-  `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
-  `WoWify_FullPlayer-X.Y.Z.zip` (one top-level `WoWify_FullPlayer/` folder, same version),
+  `WoWify-A.B.C.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
+  `WoWify_FullPlayer-A.B.C.zip` (one top-level `WoWify_FullPlayer/` folder, same version), where
+  `A.B.C` is the addon version: the newest tag that changed anything under `addon/`
+  (`tools/addon-version.sh`; it equals `X.Y.Z` when the release itself changed `addon/`),
   `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
   (its Ed25519 signature; the companion installs nothing from a release without a valid one). The
-  release build sets `version.Version`, `update.Repo` and `update.SigningKey` with `-X`.
+  release build sets `version.Version`, `version.Addon`, `update.Repo` and `update.SigningKey`
+  with `-X`. A companion-only update leaves the installed addon alone, and the addon sites
+  (CurseForge, Wago, WoWInterface) are updated only by tags that changed `addon/`.
 
 ## Commands
 
