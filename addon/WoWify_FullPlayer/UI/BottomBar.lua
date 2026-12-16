@@ -44,6 +44,7 @@ local TIME_WIDTH = 44
 local ROW_HEIGHT = 16
 local BAR_HEIGHT = 6
 local PLAY_ICON = 20
+local GLYPH_MARGIN = 8 -- a control's glyph is this much smaller than its button: 20 and 24 units
 local SLIDER_WIDTH = 100
 local SLIDER_MIN_WINDOW = 900 -- below this the slider is hidden and the button stays
 local LEFT_SHARE, RIGHT_SHARE, LEFT_MIN = 0.3, 0.3, 180
@@ -253,6 +254,7 @@ local function IconButton(parent, name, size, tooltip, onClick, active, activeIc
     return ns.Skin.GlyphButton(parent, {
         icon = name,
         activeIcon = activeIcon,
+        iconSize = size - GLYPH_MARGIN,
         tooltip = tooltip,
         tooltipAnchor = "ANCHOR_TOP",
         size = size,
