@@ -62,12 +62,21 @@ local function Rig()
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer") }
     local rig = { tickers = {}, builders = {}, themes = {}, slots = 0, art = 0, asked = { slots = 0, art = 0 } }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
-    rawset(_G, "C_Timer", { NewTicker = function(seconds, fn)
-        local t = { seconds = seconds, fn = fn, cancelled = false }
-        function t:Cancel() self.cancelled = true end
-        rig.tickers[#rig.tickers + 1] = t
-        return t
-    end })
+    rig.timers = {}
+    rawset(_G, "C_Timer", {
+        NewTicker = function(seconds, fn)
+            local t = { seconds = seconds, fn = fn, cancelled = false }
+            function t:Cancel() self.cancelled = true end
+            rig.tickers[#rig.tickers + 1] = t
+            return t
+        end,
+        NewTimer = function(seconds, fn)
+            local t = { seconds = seconds, fn = fn, cancelled = false }
+            function t:Cancel() self.cancelled = true end
+            rig.timers[#rig.timers + 1] = t
+            return t
+        end,
+    })
     local ns = {
         L = setmetatable({
             FULLPLAYER_NOTICE_SLOTS = "slots low",
@@ -118,6 +127,16 @@ local function Rig()
         return n
     end
     function rig.strip() return rig.dismiss.parent end
+    -- Runs the newest timer that was not cancelled, as the client does when its time is up.
+    function rig.elapse()
+        local t = rig.timers[#rig.timers]
+        if t and not t.cancelled then t.cancelled = true; t.fn() end
+    end
+    function rig.liveTimers()
+        local n = 0
+        for _, t in ipairs(rig.timers) do if not t.cancelled then n = n + 1 end end
+        return n
+    end
     rig.restore = function()
         rawset(_G, "CreateFrame", saved.CreateFrame)
         rawset(_G, "C_Timer", saved.C_Timer)
@@ -255,5 +274,90 @@ test("a main addon without the budget calls says nothing and does not fail", fun
         rig.build()
         rig.window:Show()
         assertEqual(rig.ns.Notice.Current(), nil, "nothing")
+    end)
+end)
+
+test("a sentence shows for four seconds and then the strip is quiet", function()
+    With(function(rig)
+        rig.ns.Notice.Say("before the build") -- nothing built: no error
+        rig.build()
+        rig.window:Show()
+        rig.ns.Notice.Say("Not changed")
+        assertEqual(rig.strip():IsShown(), true, "shown")
+        assertEqual(rig.strip().children[2].text, "Not changed", "its text")
+        assertEqual(rig.timers[#rig.timers].seconds, 4, "four seconds")
+        assertEqual(rig.ns.Notice.Current(), nil, "a sentence is not a warning")
+        rig.elapse()
+        assertEqual(rig.strip():IsShown(), false, "hidden when the time is up")
+    end)
+end)
+
+test("a newer sentence replaces the one on show and restarts the time", function()
+    With(function(rig)
+        rig.build()
+        rig.window:Show()
+        rig.ns.Notice.Say("first")
+        rig.ns.Notice.Say("second")
+        assertEqual(rig.strip().children[2].text, "second", "the newest wins")
+        assertEqual(rig.timers[1].cancelled, true, "the first timer is cancelled")
+        assertEqual(rig.liveTimers(), 1, "one timer runs")
+        rig.elapse()
+        assertEqual(rig.strip():IsShown(), false, "gone after the second one's time")
+    end)
+end)
+
+test("a warning waiting behind a sentence shows after it", function()
+    With(function(rig)
+        rig.build()
+        rig.window:Show()
+        rig.ns.Notice.Say("a sentence")
+        rig.slots = 80
+        rig.tick()
+        assertEqual(rig.ns.Notice.Current(), nil, "the sentence holds the strip")
+        assertEqual(rig.strip().children[2].text, "a sentence", "still the sentence")
+        rig.elapse()
+        assertEqual(rig.ns.Notice.Current(), "slots", "then the warning")
+        assertEqual(rig.strip():IsShown(), true, "the strip stays")
+        assertEqual(rig.strip().children[2].text, "slots low", "with its text")
+    end)
+end)
+
+test("a warning on show is not lost when a sentence comes", function()
+    With(function(rig)
+        rig.build()
+        rig.slots = 80
+        rig.window:Show()
+        assertEqual(rig.ns.Notice.Current(), "slots", "on show")
+        rig.ns.Notice.Say("a sentence")
+        assertEqual(rig.ns.Notice.Current(), nil, "the sentence is on show")
+        rig.elapse()
+        assertEqual(rig.ns.Notice.Current(), "slots", "the warning shows again")
+        assertEqual(rig.strip().children[2].text, "slots low", "with its text")
+        rig.dismiss:Click()
+        assertEqual(rig.strip():IsShown(), false, "and can be dismissed")
+    end)
+end)
+
+test("the dismiss click hides a sentence at once and stops its timer", function()
+    With(function(rig)
+        rig.build()
+        rig.window:Show()
+        rig.ns.Notice.Say("a sentence")
+        rig.dismiss:Click()
+        assertEqual(rig.strip():IsShown(), false, "hidden")
+        assertEqual(rig.liveTimers(), 0, "no timer left")
+    end)
+end)
+
+test("hiding the window ends a sentence and cancels its timer", function()
+    With(function(rig)
+        rig.build()
+        rig.window:Show()
+        rig.ns.Notice.Say("a sentence")
+        rig.window:Hide()
+        assertEqual(rig.liveTimers(), 0, "no timer while hidden")
+        assertEqual(rig.strip():IsShown(), false, "strip hidden")
+        rig.window:Show()
+        assertEqual(rig.strip():IsShown(), false, "the sentence is not shown again")
     end)
 end)

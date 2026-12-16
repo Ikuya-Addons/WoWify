@@ -57,6 +57,10 @@ L.FULLPLAYER_PANEL_NO_ROOM = "Make the window wider to show this"
 L.FULLPLAYER_NOTHING_PLAYING = "Nothing playing"
 L.FULLPLAYER_PANEL_NEXT = "Next in queue"
 
+-- UI/Panel/Queue.lua.
+L.FULLPLAYER_PANEL_NOW_HEADING = "Now playing"
+L.FULLPLAYER_PANEL_NEXT_UP = "Next up"
+
 -- UI/Page.lua.
 L.FULLPLAYER_PAGE_LOADING = "Loading..."
 L.FULLPLAYER_PAGE_EMPTY_LIBRARY = "Your library is empty"

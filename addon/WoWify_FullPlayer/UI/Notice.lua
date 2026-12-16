@@ -14,13 +14,15 @@ local _, ns = ...
 -- Controller operation is a recorded exclusion for this window: no PAD handling.
 --
 -- Widget calls (checked against the wiki pages for Forever, not run in game):
--- C_Timer.NewTicker(seconds, callback) returns a handle with :Cancel();
+-- C_Timer.NewTicker(seconds, callback) and C_Timer.NewTimer(seconds, callback) return a
+-- handle with :Cancel() (the timer times a sentence from Notice.Say);
 -- Frame:SetFrameLevel, FontString:SetJustifyH and :SetWordWrap.
 
 local Notice = {}
 ns.Notice = Notice
 
 local CHECK_SECONDS = 30
+local SENTENCE_SECONDS = 4 -- how long a sentence from Say stays
 local HEIGHT = 28
 local DROP = 0 -- the strip's top to the page's top
 local BELOW = 8 -- the gap between the strip and the page panel it pushes down
@@ -43,8 +45,17 @@ local current -- the key on show, or nil
 -- Replaced as a whole by every Build.
 local holder, strip, label, dismiss
 local ticker
+local sentence -- the text of a ready sentence on show, or nil
+local sentenceTimer
 
 local function Api() return ns.api end
+
+local function CancelSentenceTimer()
+    if sentenceTimer then
+        sentenceTimer:Cancel()
+        sentenceTimer = nil
+    end
+end
 
 local function CancelTicker()
     if ticker then
@@ -61,11 +72,41 @@ end
 
 -- Puts the next waiting message on show when none is.
 local function Pump()
-    if not strip or current or #queue == 0 then return end
+    if not strip or current or sentence or #queue == 0 then return end
     current = table.remove(queue, 1)
     label:SetText(ns.L[MESSAGES[current]])
     strip:Show()
     Reserve(true)
+end
+
+-- Takes the sentence off the strip and lets a waiting warning through.
+local function EndSentence()
+    CancelSentenceTimer()
+    sentence = nil
+    if strip then strip:Hide() end
+    Reserve(false)
+    Pump()
+end
+
+-- Notice.Say(text): shows a ready sentence in the strip for SENTENCE_SECONDS. A newer sentence
+-- replaces it and restarts the time. A warning on show goes back to the head of the waiting
+-- ones and shows again after the sentence, so none is lost. Does nothing before the strip
+-- is built.
+function Notice.Say(text)
+    if not strip or type(text) ~= "string" then return end
+    if current then
+        table.insert(queue, 1, current)
+        current = nil
+    end
+    CancelSentenceTimer()
+    sentence = text
+    label:SetText(text)
+    strip:Show()
+    Reserve(true)
+    sentenceTimer = C_Timer.NewTimer(SENTENCE_SECONDS, function()
+        sentenceTimer = nil
+        EndSentence()
+    end)
 end
 
 local function Enqueue(key)
@@ -73,6 +114,8 @@ local function Enqueue(key)
 end
 
 local function Dismiss()
+    CancelSentenceTimer()
+    sentence = nil
     current = nil
     if strip then strip:Hide() end
     Reserve(false)
@@ -110,6 +153,8 @@ end
 
 function Notice.Build(regions)
     CancelTicker() -- a ticker of an earlier build must not outlive its frame
+    CancelSentenceTimer() -- nor a sentence's timer: the sentence belongs to the frame that is gone
+    sentence = nil
     local L = ns.L
     local page = regions.page
     local window = regions.top and regions.top.GetParent and regions.top:GetParent() or page
@@ -120,7 +165,16 @@ function Notice.Build(regions)
     holder:SetSize(1, 1)
     holder:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
     holder:SetScript("OnShow", StartTicker)
-    holder:SetScript("OnHide", CancelTicker)
+    holder:SetScript("OnHide", function()
+        CancelTicker()
+        -- A sentence is not carried over a closed window; a warning waits and shows on the next show.
+        if sentence then
+            CancelSentenceTimer()
+            sentence = nil
+            strip:Hide()
+            Reserve(false)
+        end
+    end)
 
     strip = CreateFrame("Frame", nil, holder)
     strip:SetHeight(HEIGHT)

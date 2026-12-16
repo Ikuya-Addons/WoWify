@@ -55,7 +55,7 @@ end
 
 local function Rig()
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip") }
-    local rig = { builders = {}, presses = {}, calls = {}, tips = {} }
+    local rig = { builders = {}, presses = {}, calls = {}, tips = {}, menus = {}, refreshes = 0, canEdit = true }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent, rig.calls) end)
     rawset(_G, "GameTooltip", {
         SetOwner = function(_, owner) rig.tips[#rig.tips + 1] = { owner = owner } end,
@@ -72,16 +72,53 @@ local function Rig()
             ApplyRound = function(frame, c) frame.roundColour = c end,
             Font = function(fontString) fontString.hasFont = true; return true end,
             SetIcon = function(texture, name) texture.icon = name; return true end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function() end,
             Colours = function()
-                return { text = colour, muted = colour, raised = { name = "raised" }, hover = { name = "hover" } }
+                return { text = colour, muted = colour, accent = { r = 0, g = 1, b = 0, a = 1 },
+                    raised = { name = "raised" }, hover = { name = "hover" } }
             end,
         },
         RightPanel = { Register = function(view, builder) rig.builders[view] = builder end },
+        Notice = { Say = function() end },
         Window = { PressPanel = function(view) rig.presses[#rig.presses + 1] = view end },
         api = {
             Themes = { Current = function() return rig.theme end },
             State = { Get = function() return rig.state end },
+            Panes = {
+                List = {
+                    -- The list pane: remembers how it was made; Refresh is counted.
+                    Create = function(parent, opts)
+                        local list = NewFrame("List", parent, rig.calls)
+                        list.opts = opts
+                        function list:Refresh() rig.refreshes = rig.refreshes + 1 end
+                        rig.list = list
+                        return list
+                    end,
+                    QueuePaneState = function(state, fixtureRunning)
+                        rig.fixtureAsked = fixtureRunning
+                        if type(state.queue) == "table" and #state.queue > 0 then return "rows" end
+                        if (state.queueRev or 0) == 0 then return "noSource" end
+                        if state.connected == true and state.queueRev ~= (state.queueHeldRev or 0) then
+                            return "loading"
+                        end
+                        return "empty"
+                    end,
+                },
+            },
+            L = {
+                WOWIFY_PANE_QUEUE_EMPTY = "queue empty", WOWIFY_PANE_QUEUE_LOADING = "queue loading",
+                WOWIFY_PANE_QUEUE_NO_SOURCE = "queue no source",
+            },
             Player = {
+                QueueRowDetail = function(row)
+                    local seconds = row.duration
+                    return ("%s  %d:%02d"):format(row.artist, math.floor(seconds / 60), seconds % 60)
+                end,
+                CanEditQueue = function() return rig.canEdit end,
+                OpenQueueMenu = function(index, anchor, notify)
+                    rig.menus[#rig.menus + 1] = { index = index, anchor = anchor, notify = notify }
+                end,
                 ArtTexture = function(state) return state.artSlot and ("art\\" .. state.artSlot) or nil end,
                 ArtistLine = function(artist, co)
                     if co and #co > 0 then return artist .. ", " .. table.concat(co, ", ") end
@@ -363,5 +400,165 @@ test("now view: a cut title shows its full text in a tooltip, a whole one shows 
         assertEqual(#rig.tips, 1)
         assertEqual(rig.tips[1].text, "Moonwell Static")
         assertEqual(rig.tips[1].line, "Ember Coil")
+    end)
+end)
+
+-- ============================================================================
+-- Queue
+-- ============================================================================
+
+local QUEUE_STATE = {
+    connected = true, title = "Moonwell Static", artist = "Ember Coil", coArtists = {}, queueRev = 4,
+    queue = { { title = "Cold Iron Morning", artist = "Sable Run", duration = 200 },
+        { title = "Second", artist = "Other", duration = 100 },
+        { title = "Third", artist = "Another", duration = 75 } },
+}
+
+test("queue model: rows, with the playing song", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        local m = rig.ns.PanelQueue.Model(QUEUE_STATE, true)
+        assertEqual(m.kind, "rows")
+        assertEqual(m.rows, QUEUE_STATE.queue)
+        assertEqual(m.now.title, "Moonwell Static")
+        assertEqual(m.now.artist, "Ember Coil")
+        assertEqual(rig.fixtureAsked, true, "the demo flag reaches the pane state")
+    end)
+end)
+
+test("queue model: empty, no source and loading", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        local Model = rig.ns.PanelQueue.Model
+        assertEqual(Model({ connected = true, title = "T", queueRev = 2, queueHeldRev = 2, queue = {} }).kind, "empty")
+        assertEqual(Model({ connected = true, title = "T", queue = {} }).kind, "noSource")
+        assertEqual(Model({ connected = true, title = "T", queueRev = 3, queueHeldRev = 2 }).kind, "loading")
+    end)
+end)
+
+test("queue model: nothing playing has no now row", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        local Model = rig.ns.PanelQueue.Model
+        assertEqual(Model({ connected = false, title = "T", queue = QUEUE_STATE.queue }).now, nil)
+        assertEqual(Model({ connected = true, title = "" }).now, nil)
+        assertEqual(Model(nil).now, nil)
+        assertEqual(Model(nil).kind, "noSource")
+    end)
+end)
+
+test("queue view: the empty sentences are the main addon's own", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        rig.state = { connected = true, title = "T", queueRev = 2, queueHeldRev = 2, queue = {} }
+        rig.show("queue", 242, 520)
+        local opts = rig.list.opts
+        assertEqual(opts.getEmptyText(), "queue empty")
+        rig.state = { queueRev = 0 }
+        assertEqual(opts.getEmptyText(), "queue no source")
+        rig.state = { connected = true, queueRev = 3, queueHeldRev = 2 }
+        assertEqual(opts.getEmptyText(), "queue loading")
+    end)
+end)
+
+test("queue view: the list is the queue and ends in the host", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        rig.state = QUEUE_STATE
+        local view = rig.show("queue", 242, 300, QUEUE_STATE)
+        assertEqual(rig.list.opts.getData(), QUEUE_STATE.queue)
+        local bottom
+        for _, p in ipairs(rig.list.points) do if p[1] == "BOTTOMRIGHT" then bottom = p end end
+        assertEqual(bottom[2], view.frame, "anchored to the bottom of the view")
+        assertEqual(bottom[3], "BOTTOMRIGHT")
+    end)
+end)
+
+test("queue view: the playing song is painted and repainted only on its keys", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        local view = rig.show("queue", 242, 520, QUEUE_STATE)
+        local texts = {}
+        for _, child in ipairs(view.frame.children) do
+            if child.kind == "FontString" then texts[#texts + 1] = child end
+        end
+        local heading, title, artist, nextUp = texts[1], texts[2], texts[3], texts[4]
+        assertEqual(heading.text, "FULLPLAYER_PANEL_NOW_HEADING")
+        assertEqual(nextUp.text, "FULLPLAYER_PANEL_NEXT_UP")
+        assertEqual(title.text, "Moonwell Static")
+        assertEqual(artist.text, "Ember Coil")
+        assertEqual(heading.shown, true)
+        local before = rig.calls.SetText
+        view.Paint({ position = true, queue = true }, QUEUE_STATE)
+        assertEqual(rig.calls.SetText, before, "a position or queue change sets no text")
+        view.Paint({ title = true }, { connected = true, title = "Other", artist = "Ember Coil", coArtists = {} })
+        assertEqual(title.text, "Other")
+        view.Paint({ connected = true }, { connected = false })
+        assertEqual(heading.shown, false, "nothing playing: no heading")
+        assertEqual(title.shown, false, "and no row")
+        assertEqual(nextUp.shown, true, "the list's heading stays")
+        view.Paint({ title = true }, QUEUE_STATE)
+        assertEqual(heading.shown, true, "playing again")
+    end)
+end)
+
+test("queue view: a right click on row 3 opens the menu with the notice's Say", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        rig.show("queue", 242, 520, QUEUE_STATE)
+        local button = NewFrame("Button", nil, rig.calls)
+        rig.list.opts.onRightClick(QUEUE_STATE.queue[3], 3, button)
+        assertEqual(#rig.menus, 1)
+        assertEqual(rig.menus[1].index, 3)
+        assertEqual(rig.menus[1].anchor, button)
+        assertEqual(rig.menus[1].notify, rig.ns.Notice.Say)
+    end)
+end)
+
+test("queue view: rows light only when the queue can be edited, and a right click still opens the menu", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        rig.show("queue", 242, 520, QUEUE_STATE)
+        assertEqual(rig.list.opts.isClickable(QUEUE_STATE.queue[1]), true)
+        rig.canEdit = false
+        assertEqual(rig.list.opts.isClickable(QUEUE_STATE.queue[1]), false)
+        rig.list.opts.onRightClick(QUEUE_STATE.queue[1], 1, NewFrame("Button", nil, rig.calls))
+        assertEqual(#rig.menus, 1, "the menu shows the reason")
+        assertEqual(rig.list.opts.onClick, nil, "no left-click action")
+    end)
+end)
+
+test("queue view: a row is two lines, the detail from the main addon, and no hover without edit rights", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        rig.show("queue", 242, 520, QUEUE_STATE)
+        local button = setmetatable(NewFrame("Button", nil, rig.calls), nil) -- unknown fields are nil
+        button.HookScript = function(self, name, fn) self.scripts["hook" .. name] = fn end
+        rig.list.opts.renderRow(button, QUEUE_STATE.queue[1], 1, true)
+        assertEqual(button.FQTitle.text, "Cold Iron Morning")
+        assertEqual(button.FQDetail.text, "Sable Run  3:20")
+        assertEqual(button.patch, nil, "no hover patch")
+        button.ownerList = rig.list
+        button.scripts.hookOnEnter(button)
+        assertEqual(button.patch.name, "hover", "lit under the pointer")
+        button.scripts.hookOnLeave(button)
+        assertEqual(button.patch, nil)
+        rig.canEdit = false
+        button.scripts.hookOnEnter(button)
+        assertEqual(button.patch, nil, "a follower's rows do not light")
+    end)
+end)
+
+test("queue view: a theme change redraws the rows of a shown list only", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Queue.lua")
+        local view = rig.show("queue", 242, 520, QUEUE_STATE)
+        local before = rig.refreshes
+        view.frame.shown = false
+        view.Theme(rig.theme)
+        assertEqual(rig.refreshes, before, "a hidden view leaves the list alone")
+        view.frame.shown = true
+        view.Theme(rig.theme)
+        assertEqual(rig.refreshes, before + 1)
     end)
 end)
