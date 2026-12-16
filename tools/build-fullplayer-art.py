@@ -56,6 +56,8 @@ ICONS = [
     ("maximize-2", "maximize-2"),
     ("heart-filled", "heart-filled"),  # Lucide heart, filled (see the note above)
     ("home", "house"),
+    ("panel-right", "panel-right"),
+    ("mic", "mic-vocal"),  # Lucide mic-vocal
 ]
 
 SHEET = 512

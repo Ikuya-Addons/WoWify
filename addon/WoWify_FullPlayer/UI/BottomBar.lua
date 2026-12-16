@@ -3,8 +3,9 @@ local _, ns = ...
 -- UI/BottomBar.lua -- the bottom bar of the full player window. It fills the `bottom`
 -- region the shell hands to its builders: on the left the playing cover, title, artist
 -- and the like button; in the centre shuffle, previous, play / pause, next, repeat and
--- the progress bar with both times; on the right the volume (only when the source can
--- set it). It mirrors the small player's rules and commands: every button takes its
+-- the progress bar with both times; on the right the three buttons of the side panel
+-- (now playing, lyrics, queue; greyed with a reason while the window has no room for
+-- the panel) and the volume (only when the source can set it). It mirrors the small player's rules and commands: every button takes its
 -- enabled / active / reason from Player.ComputeControlState(state, together), a click
 -- goes through Player.Control (the small player's own dispatcher, so Listen Along locks
 -- and routing are the same), the bar seeks through Player.SeekTo. Nothing is changed
@@ -48,6 +49,17 @@ local GLYPH_MARGIN = 8 -- a control's glyph is this much smaller than its button
 local SLIDER_WIDTH = 100
 local SLIDER_MIN_WINDOW = 900 -- below this the slider is hidden and the button stays
 local LEFT_SHARE, RIGHT_SHARE, LEFT_MIN = 0.3, 0.3, 180
+local PANEL_BUTTONS = 3
+-- What the right zone needs: the three panel buttons and the volume button with their gaps,
+-- and with the slider the slider and its gap. The zone is widened to this where its share is short.
+local RIGHT_NEED = GAP + PANEL_BUTTONS * MID_BUTTON + (PANEL_BUTTONS - 1) * GAP + GAP + SMALL_BUTTON + PAD
+local RIGHT_NEED_SLIDER = RIGHT_NEED + GAP + SLIDER_WIDTH
+-- The panel buttons, left to right: the view each opens.
+local PANEL_VIEWS = {
+    { view = "now", icon = "panel-right", text = "FULLPLAYER_PANEL_NOW" },
+    { view = "lyrics", icon = "mic", text = "FULLPLAYER_PANEL_LYRICS" },
+    { view = "queue", icon = "list-music", text = "FULLPLAYER_PANEL_QUEUE" },
+}
 local TICK_SECONDS = 0.5 -- two looks a second, so the seconds never skip one
 local NEVER = -2 -- a shown second no real value has
 
@@ -75,12 +87,14 @@ function BottomBar.Zones(width)
     if type(width) ~= "number" or width <= 0 then width = ns.Layout.DEFAULT_WIDTH end
     local left = math.max(LEFT_MIN, math.floor(width * LEFT_SHARE))
     local right = math.floor(width * RIGHT_SHARE)
+    local sliderShown = width >= SLIDER_MIN_WINDOW
+    right = math.max(right, sliderShown and RIGHT_NEED_SLIDER or RIGHT_NEED)
     local centre = width - left - right
     return {
         left = { x = 0, width = left },
         centre = { x = left, width = centre },
         right = { x = left + centre, width = right },
-        sliderShown = width >= SLIDER_MIN_WINDOW,
+        sliderShown = sliderShown,
     }
 end
 
@@ -154,6 +168,8 @@ local cover, placeholder, placeholderIcon, titleText, artistText, titleHit
 local shuffleButton, prevButton, playButton, nextButton, repeatButton, likeButton
 local elapsedText, totalText, progress
 local volumeButton, volumeSlider
+local panelButtons = {} -- the three side-panel buttons, in PANEL_VIEWS order
+local volumePresent = false -- whether the volume button is drawn (the source can set it)
 local seekDrag, volumeDrag
 local ticker
 local visible = false
@@ -392,7 +408,20 @@ local function BuildCentre(parent)
     BuildProgress(parent)
 end
 
+-- A press on a panel button opens, switches or closes the panel; a greyed one does nothing.
+local function PressPanelButton(view)
+    local window = ns.Window
+    if not (ns.panel and window.PressPanel and window.GetLayout) then return end
+    if not ns.Panel.ButtonState(ns.panel, window.GetLayout(), view).enabled then return end
+    window.PressPanel(view)
+end
+
 local function BuildRight(parent)
+    local L = ns.L
+    for i, entry in ipairs(PANEL_VIEWS) do
+        panelButtons[i] = IconButton(parent, entry.icon, MID_BUTTON, L[entry.text],
+            function() PressPanelButton(entry.view) end, false)
+    end
     volumeButton = IconButton(parent, "volume-2", SMALL_BUTTON, nil, ToggleMute)
     volumeDrag = Api().Player.NewSeekDrag()
     volumeSlider = Api().Widgets.CreateStatusBar(parent, {
@@ -411,6 +440,36 @@ local function BuildRight(parent)
         end,
     })
     volumeSlider:SetPoint("RIGHT", parent, "RIGHT", -PAD, 0)
+end
+
+-- The three panel buttons end at the volume button, or at the zone's edge when there is none.
+local function PlacePanelButtons()
+    if not panelButtons[PANEL_BUTTONS] then return end
+    local last = panelButtons[PANEL_BUTTONS]
+    last:ClearAllPoints()
+    if volumePresent then
+        last:SetPoint("RIGHT", volumeButton, "LEFT", -GAP, 0)
+    else
+        last:SetPoint("RIGHT", rightZone, "RIGHT", -PAD, 0)
+    end
+    for i = PANEL_BUTTONS - 1, 1, -1 do
+        panelButtons[i]:ClearAllPoints()
+        panelButtons[i]:SetPoint("RIGHT", panelButtons[i + 1], "LEFT", -GAP, 0)
+    end
+end
+
+-- Lit for the view on screen; greyed with the reason when the window has no room.
+local function PaintPanelButtons()
+    local window = ns.Window
+    if not (ns.panel and window.GetLayout and panelButtons[1]) then return end
+    local layout = window.GetLayout()
+    for i, entry in ipairs(PANEL_VIEWS) do
+        local st = ns.Panel.ButtonState(ns.panel, layout, entry.view)
+        local button = panelButtons[i]
+        button:SetButtonEnabled(st.enabled, st.reasonKey and ns.L[st.reasonKey] or nil)
+        button:SetActive(st.active == true)
+        button:SetTooltip(ns.L[entry.text])
+    end
 end
 
 local function Zone(point, x, width)
@@ -456,7 +515,9 @@ local function Resize()
     else
         volumeButton:SetPoint("RIGHT", rightZone, "RIGHT", -PAD, 0)
     end
-    volumeSlider:SetShown(sliderRoom and shown.volume ~= nil and shown.volume.present == true)
+    volumeSlider:SetShown(sliderRoom and volumePresent)
+    PlacePanelButtons()
+    PaintPanelButtons()
     PlaceControls(BottomBar.ControlGap(zones.centre.width))
 end
 
@@ -470,6 +531,8 @@ function BottomBar.Build(regions)
     visible = false
     seekDrag = Api().Player.NewSeekDrag()
     volumeDrag = nil
+    panelButtons = {}
+    volumePresent = false
 
     local zones = BottomBar.Zones(bar:GetWidth())
     leftZone = Zone("LEFT", 0, zones.left.width)
@@ -481,7 +544,8 @@ function BottomBar.Build(regions)
     BuildLeft(leftZone)
     BuildCentre(centreZone)
     BuildRight(rightZone)
-    rightZone:Hide() -- until a state says the volume works
+    volumeButton:Hide() -- until a state says the volume works
+    volumeSlider:Hide()
     Resize()
 
     -- The ticker exists only while the window is shown.
@@ -523,6 +587,7 @@ function BottomBar.Theme(theme)
     repeatButton:Restyle()
     likeButton:Restyle()
     volumeButton:Restyle()
+    for i = 1, #panelButtons do panelButtons[i]:Restyle() end
 end
 
 local function PaintTrack(state)
@@ -601,7 +666,9 @@ local function PaintControls(state, control)
                 -- The bar drops a drag in progress when seeking turns off; so does the drag.
                 if not entry.enabled then seekDrag.Cancel() end
             elseif name == "volume" then
-                rightZone:SetShown(entry.present)
+                volumePresent = entry.present == true
+                volumeButton:SetShown(volumePresent)
+                PlacePanelButtons()
                 ns.Skin.SetIcon(volumeButton.Icon, entry.muted and "volume-x" or "volume-2")
                 PaintButton(volumeButton, entry, entry.muted and api.L.WOWIFY_UI_UNMUTE or api.L.WOWIFY_UI_MUTE)
                 volumeSlider:SetCanSeek(entry.enabled, entry.reason)
@@ -677,6 +744,7 @@ function BottomBar.Paint(changed, snapshot)
     if track then PaintTrack(state) end
     if controls then PaintControls(state, api.Player.ComputeControlState(state, Together())) end
     if progressKeys then PaintProgress(state) end
+    if all then PaintPanelButtons() end -- what Window.PressPanel asks for
     if all or changed.playing ~= nil or changed.connected ~= nil then BottomBar.Sync(state) end
 end
 

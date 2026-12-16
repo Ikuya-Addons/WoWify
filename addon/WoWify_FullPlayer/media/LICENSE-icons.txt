@@ -1,6 +1,7 @@
 Icons: Lucide (https://github.com/lucide-icons/lucide), release 1.92.0.
 The SVG files in src/ are copied unmodified from icons/ at that tag; the sheet icons.tga and expand.tga are rendered from them by tools/build-fullplayer-art.py.
 The icon named music in the sheet is Lucide's audio-lines (Lucide 1.92.0 has no icon called music).
+The icon named mic is Lucide's mic-vocal.
 The icon named heart-filled is Lucide's heart with its fill set to the stroke colour.
 
 ----

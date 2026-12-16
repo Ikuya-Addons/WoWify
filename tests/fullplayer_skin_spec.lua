@@ -11,7 +11,7 @@ end
 local ICON_NAMES = {
     "chevron-left", "chevron-right", "search", "x", "library", "play", "pause", "skip-back",
     "skip-forward", "shuffle", "repeat", "repeat-1", "heart", "volume-2", "volume-x", "music",
-    "user", "disc", "list-music", "maximize-2", "heart-filled", "home",
+    "user", "disc", "list-music", "maximize-2", "heart-filled", "home", "panel-right", "mic",
 }
 
 local function FakeTheme()
@@ -65,6 +65,11 @@ test("icon names are pinned to the cells the art script prints", function()
     assertEqual(Cell("repeat-1").t, 1 / 8, "repeat-1 top")
     assertEqual(Cell("maximize-2").l, 3 / 8, "maximize-2 left")
     assertEqual(Cell("maximize-2").t, 2 / 8, "maximize-2 top")
+    assertEqual(Cell("panel-right").l, 6 / 8, "panel-right left")
+    assertEqual(Cell("panel-right").t, 2 / 8, "panel-right top")
+    assertEqual(Cell("mic").l, 7 / 8, "mic left")
+    assertEqual(Cell("mic").r, 1, "mic right")
+    assertEqual(Cell("mic").t, 2 / 8, "mic top")
 end)
 
 test("an unknown icon name returns nil", function()

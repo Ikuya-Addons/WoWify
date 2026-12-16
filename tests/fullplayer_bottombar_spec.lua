@@ -60,6 +60,7 @@ local function Rig(opts)
     counts = { shown = 0, texts = 0, textures = 0, buttons = 0 }
     local rig = { frames = {}, builders = {}, byIcon = {}, bars = {}, tickers = {}, commands = {},
         painters = { state = {}, theme = {}, layout = {} }, hosted = {}, together = opts.together }
+    rig.presses, rig.layout = {}, { panel = 300, panelRoom = true }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent, rig) end)
     rawset(_G, "GameTooltip", nil)
     rawset(_G, "C_Timer", { NewTicker = function(seconds, fn)
@@ -143,12 +144,17 @@ local function Rig(opts)
             },
         },
         Window = {
+            GetLayout = function() return rig.layout end,
+            PressPanel = function(view) rig.presses[#rig.presses + 1] = view; return true end,
             OnBuild = function(fn) rig.builders[#rig.builders + 1] = fn end,
             OnState = function(fn) rig.painters.state[#rig.painters.state + 1] = fn end,
             OnTheme = function(fn) rig.painters.theme[#rig.painters.theme + 1] = fn end,
             OnLayout = function(fn) rig.painters.layout[#rig.painters.layout + 1] = fn end,
         },
     }
+    ns.panel = { IsOpen = function() return rig.panelOpen ~= false end,
+        View = function() return rig.panelView or "now" end }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/Logic/Panel.lua"))("WoWify_FullPlayer", ns)
     assert(loadfile(PATH))("WoWify_FullPlayer", ns)
     rig.ns = ns
     function rig.build(region)
@@ -385,7 +391,7 @@ test("a disconnected player shows the not connected title and every control grey
         end
         assertEqual(rig.seekBar.canSeek, false, "bar locked")
         assertEqual(rig.seekBar.static, true, "static indeterminate")
-        assertEqual(rig.right.shown, false, "no volume while disconnected")
+        assertEqual(rig.byIcon["volume-2"].shown, false, "no volume while disconnected")
     end)
 end)
 
@@ -511,14 +517,98 @@ test("the volume is never locked by Listen Along and never routed", function()
     end)
 end)
 
-test("without canVolume the whole right zone is absent; with it, present", function()
+test("without canVolume only the volume button and slider are absent; with it, present", function()
     With(nil, function(rig)
         Ready(rig, { canVolume = false })
-        assertEqual(rig.right.shown, false, "absent")
+        assertEqual(rig.right.shown, true, "the zone stays for the panel buttons")
+        assertEqual(rig.byIcon["volume-2"].shown, false, "button absent")
+        assertEqual(rig.volumeBar.shown, false, "slider absent")
+        for _, icon in ipairs({ "panel-right", "mic", "list-music" }) do
+            assertEqual(rig.byIcon[icon].shown, true, icon .. " still shown")
+        end
         rig.set({ canVolume = true })
-        assertEqual(rig.right.shown, true, "present")
+        assertEqual(rig.byIcon["volume-2"].shown, true, "button present")
+        assertEqual(rig.volumeBar.shown, true, "slider present")
         rig.set({ canVolume = false })
-        assertEqual(rig.right.shown, false, "absent again")
+        assertEqual(rig.byIcon["volume-2"].shown, false, "absent again")
+    end)
+end)
+
+local function LastPoint(frame)
+    local list = rawget(frame, "points") or {}
+    return list[#list]
+end
+
+test("the right cluster holds panel-right, mic, list-music, then the volume button, left to right", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local b = rig.byIcon
+        for _, icon in ipairs({ "panel-right", "mic", "list-music" }) do
+            assertEqual(b[icon].parent, rig.right, icon .. " is in the right zone")
+        end
+        assertEqual(LastPoint(b["panel-right"])[2], b.mic, "panel-right ends at mic")
+        assertEqual(LastPoint(b.mic)[2], b["list-music"], "mic ends at list-music")
+        assertEqual(LastPoint(b["list-music"])[2], b["volume-2"], "list-music ends at the volume button")
+        rig.set({ canVolume = false })
+        assertEqual(LastPoint(b["list-music"])[2], rig.right, "without volume the cluster ends at the zone edge")
+    end)
+end)
+
+test("a press on a panel button opens that view", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.byIcon["panel-right"]:Click()
+        rig.byIcon.mic:Click()
+        rig.byIcon["list-music"]:Click()
+        assertEqual(table.concat(rig.presses, ","), "now,lyrics,queue", "views")
+    end)
+end)
+
+test("the button of the view on screen is lit; without room all three are greyed with the reason", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local b = rig.byIcon
+        assertEqual(b["panel-right"].active, true, "now lit")
+        assertEqual(b.mic.active, false, "lyrics not lit")
+        rig.panelView = "lyrics"
+        rig.paint(nil)
+        assertEqual(b["panel-right"].active, false, "now off")
+        assertEqual(b.mic.active, true, "lyrics lit")
+        rig.panelOpen = false
+        rig.layout = { panel = 0, panelRoom = true }
+        rig.paint(nil)
+        assertEqual(b.mic.active, false, "closed panel lights nothing")
+        assertEqual(b.mic.enabled, true, "but the buttons work")
+        rig.layout = { panel = 0, panelRoom = false }
+        rig.painters.layout[1]()
+        for _, icon in ipairs({ "panel-right", "mic", "list-music" }) do
+            assertEqual(b[icon].enabled, false, icon .. " greyed")
+            assertEqual(b[icon].reason, "FULLPLAYER_PANEL_NO_ROOM", icon .. " reason")
+        end
+        b.mic.opts.onClick(b.mic) -- even if the widget let a click through
+        assertEqual(#rig.presses, 0, "nothing pressed")
+        assertEqual(b.mic.tooltip, "FULLPLAYER_PANEL_LYRICS", "named")
+    end)
+end)
+
+test("the right zone fits three 32 buttons, the volume button and their gaps from the minimum window", function()
+    local Zones = Pure().Zones
+    local base = 8 + 3 * 32 + 2 * 8 + 8 + 28 + 16 -- gap, three buttons, two gaps, gap, volume, edge
+    assert(Zones(820).right.width >= base, "the minimum window")
+    assert(Zones(899).right.width >= base, "just below the slider")
+    assert(Zones(900).right.width >= base + 8 + 100, "with the slider from 900")
+    assertEqual(Zones(900).sliderShown, true, "slider at 900")
+    assertEqual(Zones(900).left.width + Zones(900).centre.width + Zones(900).right.width, 900, "fills")
+    assertEqual(Zones(1180).right.width, 354, "the default window keeps its share")
+end)
+
+test("the theme painter restyles the panel buttons", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.painters.theme[1](THEME)
+        for _, icon in ipairs({ "panel-right", "mic", "list-music" }) do
+            assertEqual(rawget(rig.byIcon[icon], "restyled"), 1, icon .. " restyled")
+        end
     end)
 end)
 

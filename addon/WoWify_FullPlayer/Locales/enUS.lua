@@ -48,6 +48,10 @@ L.FULLPLAYER_BAR_REPEAT = "Repeat"
 L.FULLPLAYER_BAR_REPEAT_ONE = "Repeat one"
 L.FULLPLAYER_BAR_LIKE = "Like"
 L.FULLPLAYER_BAR_UNLIKE = "Remove like"
+L.FULLPLAYER_PANEL_NOW = "Now playing"
+L.FULLPLAYER_PANEL_QUEUE = "Queue"
+L.FULLPLAYER_PANEL_LYRICS = "Lyrics"
+L.FULLPLAYER_PANEL_NO_ROOM = "Make the window wider to show this"
 
 -- UI/Page.lua.
 L.FULLPLAYER_PAGE_LOADING = "Loading..."
