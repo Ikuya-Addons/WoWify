@@ -3,7 +3,7 @@ local _, ns = ...
 -- UI/Window.lua -- the shell of the full player window: the frame, moving and
 -- resizing, the saved place, the open and close transition, Escape and the
 -- registration with the main addon. The contents (top bar, sidebar, pages, bottom
--- bar) are other files' business: they fill the four regions Window.Regions()
+-- bar, panel) are other files' business: they fill the five regions Window.Regions()
 -- returns and register painters with Window.OnLayout / Window.OnState. The shell
 -- paints nothing of its own beyond the background, the border and the grip.
 --
@@ -33,6 +33,7 @@ local GRIP_TEXTURE = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up"
 local frame, dragRegion, grip, background, edges, gripTexture
 local regions
 local layout
+local sizeW, sizeH -- the size the layout was last computed for
 local state = "closed"
 local layoutCallbacks, stateCallbacks = {}, {}
 local buildCallbacks, themeCallbacks = {}, {}
@@ -64,13 +65,28 @@ local function Api() return ns.api end
 -- crossed, or `always` (a resize that ended).
 local function Relayout(width, height, always)
     local old = layout
-    layout = ns.Layout.Compute(width, height)
+    sizeW, sizeH = width, height
+    layout = ns.Layout.Compute(width, height, ns.panel ~= nil and ns.panel:IsOpen())
     if not regions then return end
     regions.sidebar:SetWidth(layout.sidebar)
+    -- The page ends at the panel when there is one, at the window's edge when not. The
+    -- hidden panel region costs nothing: it is hidden and gets no layout callback.
+    local shown = layout.panel > 0
+    regions.page:ClearAllPoints()
+    regions.page:SetPoint("TOPLEFT", regions.sidebar, "TOPRIGHT", 0, 0)
+    if shown then
+        regions.panel:SetWidth(layout.panel)
+        regions.panel:Show()
+        regions.page:SetPoint("BOTTOMRIGHT", regions.panel, "BOTTOMLEFT", -Window.GAP, 0)
+    else
+        regions.panel:Hide()
+        regions.page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -Window.GAP, ns.Layout.BOTTOM + Window.GAP)
+    end
     local crossed = old == nil or old.sidebarCompact ~= layout.sidebarCompact or old.columns ~= layout.columns
+        or old.panel ~= layout.panel or old.panelRoom ~= layout.panelRoom
     if crossed or always then
         for _, region in pairs(regions) do
-            region:Relayout(layout)
+            if region ~= regions.panel or shown then region:Relayout(layout) end
         end
         for _, fn in ipairs(layoutCallbacks) do
             fn(layout)
@@ -135,7 +151,8 @@ function Window.SetSize(width, height)
 end
 
 function Window.GetLayout()
-    return layout or ns.Layout.Compute(ns.Layout.DEFAULT_WIDTH, ns.Layout.DEFAULT_HEIGHT)
+    return layout or ns.Layout.Compute(
+        ns.Layout.DEFAULT_WIDTH, ns.Layout.DEFAULT_HEIGHT, ns.panel ~= nil and ns.panel:IsOpen())
 end
 
 -- fn(layout) runs when a breakpoint is crossed or a resize ended. Registered after the
@@ -152,9 +169,9 @@ function Window.OnState(fn)
     stateCallbacks[#stateCallbacks + 1] = fn
 end
 
--- fn(regions, layout) runs once per built frame, inside Build, after the four regions
+-- fn(regions, layout) runs once per built frame, inside Build, after the five regions
 -- exist and before the frame is first shown, in registration order. regions =
--- { top, sidebar, page, bottom }. A builder registered after the frame exists runs at
+-- { top, sidebar, page, bottom, panel }. A builder registered after the frame exists runs at
 -- once. An error in a builder fails the build (the next Open builds again).
 function Window.OnBuild(fn)
     buildCallbacks[#buildCallbacks + 1] = fn
@@ -456,10 +473,13 @@ end
 
 local function ShowsLibrary() return true end
 
+-- The link asks for the queue and the lyrics only while they are on screen.
 local VIEW = {
     IsVisible = ShowsLibrary,
     ShowsLibrary = ShowsLibrary,
     ShowsSearch = function() return ns.pages:ShowsSearch() end,
+    ShowsQueue = function() return ns.Panel.ShowsQueue(ns.panel, Window.GetLayout()) end,
+    ShowsLyrics = function() return ns.Panel.ShowsLyrics(ns.panel, Window.GetLayout()) end,
     -- A change no State key announces (the Listen Along role, a setting): repaint everything.
     Refresh = function() Window.Changed(nil, Api().State.Get()) end,
 }
@@ -533,8 +553,8 @@ local function CreateRegion(parent)
 end
 
 local function CreateRegions()
-    local top, sidebar, page, bottom =
-        CreateRegion(frame), CreateRegion(frame), CreateRegion(frame), CreateRegion(frame)
+    local top, sidebar, page, bottom, panel =
+        CreateRegion(frame), CreateRegion(frame), CreateRegion(frame), CreateRegion(frame), CreateRegion(frame)
     top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
     top:SetHeight(ns.Layout.TOP)
@@ -544,9 +564,13 @@ local function CreateRegions()
     -- The two cards keep a margin to the window's edge, so the rim round each is seen.
     sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", Window.GAP, -(ns.Layout.TOP + Window.GAP))
     sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", Window.GAP, ns.Layout.BOTTOM + Window.GAP)
+    -- The panel's width and the page's right edge are set by Relayout.
+    panel:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -Window.GAP, -(ns.Layout.TOP + Window.GAP))
+    panel:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -Window.GAP, ns.Layout.BOTTOM + Window.GAP)
+    panel:SetWidth(ns.Layout.PANEL)
     page:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 0, 0)
     page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -Window.GAP, ns.Layout.BOTTOM + Window.GAP)
-    regions = { top = top, sidebar = sidebar, page = page, bottom = bottom }
+    regions = { top = top, sidebar = sidebar, page = page, bottom = bottom, panel = panel }
 end
 
 local function EndSizing()
@@ -651,10 +675,26 @@ function Build()
     error(err, 0)
 end
 
--- The four empty regions the other files fill: top bar, sidebar, page, bottom bar.
+-- The five empty regions the other files fill: top bar, sidebar, page, bottom bar, panel.
 function Window.Regions()
     Build()
-    return regions.top, regions.sidebar, regions.page, regions.bottom
+    return regions.top, regions.sidebar, regions.page, regions.bottom, regions.panel
+end
+
+-- A press on one of the panel's buttons: opens, switches or closes the panel, lays the
+-- window out again, repaints, and has the link look for the queue or lyrics now.
+-- Returns whether anything changed.
+function Window.PressPanel(view)
+    if not ns.panel:Press(view) then return false end
+    if frame and sizeW and sizeH then
+        Relayout(sizeW, sizeH, true)
+        if frame:IsShown() then
+            Window.Changed(nil, Api().State.Get())
+            local link = Api().Link
+            if link and link.Session and link.Session.Poke then link.Session.Poke() end
+        end
+    end
+    return true
 end
 
 -- Registers with the main addon's bridge and makes the logic objects. No frame yet.
@@ -662,6 +702,7 @@ function Window.Init()
     ns.nav = ns.Nav.New(50)
     ns.cache = ns.PageCache.New(12, 4000)
     ns.pages = ns.Pages.New(ns.api, ns.nav, ns.cache)
+    ns.panel = ns.Panel.New(ns.db)
     ns.api.FullPlayer.Register({
         Open = Window.Open,
         Close = Window.Close,

@@ -200,7 +200,7 @@ local function NewRig(options)
         SlashCmdList = {},
         SLASH_WOWIFYFULL1 = false,
         WoWify = api,
-        WoWifyFullPlayerDB = options.db,
+        WoWifyFullPlayerDB = options.db or false,
         WoWifyFullPlayerFrame = false,
         print = function(text) rig.printed[#rig.printed + 1] = tostring(text) end,
         DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) rig.chat[#rig.chat + 1] = tostring(text) end },
@@ -210,7 +210,7 @@ local function NewRig(options)
     local ns = {}
     for _, path in ipairs({
         "Locales/enUS.lua", "Logic/Nav.lua", "Logic/PageCache.lua", "Logic/Layout.lua",
-        "Logic/Transition.lua", "Logic/Rows.lua", "Logic/Pages.lua", "UI/Window.lua",
+        "Logic/Panel.lua", "Logic/Transition.lua", "Logic/Rows.lua", "Logic/Pages.lua", "UI/Window.lua",
     }) do
         assert(loadfile(ROOT .. path))("WoWify_FullPlayer", ns)
     end
@@ -422,8 +422,6 @@ T("the view is registered while shown and removed after hiding", function()
     assertEqual(view.IsVisible(), true, "visible")
     assertEqual(view.ShowsLibrary(), true, "library")
     assertEqual(view.ShowsSearch(), false, "library page does not show search")
-    assertEqual(view.ShowsQueue, nil, "no queue")
-    assertEqual(view.ShowsLyrics, nil, "no lyrics")
     rig.impl.Close(true)
     assertEqual(rig.views.fullplayer, nil, "removed")
 end)
@@ -470,18 +468,112 @@ T("the theme is followed only while shown", function()
     assertEqual(rig.themeFn, nil, "unsubscribed")
 end)
 
-T("regions are four frames and the layout is known", function()
+T("regions are five frames and the layout is known", function()
     local rig = Loaded()
-    local top, sidebar, page, bottom = rig.ns.Window.Regions()
-    assert(top and sidebar and page and bottom, "four regions")
-    assert(top ~= sidebar and sidebar ~= page and page ~= bottom, "distinct")
+    local top, sidebar, page, bottom, panel = rig.ns.Window.Regions()
+    assert(top and sidebar and page and bottom and panel, "five regions")
+    assertEqual(select("#", rig.ns.Window.Regions()), 5, "five values")
+    assert(top ~= sidebar and sidebar ~= page and page ~= bottom and bottom ~= panel, "distinct")
     assertEqual(type(top.Relayout), "function", "Relayout field")
     local layout = rig.ns.Window.GetLayout()
     assertEqual(layout.sidebar, 250, "default sidebar")
+    assertEqual(layout.panel, 270, "default panel")
+    assertEqual(panel:IsShown(), true, "panel shown by default")
+    local width
+    for _, c in ipairs(panel.calls) do
+        if c == "SetWidth" then width = true end
+    end
+    assertEqual(width, true, "panel width set")
+end)
+
+T("the panel region is hidden when the panel is closed", function()
+    local rig = Loaded({ db = { panelOpen = false } })
+    local _, _, _, _, panel = rig.ns.Window.Regions()
+    assertEqual(panel:IsShown(), false, "hidden")
+    assertEqual(rig.ns.Window.GetLayout().panel, 0, "no panel width")
+end)
+
+T("a hidden panel region gets no layout call", function()
+    local rig = Loaded({ db = { panelOpen = false } })
+    local _, _, _, _, panel = rig.ns.Window.Regions()
+    local relaid = 0
+    panel.Relayout = function() relaid = relaid + 1 end
+    rig.impl.Open(true)
+    rig.ns.Window.SetSize(900, 720)
+    assertEqual(relaid, 0, "never while hidden")
+    rig.ns.Window.PressPanel("queue")
+    assertEqual(relaid, 0, "narrow: still no room")
+    rig.ns.Window.SetSize(1180, 720)
+    assertEqual(relaid > 0, true, "laid out once shown")
+end)
+
+T("pressing a panel button relayouts once and repaints", function()
+    local rig = Loaded({ db = { panelOpen = false } })
+    local seen, paints = {}, 0
+    rig.ns.Window.OnLayout(function(layout) seen[#seen + 1] = layout end)
+    rig.ns.Window.OnState(function(changed) if changed == nil then paints = paints + 1 end end)
+    rig.impl.Open(true)
+    local before, paintsBefore = #seen, paints
+    assertEqual(rig.ns.Window.PressPanel("queue"), true, "changed")
+    assertEqual(#seen, before + 1, "one layout callback")
+    assertEqual(seen[#seen].panel, 270, "panel open")
+    assertEqual(paints, paintsBefore + 1, "repainted")
+    assertEqual(rig.ns.Window.PressPanel("queue"), true, "changed again")
+    assertEqual(#seen, before + 2, "one more")
+    assertEqual(seen[#seen].panel, 0, "panel closed")
+    assertEqual(rig.ns.Window.PressPanel("nonsense"), false, "unknown view changes nothing")
+    assertEqual(#seen, before + 2, "no layout for nothing")
+end)
+
+T("a panel change pokes the link once", function()
+    local rig = Loaded()
+    local pokes = 0
+    rig.api.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    rig.impl.Open(true)
+    rig.ns.Window.PressPanel("lyrics")
+    assertEqual(pokes, 1, "poked")
+    rig.api.Link.Session = nil
+    rig.ns.Window.PressPanel("queue")
+end)
+
+T("the view answers for the queue and the lyrics only while their view is on screen", function()
+    local rig = Loaded()
+    rig.impl.Open(true)
+    local view = rig.views.fullplayer
+    assertEqual(view.ShowsQueue(), true, "now shows the queue")
+    assertEqual(view.ShowsLyrics(), false, "now has no lyrics")
+    rig.ns.Window.PressPanel("queue")
+    assertEqual(view.ShowsQueue(), true, "queue")
+    rig.ns.Window.PressPanel("lyrics")
+    assertEqual(view.ShowsQueue(), false, "lyrics view has no queue")
+    assertEqual(view.ShowsLyrics(), true, "lyrics")
+    rig.ns.Window.PressPanel("lyrics")
+    assertEqual(view.ShowsQueue() or view.ShowsLyrics(), false, "closed")
+    rig.ns.Window.PressPanel("queue")
+    rig.ns.Window.SetSize(900, 720)
+    assertEqual(view.ShowsQueue() or view.ShowsLyrics(), false, "no room")
+    rig.impl.Close(true)
+    assertEqual(rig.views.fullplayer, nil, "view unregistered once hidden")
+end)
+
+T("narrowing below 1100 hides the panel and widening brings it back on the same view", function()
+    local db = {}
+    local rig = Loaded({ db = db })
+    rig.impl.Open(true)
+    rig.ns.Window.PressPanel("lyrics")
+    local _, _, _, _, panel = rig.ns.Window.Regions()
+    rig.ns.Window.SetSize(1000, 720)
+    assertEqual(panel:IsShown(), false, "hidden when narrow")
+    assertEqual(rig.ns.panel:IsOpen(), true, "still wanted")
+    assertEqual(db.panelOpen, true, "saved as open")
+    rig.ns.Window.SetSize(1180, 720)
+    assertEqual(panel:IsShown(), true, "back")
+    assertEqual(rig.ns.panel:View(), "lyrics", "same view")
+    assertEqual(db.panelOpen, true, "still saved as open")
 end)
 
 T("layout callbacks run when a breakpoint is crossed and not otherwise", function()
-    local rig = Loaded({ db = { width = 1200, height = 720 } })
+    local rig = Loaded({ db = { width = 1200, height = 720, panelOpen = false } })
     local seen = {}
     rig.ns.Window.OnLayout(function(layout) seen[#seen + 1] = layout end)
     rig.impl.Open(true)

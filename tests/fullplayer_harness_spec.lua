@@ -122,7 +122,8 @@ local function NewRig(options)
     for _, path in ipairs({
         "WoWify_FullPlayer/Locales/enUS.lua", "WoWify_FullPlayer/Logic/Nav.lua",
         "WoWify_FullPlayer/Logic/PageCache.lua", "WoWify_FullPlayer/Logic/Layout.lua",
-        "WoWify_FullPlayer/Logic/Transition.lua", "WoWify_FullPlayer/Logic/Rows.lua",
+        "WoWify_FullPlayer/Logic/Panel.lua", "WoWify_FullPlayer/Logic/Transition.lua",
+        "WoWify_FullPlayer/Logic/Rows.lua",
         "WoWify_FullPlayer/Logic/Pages.lua", "WoWify_FullPlayer/Logic/Budget.lua",
         "WoWify_FullPlayer/Logic/Timing.lua", "WoWify_FullPlayer/UI/Window.lua",
     }) do
