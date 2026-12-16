@@ -49,7 +49,7 @@ music app.
 
 ## Themes
 
-Every window comes in each theme. Pick one in the addon settings, or set your own colours.
+Every window comes in each theme, the Full Player too (last row; click a picture for the full size). Pick one in the addon settings, or set your own colours.
 
 <table>
   <tr><th>Azeroth</th><th>Parchment</th><th>Minimal</th></tr>
@@ -87,6 +87,11 @@ Every window comes in each theme. Pick one in the addon settings, or set your ow
     <td align="center" valign="top"><img src="screenshots/themes/together-azeroth.png" alt="The Listen Along window in the Azeroth theme" width="240"></td>
     <td align="center" valign="top"><img src="screenshots/themes/together-parchment.png" alt="The Listen Along window in the Parchment theme" width="240"></td>
     <td align="center" valign="top"><img src="screenshots/themes/together-minimal.png" alt="The Listen Along window in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><a href="screenshots/themes/full-azeroth.png"><img src="screenshots/themes/full-azeroth.png" alt="The Full Player in the Azeroth theme" width="240"></a></td>
+    <td align="center" valign="top"><a href="screenshots/themes/full-parchment.png"><img src="screenshots/themes/full-parchment.png" alt="The Full Player in the Parchment theme" width="240"></a></td>
+    <td align="center" valign="top"><a href="screenshots/themes/full-minimal.png"><img src="screenshots/themes/full-minimal.png" alt="The Full Player in the Minimal theme" width="240"></a></td>
   </tr>
 </table>
 
