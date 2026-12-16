@@ -112,6 +112,7 @@ local function Rig(opts)
         },
     }
     assert(loadfile(ROOT .. "Logic/Rows.lua"))("WoWify_FullPlayer", ns)
+    assert(loadfile(ROOT .. "UI/Tiles.lua"))("WoWify_FullPlayer", ns)
     assert(loadfile(ROOT .. "UI/Pages/Library.lua"))("WoWify_FullPlayer", ns)
     rig.ns = ns
     rig.page = rig.registered.library
