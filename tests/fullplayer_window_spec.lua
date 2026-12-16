@@ -216,6 +216,32 @@ local function NewRig(options)
     end
     rig.ns = ns
 
+    -- The right panel and the views named in options.panelFiles, loaded for real after the
+    -- shell. Every builder they register is wrapped to record the host it was called with.
+    if options.panelFiles then
+        ns.Skin = {
+            ApplyRound = function() end, ApplyRim = function() end, Font = function() return true end,
+            SetIcon = function() end,
+            Colours = function()
+                local c = { r = 1, g = 1, b = 1, a = 1 }
+                return { base = c, panelTop = c, text = c, muted = c, accent = c, rim = c, raised = c, hover = c }
+            end,
+        }
+        rig.builderCalls = {}
+        for _, path in ipairs(options.panelFiles) do
+            assert(loadfile(ROOT .. path))("WoWify_FullPlayer", ns)
+            if path == "UI/RightPanel.lua" then
+                local register = ns.RightPanel.Register
+                ns.RightPanel.Register = function(view, builder)
+                    register(view, function(host)
+                        rig.builderCalls[#rig.builderCalls + 1] = { view = view, host = host }
+                        return builder(host)
+                    end)
+                end
+            end
+        end
+    end
+
     -- Core.lua last; it makes its own event frame, found as the first frame made.
     local before = #rig.frames
     assert(loadfile(ROOT .. "Core.lua"))("WoWify_FullPlayer", ns)
@@ -523,6 +549,27 @@ T("pressing a panel button relayouts once and repaints", function()
     assertEqual(seen[#seen].panel, 0, "panel closed")
     assertEqual(rig.ns.Window.PressPanel("nonsense"), false, "unknown view changes nothing")
     assertEqual(#seen, before + 2, "no layout for nothing")
+end)
+
+T("switching the view of an open panel repaints once and forces no layout callback", function()
+    local rig = Loaded()
+    local seen, paints, pokes = {}, 0, 0
+    rig.api.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    rig.ns.Window.OnLayout(function(layout) seen[#seen + 1] = layout end)
+    rig.ns.Window.OnState(function(changed) if changed == nil then paints = paints + 1 end end)
+    rig.impl.Open(true)
+    local before, paintsBefore = #seen, paints
+    assertEqual(rig.ns.Window.PressPanel("queue"), true, "switched")
+    assertEqual(#seen, before, "no layout callback for a switch")
+    assertEqual(paints, paintsBefore + 1, "one full repaint")
+    assertEqual(pokes, 1, "the link is poked")
+    assertEqual(rig.ns.Window.PressPanel("lyrics"), true, "switched again")
+    assertEqual(#seen, before, "still none")
+    assertEqual(rig.ns.Window.PressPanel("lyrics"), true, "closed")
+    assertEqual(#seen, before + 1, "closing fires one")
+    assertEqual(rig.ns.Window.PressPanel("lyrics"), true, "opened")
+    assertEqual(#seen, before + 2, "opening fires one")
+    rig.api.Link.Session = nil
 end)
 
 T("a panel change pokes the link once", function()
@@ -901,4 +948,44 @@ T("a refused navigation paints, says so, and an empty query stays quiet", functi
     assertEqual(reason, "empty query", "reason")
     assertEqual(#rig.chat, 1, "nothing said")
     assertEqual(paints, 2, "still painted")
+end)
+
+-- ---- the panel open on the first open, with the real shell, panel and views ----
+
+local PANEL_FILES = { "UI/RightPanel.lua", "UI/Panel/Now.lua" }
+
+T("a fresh window opens with the panel open and builds the Now view once, on the host under the tabs", function()
+    local rig = Loaded({ panelFiles = PANEL_FILES })
+    rig.impl.Open(true)
+    assertEqual(rig.impl.IsOpen(), true, "open")
+    assertEqual(#rig.builderCalls, 1, "the Now builder ran once")
+    assertEqual(rig.builderCalls[1].view, "now", "the Now view")
+    local _, _, _, _, panel = rig.ns.Window.Regions()
+    local card = panel.children[1]
+    assertEqual(#card.children, 4, "three tabs and the host")
+    local host = card.children[4]
+    assertEqual(rig.builderCalls[1].host, host, "the host under the tabs, inside the panel region")
+    assertEqual(host.parent, card, "in the card")
+    assertEqual(host.children[1] ~= nil, true, "the view's frame is in the host")
+    rig.impl.Close(true)
+    rig.impl.Open(true)
+    assertEqual(#rig.builderCalls, 1, "not built again on the next open")
+end)
+
+T("a fresh window with the Lyrics view saved makes its pane once, with a parent", function()
+    local rig = NewRig({ panelFiles = { "UI/RightPanel.lua", "UI/Panel/Lyrics.lua" }, db = { panelView = "lyrics" } })
+    local created = {}
+    rig.api.Panes = { Lyrics = { Create = function(parent, opts)
+        local pane = CreateFrame("Frame", nil, parent)
+        created[#created + 1] = { parent = parent, opts = opts }
+        return pane
+    end } }
+    rig.Load()
+    rig.impl.Open(true)
+    assertEqual(#created, 1, "one pane")
+    assertEqual(created[1].parent ~= nil, true, "with a parent")
+    local _, _, _, _, panel = rig.ns.Window.Regions()
+    local host = panel.children[1].children[4]
+    assertEqual(created[1].parent.parent, host, "the view's frame is in the host")
+    assertEqual(created[1].opts.followAnchor, host, "the follow button is anchored to the host")
 end)

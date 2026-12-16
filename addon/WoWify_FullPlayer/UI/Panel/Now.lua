@@ -25,7 +25,7 @@ local _, ns = ...
 local Now = {}
 ns.PanelNow = Now
 
-local GAP = 12 -- between the cover, the texts and the box (the mockup's gap)
+local GAP = 12 -- between the cover, the texts and the box (the design's gap)
 local TEXT_GAP = 2 -- the title to the artist
 local TITLE_HEIGHT = 26 -- a line of the large title and the room for its descenders
 local ARTIST_HEIGHT = 18
@@ -251,6 +251,15 @@ local function Build(host)
         if track then PaintTrack(model) end
         if boxKeys then PaintBox(model) end
     end
+
+    -- The anchors may not have settled when the builder runs (a width of 0 lays nothing out);
+    -- the frame's own size then tells when there is something to lay out, and only a changed size does.
+    local laidW, laidH
+    frame:SetScript("OnSizeChanged", function(_, width, height)
+        if width == laidW and height == laidH then return end
+        laidW, laidH = width, height
+        Layout()
+    end)
 
     Layout()
     return { frame = frame, Paint = Paint, Theme = Theme, Layout = Layout }

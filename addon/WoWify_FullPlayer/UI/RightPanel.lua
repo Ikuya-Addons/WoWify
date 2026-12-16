@@ -30,7 +30,7 @@ local _, ns = ...
 local RightPanel = {}
 ns.RightPanel = RightPanel
 
-local PAD = 14 -- the card's edge to its contents (the mockup's card padding)
+local PAD = 14 -- the card's edge to its contents (the design's card padding)
 local SECTION_GAP = 12 -- the tabs to the view
 local TAB_GAP = 16 -- between two tabs
 local TAB_HEIGHT = 24 -- a label and the room for its line
@@ -217,6 +217,7 @@ end
 -- Paints the active view for a state that is known to be shown. `changed` nil is "everything".
 local function PaintShown(changed, state)
     EnsureCard()
+    if not card then return end -- the window has not handed over the panel region yet
     wasShown = true
     if pending then
         local theme = pending
@@ -247,6 +248,7 @@ end
 -- When the panel comes back after a time without room (or shows for the first time because the
 -- window was opened narrow), the window repaints nothing by itself: this paints it in full.
 function RightPanel.Layout(layout)
+    if not panelRegion then return end -- before the build: nothing to lay out, nothing to show
     if not Shown(layout) then
         wasShown = false
         return

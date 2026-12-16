@@ -685,9 +685,11 @@ end
 -- window out again, repaints, and has the link look for the queue or lyrics now.
 -- Returns whether anything changed.
 function Window.PressPanel(view)
+    local wasOpen = ns.panel:IsOpen()
     if not ns.panel:Press(view) then return false end
     if frame and sizeW and sizeH then
-        Relayout(sizeW, sizeH, true)
+        -- Only opening or closing changes the layout; a switch of view needs the repaint alone.
+        Relayout(sizeW, sizeH, ns.panel:IsOpen() ~= wasOpen)
         if frame:IsShown() then
             Window.Changed(nil, Api().State.Get())
             local link = Api().Link

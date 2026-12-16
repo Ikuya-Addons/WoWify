@@ -372,6 +372,28 @@ test("now view: a panel too short for the box hides it, and taller shows it agai
     end)
 end)
 
+test("now view: built before the host has a width, it lays out when the size arrives, once per size", function()
+    With(nil, function(rig)
+        rig.load("UI/Panel/Now.lua")
+        local view = rig.show("now", 0, 0, PLAYING) -- the anchors have not settled yet
+        local p = Parts(view)
+        assertEqual(p.cover.width, nil, "no cover size from a width of 0")
+        assertEqual(type(view.frame.scripts.OnSizeChanged), "function", "watches its own size")
+        view.frame.scripts.OnSizeChanged(view.frame, 0, 0)
+        assertEqual(p.cover.width, nil, "still nothing for a width of 0")
+        rig.host.width, rig.host.height = 242, 520
+        view.frame.scripts.OnSizeChanged(view.frame, 242, 520)
+        assertEqual(p.cover.width, 242, "laid out at the new width")
+        assertEqual(p.cover.height, 242, "square")
+        p.cover.width = "marker"
+        view.frame.scripts.OnSizeChanged(view.frame, 242, 520)
+        assertEqual(p.cover.width, "marker", "the same size again does nothing")
+        rig.host.width = 200
+        view.frame.scripts.OnSizeChanged(view.frame, 200, 520)
+        assertEqual(p.cover.width, 200, "a new size lays out again")
+    end)
+end)
+
 test("now view: the texts sit under the cover and the box under the texts", function()
     With(nil, function(rig)
         rig.load("UI/Panel/Now.lua")
