@@ -8,12 +8,12 @@ local _, ns = ...
 --
 -- Costs next to nothing while idle: the session ticks twice a second only while
 -- there is a session or an invite waiting. The one event frame sees addon messages
--- of the two prefixes, and the whisper, group and guild chat lines, each of which
--- costs one plain search for the invite mark.
+-- of the two prefixes, and whispers, each of which costs one plain search for the
+-- invite mark.
 --
--- THE INVITE GOES OUT TWICE: as an addon message, and as one line of ordinary chat
--- the host's click sends (a whisper, or a line to the group or the guild). The chat
--- line ends with a mark that carries the session id. An addon that reads it treats
+-- AN INVITE OF ONE PLAYER GOES OUT TWICE: as an addon message, and as one whisper
+-- the host's click sends, which only that player sees (the host's own copy of it
+-- is hidden). The whisper ends with a mark that carries the session id. An addon that reads it treats
 -- it as the invite and shows the line with a link to join. Whichever arrives first
 -- counts; the other one finds the invite already there.
 --
@@ -174,35 +174,23 @@ function TogetherWire.ParseInviteLink(link)
     return link:match(LINK_PATTERN)
 end
 
--- Sends the invite line to the group, the guild or one player. At most once in
--- CHAT_INVITE_EVERY seconds to the same place, however often Invite is clicked.
+-- Sends the invite line to one player, as a whisper: nobody else sees it. A group
+-- or guild invite sends no chat line at all, since that would show in a chat
+-- everyone there reads. At most once in CHAT_INVITE_EVERY seconds to the same
+-- player, however often Invite is clicked.
 local function SendChatInvite(sid, target, name)
+    if target == "group" or target == "guild" or type(name) ~= "string" or name == "" then return false end
     local api = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if not api then return false end
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
         return false
     end
-    local chatType
-    if target == "guild" then
-        chatType = "GUILD"
-    elseif target == "group" then
-        -- UNVERIFIED: that Forever defines LE_PARTY_CATEGORY_INSTANCE; its value is 2.
-        if IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE or 2) then
-            chatType = "INSTANCE_CHAT"
-        elseif IsInRaid and IsInRaid() then
-            chatType = "RAID"
-        else
-            chatType = "PARTY"
-        end
-    else
-        chatType = "WHISPER"
-    end
-    local key = chatType .. " " .. (name or "")
+    local key = name:lower()
     local t = GetTime()
     if chatSentAt[key] and t - chatSentAt[key] < CHAT_INVITE_EVERY then return false end
     chatSentAt[key] = t
-    -- UNVERIFIED: in game, that Forever lets an addon send a chat line on the player's click.
-    return (pcall(api, TogetherWire.InviteChatText(sid), chatType, nil, chatType == "WHISPER" and name or nil))
+    -- UNVERIFIED: in game, that Forever lets an addon send a whisper on the player's click.
+    return (pcall(api, TogetherWire.InviteChatText(sid), "WHISPER", nil, name))
 end
 
 local function IsIgnored(name)
@@ -627,13 +615,8 @@ local function OnChatLine(carrier, text, sender)
     session:OnChatInvite(sid, sender, carrier)
 end
 
-local CHAT_CARRIERS = {
-    CHAT_MSG_WHISPER = "WHISPER", CHAT_MSG_PARTY = "PARTY", CHAT_MSG_PARTY_LEADER = "PARTY",
-    CHAT_MSG_RAID = "RAID", CHAT_MSG_RAID_LEADER = "RAID", CHAT_MSG_GUILD = "GUILD",
-    CHAT_MSG_INSTANCE_CHAT = "INSTANCE_CHAT", CHAT_MSG_INSTANCE_CHAT_LEADER = "INSTANCE_CHAT",
-}
-for event, carrier in pairs(CHAT_CARRIERS) do
-    handlers[event] = function(text, sender) OnChatLine(carrier, text, sender) end
+function handlers.CHAT_MSG_WHISPER(text, sender)
+    OnChatLine("WHISPER", text, sender)
 end
 
 -- What a chat frame shows for an invite line of someone else: the sentence with the
@@ -642,6 +625,12 @@ local function ChatFilter(_, _, text, sender, ...)
     local sid = TogetherWire.ParseInviteChat(text)
     if not sid or not Readable(sender) or (session and session:IsHosting()) then return false end
     return false, TogetherWire.InviteChatLine(sender, sid), sender, ...
+end
+
+-- The host's own copy of the whisper ("To Name: ...") is not shown: the addon
+-- already said whom it invited.
+local function OwnChatFilter(_, _, text)
+    return TogetherWire.ParseInviteChat(text) ~= nil
 end
 
 -- A click on the link of an invite line: the invite is taken as if it had just
@@ -681,7 +670,8 @@ local function HookChat()
     -- UNVERIFIED: which of the two names Forever has for the chat filter list.
     local add = (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter) or ChatFrame_AddMessageEventFilter
     if add then
-        for event in pairs(CHAT_CARRIERS) do pcall(add, event, ChatFilter) end
+        pcall(add, "CHAT_MSG_WHISPER", ChatFilter)
+        pcall(add, "CHAT_MSG_WHISPER_INFORM", OwnChatFilter)
     end
     -- UNVERIFIED: in game, that Forever passes a click on an "addon:" link to the
     -- "SetItemRef" callback, as the mainline client does. The invite window and
