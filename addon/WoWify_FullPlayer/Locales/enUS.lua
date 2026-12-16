@@ -65,4 +65,18 @@ L.FULLPLAYER_NOTICE_SLOTS = "WoWify's link is running low for this game session.
 L.FULLPLAYER_NOTICE_COVERS = "Cover pictures are running low. Type /reload to free them."
 L.FULLPLAYER_NOTICE_DISMISS = "Dismiss"
 
+-- Logic/Timing.lua and the /wowifyfull timing command.
+L.FULLPLAYER_TIMING_MS = "%.0f ms"
+L.FULLPLAYER_TIMING_ROWS = "(%d rows)"
+L.FULLPLAYER_TIMING_CACHED = "(cached)"
+L.FULLPLAYER_TIMING_BIND = "bind %s: %d rows, mean %.2f ms, max %.1f ms"
+L.FULLPLAYER_TIMING_NONE = "No timing records yet. Open or move around the window first."
+L.FULLPLAYER_TIMING_SYSTEM = "frame rate %.0f, memory %.0f KB"
+L.FULLPLAYER_TIMING_FPS = "frame rate %.0f"
+L.FULLPLAYER_TIMING_MEMORY = "memory %.0f KB"
+L.FULLPLAYER_TIMING_ON = "Timing is on. Open or move around the window, then type /wowifyfull timing."
+L.FULLPLAYER_TIMING_OFF = "Timing is off."
+L.FULLPLAYER_TIMING_RESET = "Timing records cleared."
+L.FULLPLAYER_TIMING_USAGE = "Usage: /wowifyfull timing [on|off|reset]"
+
 ns.L = L
