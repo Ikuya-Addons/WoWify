@@ -19,6 +19,7 @@ globals = {
     -- This addon's saved variables are written as globals by the client.
     "WoWifyDB",
     "WoWifyThemes",
+    "WoWifyFullPlayerDB",
     "SlashCmdList",
     "SLASH_WOWIFY1",
 

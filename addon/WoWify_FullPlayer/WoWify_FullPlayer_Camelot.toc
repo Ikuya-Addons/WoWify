@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: WoWify - Full Player
+## Notes: A large Spotify-style window for WoWify
+## Version: 0.1.0-dev
+## Dependencies: WoWify
+## LoadOnDemand: 1
+## SavedVariables: WoWifyFullPlayerDB
+## X-Flavor: forever
+## IconTexture: Interface\AddOns\WoWify\media\icon
+## AllowLoadGameType: camelot
+
+Core.lua

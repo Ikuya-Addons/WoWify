@@ -1,0 +1,8 @@
+<Bindings>
+    <!-- Loaded by the client on its own: not listed in either .toc. The script
+         runs in the global environment, so it goes through the game's own
+         EventRegistry with a name only WoWify listens for. No key is assigned. -->
+    <Binding name="WOWIFY_FULLPLAYER_TOGGLE" header="WOWIFY">
+        if EventRegistry then EventRegistry:TriggerEvent("WoWify.FullPlayerToggle") end
+    </Binding>
+</Bindings>
