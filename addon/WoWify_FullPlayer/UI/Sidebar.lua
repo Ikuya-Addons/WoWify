@@ -430,7 +430,11 @@ local function Repaint(snapshot)
     local current = ns.pages and ns.pages:Current() or nil
     local openItem = Sidebar.OpenItem(current)
     local isAnnounced = (state.libraryRev or 0) ~= 0
-    local indexSame = painted and last.rows == view.rows and last.total == view.total
+    -- Two empty row lists are the same (the library hands out a new empty table each call while
+    -- no index is loaded).
+    local bothEmpty = painted and #(last.rows or EMPTY) == 0 and #(view.rows or EMPTY) == 0
+    local indexSame = painted and (last.rows == view.rows or bothEmpty)
+        and last.total == view.total
         and last.failed == view.failed and last.loading == view.loading
         and last.announced == isAnnounced
     if indexSame and last.saved == saved and last.compact == compact then
@@ -493,6 +497,11 @@ function Sidebar.Build(regions, layout)
     painted, shownChips, announced, last = false, 0, false, {}
     panel = CreateFrame("Frame", nil, regions.sidebar)
     panel:SetAllPoints(regions.sidebar)
+    -- The window tells the library nothing shows when it hides: the rows are reported again
+    -- when it shows. (Before the first paint the paint itself reports.)
+    panel:SetScript("OnShow", function()
+        if painted then list:Refresh(true) end
+    end)
 
     heading = CreateFrame("Button", nil, panel)
     heading:SetHeight(HEAD_HEIGHT)

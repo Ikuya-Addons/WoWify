@@ -335,6 +335,49 @@ test("hiding the window lets the page go; showing it again shows the page again"
     end)
 end)
 
+test("hiding the window clears every report and tells the library once, 0 for both", function()
+    With(nil, function(rig)
+        local library = rig.register("library")
+        rig.build(); rig.paint(nil)
+        rig.Page.ReportIndexVisible("sidebar", 8)
+        rig.Page.ReportIndexVisible("grid", 5)
+        rig.Page.ReportViewRows("sidebar", 12)
+        rig.Page.ReportViewRows("list", 9)
+        local indexCalls, rowCalls = #rig.indexLast, #rig.viewRows
+        rig.panel.scripts.OnHide(rig.panel)
+        assertEqual(library.hides, 1)
+        assertEqual(#rig.indexLast, indexCalls + 1, "one call")
+        assertEqual(rig.indexLast[#rig.indexLast], 0)
+        assertEqual(#rig.viewRows, rowCalls + 1, "one call")
+        assertEqual(rig.viewRows[#rig.viewRows], 0)
+        -- Nothing of the closed window is remembered: the next report stands alone.
+        assertEqual(rig.Page.ReportIndexVisible("grid", 3), 3)
+        assertEqual(rig.Page.ReportViewRows("list", 4), 4)
+    end)
+end)
+
+test("a build forgets what was reported and tells the library 0", function()
+    With(nil, function(rig)
+        rig.register("library")
+        rig.build()
+        rig.Page.ReportIndexVisible("sidebar", 8)
+        rig.Page.ReportViewRows("sidebar", 12)
+        rig.build()
+        assertEqual(rig.indexLast[#rig.indexLast], 0)
+        assertEqual(rig.viewRows[#rig.viewRows], 0)
+        assertEqual(rig.Page.ReportIndexVisible("grid", 2), 2, "the old sidebar report is gone")
+    end)
+end)
+
+test("two addresses that differ in the artist they sit under are different pages", function()
+    local Same = Pure().SameAddress
+    local base = { kind = "searchList", query = "q", item = 2, artist = "A" }
+    assertEqual(Same(base, { kind = "searchList", query = "q", item = 2, artist = "B" }), false)
+    assertEqual(Same({ kind = "artist", query = "q", item = 1, name = "R" },
+        { kind = "artist", query = "q", item = 1, name = "R", fromArtist = "A" }), false)
+    assertEqual(Same(base, { kind = "searchList", query = "q", item = 2, artist = "A", name = "x" }), true)
+end)
+
 test("theme and layout reach only the page on show; a page shown later is styled then", function()
     With(nil, function(rig)
         local library, list = rig.register("library"), rig.register("list")

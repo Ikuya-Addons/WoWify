@@ -70,11 +70,12 @@ function Page.Status(problem, view, held)
 end
 
 -- Whether two addresses are the same page. A page is its kind and the row or query it
--- names; the other fields (name, sub, art) only describe it.
+-- names, and the artist page it sits under; the other fields (name, sub, art) only describe it.
 function Page.SameAddress(a, b)
     if a == b then return true end
     if a == nil or b == nil then return false end
     return a.kind == b.kind and a.item == b.item and a.query == b.query
+        and a.artist == b.artist and a.fromArtist == b.fromArtist
 end
 
 -- The last index row each source (the sidebar, the grid) shows; the library is told the
@@ -91,6 +92,16 @@ function Page.ReportIndexVisible(source, index)
     end
     ns.api.Link.Library.SetIndexLastVisible(best)
     return best
+end
+
+-- Forgets every source and tells the library, once, that nothing shows: a closed or rebuilt
+-- window leaves no row counts behind. The sidebar reports again when it is shown.
+local function ClearReports()
+    reported, reportedRows = {}, {}
+    local Library = ns.api and ns.api.Link and ns.api.Link.Library
+    if not Library then return end
+    Library.SetIndexLastVisible(0)
+    if Library.SetViewRows then Library.SetViewRows(0) end
 end
 
 -- How many list rows each source (the sidebar, the open list) shows at once; the library is
@@ -146,6 +157,8 @@ local function RememberAddress(address)
     shownAddress.kind = address and address.kind or nil
     shownAddress.item = address and address.item or nil
     shownAddress.query = address and address.query or nil
+    shownAddress.artist = address and address.artist or nil
+    shownAddress.fromArtist = address and address.fromArtist or nil
 end
 
 -- The text the shared states say; a failure's own reason is the page logic's.
@@ -260,6 +273,8 @@ local function OnPanelHide()
     shownPage = nil
     active = false
     shownAddress.kind, shownAddress.item, shownAddress.query = nil, nil, nil
+    shownAddress.artist, shownAddress.fromArtist = nil, nil
+    ClearReports()
 end
 
 function Page.Build(regions, newLayout)
@@ -267,7 +282,7 @@ function Page.Build(regions, newLayout)
     holders, themedAt = {}, {}
     shownPage, shownText, overlayShown = nil, nil, false
     active = false
-    reported, reportedRows = {}, {}
+    ClearReports()
     shownAddress = {}
     colours, theme = nil, nil
 

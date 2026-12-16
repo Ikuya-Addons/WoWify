@@ -441,6 +441,40 @@ test("the last visible row feeds the index; empty and unlinked libraries do not"
     end)
 end)
 
+test("the sidebar reports its rows again each time the window shows it", function()
+    With(nil, function(rig)
+        rig.build()
+        local panel = rig.sidebar.children[1]
+        assertEqual(type(panel.scripts.OnShow), "function")
+        panel.scripts.OnShow(panel)
+        assertEqual(rig.refreshes(), 0, "nothing painted yet: the first paint reports")
+        rig.paint(nil)
+        local before = rig.refreshes()
+        panel.scripts.OnShow(panel)
+        assertEqual(rig.refreshes(), before + 1, "the list is refreshed, which reports its visible rows")
+    end)
+end)
+
+test("two empty index lists are no change: the sidebar does not rebuild on every navigation", function()
+    With({ rev = 0 }, function(rig)
+        rig.view = { rows = {}, total = 0, loading = false, failed = false }
+        rig.build(); rig.paint(nil)
+        local before = rig.refreshes()
+        rig.view = { rows = {}, total = 0, loading = false, failed = false } -- as IndexView hands out
+        rig.paint(nil)
+        rig.paint({ library = true })
+        assertEqual(rig.refreshes(), before)
+    end)
+    With(nil, function(rig)
+        rig.view = { rows = {}, total = 3, loading = true, failed = false }
+        rig.build(); rig.paint(nil)
+        local before = rig.refreshes()
+        rig.view = { rows = Index().rows, total = 3, loading = true, failed = false }
+        rig.paint({ library = true })
+        assertEqual(rig.refreshes(), before + 1, "rows that arrived are a change")
+    end)
+end)
+
 test("under a filter the last visible display row maps to its own index row", function()
     With({ filter = "albums" }, function(rig)
         rig.build(); rig.paint(nil)
