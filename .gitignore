@@ -9,6 +9,8 @@ docs/
 .agents/
 spike/
 companion/cmd/padprobe/
+skills-lock.json
 
 addon/WoWify/linkdata/
 addon/WoWify/art/
+addon.zip
