@@ -1005,6 +1005,9 @@ local ICON_BUTTON_NATIVE_INSET = { left = 5 / 32, right = 6 / 32, top = 6 / 32, 
 --                  sit in the middle of its line or a picture that does not
 --                  sit in the middle of its file.
 --   iconSize       side of an atlas or texture icon (default: size less 8).
+--   flat           true for a button that is wider than it is tall (a text
+--                  label): it is painted from the theme's button colours in
+--                  every theme, never with the native square art.
 --   enabled        bool, default true.
 --   active         nil | true | false. nil means "not a toggle" -- the icon
 --                  always renders in buttonIcon. true/false means "this IS
@@ -1194,7 +1197,10 @@ function Widgets.CreateIconButton(parent, opts)
     end
 
     local function ApplyStyle(theme)
-        local isNative = theme.buttonStyle == "native"
+        -- The native art is a square: stretched over a wide button its corners
+        -- cover the label, so a button that asks for it (opts.flat) is painted
+        -- from the theme's own button colours in every theme.
+        local isNative = theme.buttonStyle == "native" and not opts.flat
         button.NativeSkin:SetShown(isNative)
         button.FlatBg:SetShown(not isNative)
         button.FlatBorderTop:SetShown(not isNative)

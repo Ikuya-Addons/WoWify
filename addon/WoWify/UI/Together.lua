@@ -509,7 +509,7 @@ end
 -- A text button: the player's icon button with its text as the glyph, sized to it.
 local function TextButton(parent, text, tooltip, onClick)
     local button = ns.Widgets.CreateIconButton(parent, {
-        icon = { glyph = text }, tooltip = tooltip, onClick = onClick,
+        icon = { glyph = text }, tooltip = tooltip, onClick = onClick, flat = true,
     })
     button:SetHeight(CONTROL_HEIGHT)
     button.labelText = text
