@@ -813,10 +813,18 @@ end
 -- Slash command
 -- ============================================================================
 
+-- The command the sub-addon's Core registered before this file ran, if any.
+local realHandler = SlashCmdList["WOWIFYFULL"]
+
 local function HandleSlashCommand(msg)
     local words = {}
     for word in tostring(msg or ""):gmatch("%S+") do words[#words + 1] = word:lower() end
     local name = words[1]
+    if name == "timing" and realHandler then
+        -- The readout belongs to the real command; it is handed on as typed.
+        realHandler(msg)
+        return
+    end
     if name == "stop" then
         Harness.Stop()
         print("WoWify full player harness: stopped. Type /reload before using the real link again.")

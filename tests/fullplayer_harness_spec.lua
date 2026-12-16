@@ -124,7 +124,7 @@ local function NewRig(options)
         "WoWify_FullPlayer/Logic/PageCache.lua", "WoWify_FullPlayer/Logic/Layout.lua",
         "WoWify_FullPlayer/Logic/Transition.lua", "WoWify_FullPlayer/Logic/Rows.lua",
         "WoWify_FullPlayer/Logic/Pages.lua", "WoWify_FullPlayer/Logic/Budget.lua",
-        "WoWify_FullPlayer/UI/Window.lua", "WoWify_FullPlayer/UI/Harness.lua",
+        "WoWify_FullPlayer/Logic/Timing.lua", "WoWify_FullPlayer/UI/Window.lua",
     }) do
         assert(loadfile(ROOT .. path))("WoWify_FullPlayer", ns)
     end
@@ -132,6 +132,8 @@ local function NewRig(options)
     rig.ns = ns
     -- Core.lua's event frame is the last frame made while loading the sub-addon.
     rig.coreFrame = rig.frames[#rig.frames]
+    -- The harness is the last file of its scratch copy and takes the command over from Core.
+    assert(loadfile(ROOT .. "WoWify_FullPlayer/UI/Harness.lua"))("WoWify_FullPlayer", ns)
     return rig
 end
 
@@ -523,6 +525,17 @@ T("an unknown scenario prints the list and stops", function()
     assertEqual(#rig.printed, 1, "one line")
     assertEqual(rig.ns.Window.IsOpen(), false, "closed")
     assertEqual(rig.ns.api, rig.api, "nothing swapped")
+end)
+
+T("the harness hands timing commands on to the real command and keeps its scenarios", function()
+    local rig = Loaded()
+    SlashCmdList.WOWIFYFULL("timing on")
+    assertEqual(rig.ns.Timing.IsOn(), true, "switched on")
+    assertEqual(rig.printed[#rig.printed], rig.ns.L.FULLPLAYER_TIMING_ON, "said so")
+    SlashCmdList.WOWIFYFULL("timing off")
+    assertEqual(rig.ns.Timing.IsOn(), false, "switched off")
+    SlashCmdList.WOWIFYFULL("library")
+    assertEqual(rig.ns.Window.IsOpen(), true, "a scenario still runs")
 end)
 
 T("the slash command takes a scenario, a theme and a size", function()

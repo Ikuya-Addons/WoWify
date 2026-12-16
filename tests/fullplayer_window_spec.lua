@@ -197,6 +197,8 @@ local function NewRig(options)
         CreateFrame = WrapCreate,
         UIParent = uiParent,
         UISpecialFrames = {},
+        SlashCmdList = {},
+        SLASH_WOWIFYFULL1 = false,
         WoWify = api,
         WoWifyFullPlayerDB = options.db,
         WoWifyFullPlayerFrame = false,

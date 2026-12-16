@@ -226,3 +226,23 @@ function Timing.Lines()
     if system then lines[#lines + 1] = system end
     return lines
 end
+
+-- The text of `/wowifyfull timing <arg>`: arg is "on", "off", "reset" or nothing (print).
+-- Returns the lines to print; nothing is printed here.
+function Timing.Command(arg)
+    arg = arg and tostring(arg):lower() or nil
+    if arg == "on" then
+        Timing.SetOn(true)
+        -- No saved table (the main addon did not match): it cannot be switched on.
+        return { Timing.IsOn() and ns.L.FULLPLAYER_TIMING_ON or ns.L.FULLPLAYER_TIMING_OFF }
+    elseif arg == "off" then
+        Timing.SetOn(false)
+        return { ns.L.FULLPLAYER_TIMING_OFF }
+    elseif arg == "reset" then
+        Timing.Reset()
+        return { ns.L.FULLPLAYER_TIMING_RESET }
+    elseif arg == nil or arg == "" then
+        return Timing.Lines()
+    end
+    return { ns.L.FULLPLAYER_TIMING_USAGE }
+end

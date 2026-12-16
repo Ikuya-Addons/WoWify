@@ -35,3 +35,21 @@ end)
 for event in pairs(handlers) do
     pcall(frame.RegisterEvent, frame, event)
 end
+
+-- /wowifyfull timing [on|off|reset]: the loading and paint-time readout. Prints only when
+-- the player types it.
+local function SayLines(lines)
+    for _, line in ipairs(lines) do
+        print(line)
+    end
+end
+
+SLASH_WOWIFYFULL1 = "/wowifyfull"
+SlashCmdList["WOWIFYFULL"] = function(msg)
+    local word, rest = tostring(msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    if word:lower() == "timing" and ns.Timing then
+        SayLines(ns.Timing.Command(rest ~= "" and rest or nil))
+        return
+    end
+    print(ns.L.FULLPLAYER_TIMING_USAGE)
+end

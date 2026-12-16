@@ -235,3 +235,23 @@ test("the default clock reads debugprofilestop, else the game time", function()
     assertEqual(ns.Timing.Now(), 2000, "game time in ms")
     _G.debugprofilestop, _G.GetTime = savedProfile, savedTime
 end)
+
+test("the command switches, prints, resets and explains", function()
+    local T = Fresh(true)
+    assertEqual(T.Command("on")[1], "Timing is on. Open or move around the window, then type /wowifyfull timing.", "on")
+    assertEqual(T.IsOn(), true, "is on")
+    T.Begin("page", "list")
+    assertEqual(#T.Records(), 1, "recorded")
+    assertEqual(T.Command("RESET")[1], "Timing records cleared.", "reset, any case")
+    assertEqual(#T.Records(), 0, "cleared")
+    assertEqual(T.Command(nil)[1], "No timing records yet. Open or move around the window first.", "print")
+    assertEqual(T.Command("off")[1], "Timing is off.", "off")
+    assertEqual(T.IsOn(), false, "is off")
+    assertEqual(T.Command("fast")[1], "Usage: /wowifyfull timing [on|off|reset]", "usage")
+end)
+
+test("the command cannot switch on without a saved table", function()
+    local T, ns = Fresh(true)
+    ns.db = nil
+    assertEqual(T.Command("on")[1], "Timing is off.", "still off")
+end)
