@@ -236,8 +236,31 @@ end
 
 local ROW_HEIGHT_DEFAULT = 20
 local SCROLLBAR_GUTTER = 18 -- reserves room for MinimalScrollBar so rows never sit under it.
+List.SCROLLBAR_GUTTER = SCROLLBAR_GUTTER -- published: a page that lays out inside the list needs it
 local ROW_HOVER_INSET = 0
 local ROW_DIVIDER_UNITS = 1
+
+-- ns.Panes.List.ConfigureExtent(view, rowHeight, rowHeightFor) -> usesCalculator
+--
+-- Sets how tall the view's rows are. The fixed `rowHeight` is always set (it is what a
+-- view without a calculator uses, and the fallback for a row the calculator cannot size).
+-- With `rowHeightFor(data) -> number` the view's per-element calculator asks for each row's
+-- height from the row's data. UNVERIFIED: ScrollBoxListLinearViewMixin:
+-- SetElementExtentCalculator(function(dataIndex, elementData) -> extent) on this client
+-- (Blizzard's own ScrollBox view; not found in the generated documentation). It is
+-- feature-tested and called under pcall: a client without it keeps the fixed height.
+function List.ConfigureExtent(view, rowHeight, rowHeightFor)
+    view:SetElementExtent(rowHeight)
+    if type(rowHeightFor) ~= "function" or type(view.SetElementExtentCalculator) ~= "function" then
+        return false
+    end
+    local ok = pcall(view.SetElementExtentCalculator, view, function(_, elementData)
+        local height = rowHeightFor(elementData and elementData.data)
+        if type(height) == "number" and height > 0 then return height end
+        return rowHeight
+    end)
+    return ok
+end
 
 -- Whether the cursor is over `frame`. UNVERIFIED: Frame:IsMouseOver() on
 -- Forever; falls back to the global MouseIsOver (also UNVERIFIED), and to
@@ -284,6 +307,10 @@ end
 --   onHover(data) optional; the row the pointer rests on, or nil when it
 --                leaves a row.
 --   rowHeight    fixed row height in px (default 20).
+--   rowHeightFor(data) -> px, optional. Rows of different heights: asked for each row's
+--                height from its data (see ConfigureExtent). Without it, or on a client
+--                whose view has no per-element calculator, every row is `rowHeight`. Visible
+--                range, onLastVisible and LoadedRowsUpTo count rows by index, not by height.
 --   getData()    -> array. Called on every Refresh(); never cached across
 --                calls, so a caller whose underlying data changed (e.g. a
 --                new ns.State.Set) sees it the next refresh.
@@ -368,7 +395,7 @@ function List.Create(parent, opts)
     local headerShown = false
 
     local view = CreateScrollBoxListLinearView()
-    view:SetElementExtent(rowHeight)
+    List.ConfigureExtent(view, rowHeight, opts.rowHeightFor)
     view:SetElementInitializer("Button", function(button, elementData)
         -- List.BindButtonToList does the ownership check/region wipe (see
         -- its own comment for the full history -- it replaces what used

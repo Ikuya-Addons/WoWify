@@ -230,6 +230,46 @@ test("BindButtonToList hides a different pane's leftover field when a button is 
 end)
 
 -- ============================================================================
+-- ns.Panes.List.ConfigureExtent: the optional per-row height
+-- ============================================================================
+
+local function FakeView(withCalculator)
+    local view = { extent = nil }
+    function view:SetElementExtent(h) self.extent = h end
+    if withCalculator then
+        function view:SetElementExtentCalculator(fn) self.calculator = fn end
+    end
+    return view
+end
+
+test("ConfigureExtent without rowHeightFor keeps the one fixed height", function()
+    local List = FreshList()
+    local view = FakeView(true)
+    assertEqual(List.ConfigureExtent(view, 20, nil), false, "no calculator in use")
+    assertEqual(view.extent, 20)
+    assertEqual(view.calculator, nil, "the view's calculator is left alone")
+end)
+
+test("ConfigureExtent with rowHeightFor hands each row's data to it and uses its height", function()
+    local List = FreshList()
+    local view = FakeView(true)
+    local seen
+    assertEqual(List.ConfigureExtent(view, 20, function(data) seen = data; return data and data.h end), true)
+    assertEqual(view.extent, 20, "the fixed height stays as the fallback")
+    assertEqual(view.calculator(7, { data = { h = 44 }, index = 7 }), 44)
+    assertEqual(seen.h, 44, "the calculator received the row data, not the element")
+    assertEqual(view.calculator(1, { data = { h = "x" }, index = 1 }), 20, "an unusable height falls back")
+    assertEqual(view.calculator(1, nil), 20, "no element falls back")
+end)
+
+test("ConfigureExtent on a view without a calculator keeps the fixed height", function()
+    local List = FreshList()
+    local view = FakeView(false)
+    assertEqual(List.ConfigureExtent(view, 230, function() return 44 end), false)
+    assertEqual(view.extent, 230)
+end)
+
+-- ============================================================================
 -- ns.Panes.Lyrics.LineAt
 -- ============================================================================
 
