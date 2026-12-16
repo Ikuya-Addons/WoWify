@@ -501,6 +501,14 @@ local function OnHidden()
     frame:StopMovingOrSizing()
     StopRunning()
     if ns.Timing and ns.Timing.IsOn() then ns.Timing.End() end
+    -- Hidden only because a parent is (Alt+Z, a cinematic): the frame's own shown flag is
+    -- still set (IsShown, not IsVisible), so the window stays open and the small player
+    -- stays away. OnShowed takes the subscriptions again when the parent shows.
+    if frame:IsShown() then
+        -- An animation stopped half way would never finish: settle it at its end.
+        if state == "opening" or state == "closing" then Window.Event("finished") end
+        return
+    end
     -- Hidden by the game (Escape) or by anything else: the state machine learns of it.
     if state ~= "closed" then Window.Event("hidden") end
 end
