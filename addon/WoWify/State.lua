@@ -34,6 +34,9 @@ local CLEAR = {}
 local function DefaultSnapshot()
     return {
         connected = false,
+        -- True from the moment the player is opened until the companion has
+        -- answered once (or the wait ran out): what is known may be old.
+        syncing = false,
         source = nil,
         playing = false,
         title = nil,

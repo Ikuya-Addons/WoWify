@@ -44,6 +44,8 @@ L.WOWIFY_UI_VOLUME_PLACEHOLDER = "--" -- volume percent label while the volume c
 
 -- Disabled-control tooltip reasons (ns.Player.ComputeControlState).
 L.WOWIFY_UI_REASON_NOT_CONNECTED = "Not connected to a source yet."
+-- Title-row text, and every control's reason, while a just-opened player waits for its first answer.
+L.WOWIFY_UI_LOADING = "Loading..."
 L.WOWIFY_UI_REASON_NO_NEXT = "This source doesn't support skipping forward."
 L.WOWIFY_UI_REASON_NO_PREV = "This source doesn't support skipping back."
 L.WOWIFY_UI_REASON_NO_SEEK = "This source doesn't support seeking."

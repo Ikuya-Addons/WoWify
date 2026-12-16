@@ -175,6 +175,11 @@ local RECOVER_STEP_SECONDS = 6
 -- client's timers stood still (a loading screen): nothing was read meanwhile,
 -- so the silence is not counted toward staleness.
 local TICK_GAP_SECONDS = 5
+-- How long a player that was just opened says "loading" with no answer. An
+-- answer lands within about 1.5 s of a request being shown and the first
+-- request goes out at once, so this covers one lost request; after it the
+-- player shows what it knows (the content, or "not connected").
+local SYNC_SECONDS = 5
 local QUEUE_ASK_SECONDS = 5
 -- After a list answer, look once more this much later: just past the library's
 -- wait after a "loading" answer.
@@ -208,6 +213,19 @@ local lastTickAt
 local pollFrame, tickTicker
 local unsubs = {}
 local wasVisible = true
+local syncUntil -- when the opened player stops saying "loading" by itself; nil when it is not
+
+-- The player was just opened: until an answer comes it says it is loading.
+local function BeginSync(now)
+    syncUntil = now + SYNC_SECONDS
+    ns.State.Set({ syncing = true })
+end
+
+local function EndSync()
+    if not syncUntil then return end
+    syncUntil = nil
+    ns.State.Set({ syncing = false })
+end
 local cadence             -- nil, or { base, startedAt?, index, queuedIndex, expectedGen }
 local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0 }
 local fallbackStore = {}  -- used when there are no SavedVariables (headless tests)
@@ -738,6 +756,7 @@ local function OnAnswer(gen, frame, askedAt)
     if frame then Spend(gen + (frame.count - 1 - frame.index)) end
     lastPayloadAt = Now()
     if not ns.State.Get().connected then ns.State.Set({ connected = true }) end
+    EndSync()
     if frame then
         if frame.index == 0 then messageAskedAt = askedAt end
         -- Only a full STATE confirms a command; a queue answer says nothing
@@ -859,7 +878,9 @@ function Session.Tick()
     if visible ~= wasVisible then
         wasVisible = visible
         if not visible and not cadence then OnHidden() end
+        if not visible then EndSync() end
         if visible then discStep, discRolledAt = 0, nil end -- the user is looking: ask promptly
+        if visible and not cadence then BeginSync(now) end
         if visible and not cadence and state.connected then
             queue, showing = {}, nil
             lastPayloadAt = now
@@ -867,6 +888,7 @@ function Session.Tick()
             Session.Request()
         end
     end
+    if syncUntil and now >= syncUntil then EndSync() end
     if not visible and not cadence then return end
 
     if state.connected then
@@ -985,6 +1007,7 @@ end
 
 function Session.Stop()
     running = false
+    EndSync()
     for _, fn in ipairs(unsubs) do fn() end
     unsubs = {}
     -- What the lyrics module holds belongs to this run of the link: kept, the
@@ -1063,6 +1086,9 @@ function Session.Start(fixedNonce)
     booting, poolMissing, exhausted, discStep = true, false, false, 0
     recoverUntil, lastTickAt = nil, nil
     ns.Link.Strip.SetSessionToken(0)
+    -- A player that is already open when the link starts (logging in, /reload)
+    -- is loading too, instead of saying "not connected" for its first second.
+    if wasVisible then BeginSync(Now()) end
 
     unsubs[#unsubs + 1] = ns.State.Subscribe("connected", function(_, state)
         queue, showing = {}, nil

@@ -346,6 +346,23 @@ test("render state for a disconnected store disables every transport control", f
     end
 end)
 
+test("a loading player disables every control and says it is loading", function()
+    local Player = FreshPlayer()
+    local snapshot = ConnectedSnapshot({ syncing = true, playing = true, liked = true, shuffle = true,
+        canShuffle = true, canLike = true, canNext = true })
+    local state = Player.ComputeControlState(snapshot)
+    for _, name in ipairs({ "play", "next", "prev", "seek", "like", "shuffle", "repeatMode", "volume", "queueEdit" }) do
+        assertEqual(state[name].enabled, false, name .. " is off while loading")
+        assertEqual(state[name].disabledReason, "Loading...", name .. " says why")
+    end
+    assertEqual(state.play.active, false, "nothing looks lit from what the player knew before")
+    assertEqual(state.like.active, false, "like is not lit either")
+    assertEqual(Player.IsLoading(snapshot), true, "the snapshot reads as loading")
+    assertEqual(Player.IsLoading(ConnectedSnapshot()), false, "a plain connected one does not")
+    assertEqual(Player.ArtTexture(ConnectedSnapshot({ syncing = true, artSlot = 3 })), nil,
+        "no cover from before is shown while loading")
+end)
+
 test("render state for a connected store with canNext=false disables only next", function()
     local Player = FreshPlayer()
     local snapshot = ConnectedSnapshot({ canNext = false })

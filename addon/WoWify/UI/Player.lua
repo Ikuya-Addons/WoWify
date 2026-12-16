@@ -244,7 +244,7 @@ end
 -- Pure: the cover texture path (no file extension) for a connected snapshot
 -- whose artSlot is a number from 1 to 255, else nil.
 function Player.ArtTexture(snapshot)
-    if type(snapshot) ~= "table" or snapshot.connected ~= true then
+    if type(snapshot) ~= "table" or snapshot.connected ~= true or snapshot.syncing == true then
         return nil
     end
     return Player.ArtFilePath(snapshot.artSlot)
@@ -312,6 +312,12 @@ function Player.TogetherRoute(together, name)
     return "blocked"
 end
 
+-- Whether the player was just opened and has not heard from the companion
+-- since: what the snapshot holds may be old, so none of it is shown. Pure.
+function Player.IsLoading(snapshot)
+    return type(snapshot) == "table" and snapshot.syncing == true
+end
+
 function Player.ComputeControlState(snapshot, together)
     snapshot = snapshot or {}
     local connected = snapshot.connected == true
@@ -351,6 +357,14 @@ function Player.ComputeControlState(snapshot, together)
     }
     -- A disconnected player keeps its own reason: the connection comes first.
     if connected then ApplyTogether(controls, together) end
+    -- Loading comes before everything: nothing is usable, or lit, from what the
+    -- player knew before it was closed.
+    if Player.IsLoading(snapshot) then
+        for _, entry in pairs(controls) do
+            entry.enabled, entry.disabledReason = false, ns.L.WOWIFY_UI_LOADING
+            if entry.active ~= nil then entry.active = false end
+        end
+    end
     return controls
 end
 
@@ -1109,7 +1123,9 @@ local function RenderSnapshot(snapshot)
     snapshot = snapshot or ns.State.Get()
 
     local controlState = Player.ComputeControlState(snapshot, TogetherState())
-    local connected = snapshot.connected == true
+    local loading = Player.IsLoading(snapshot)
+    -- A loading player draws like a disconnected one, with its own words.
+    local connected = snapshot.connected == true and not loading
 
     if connected then
         if Player.ShouldScrollTitle(currentLayout, ns.db) then
@@ -1144,8 +1160,8 @@ local function RenderSnapshot(snapshot)
             albumLabel:Hide()
         end
     else
-        titleLabel:SetTextTruncated(ns.L.WOWIFY_UI_NOT_CONNECTED)
-        artistLabel:SetTextTruncated(ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
+        titleLabel:SetTextTruncated(loading and ns.L.WOWIFY_UI_LOADING or ns.L.WOWIFY_UI_NOT_CONNECTED)
+        artistLabel:SetTextTruncated(loading and "" or ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
         coArtistLabel:Hide()
         albumLabel:Hide()
     end
@@ -1173,7 +1189,8 @@ local function RenderSnapshot(snapshot)
     -- While the user drags the bar it shows the cursor, not the state.
     local dragging = seekDrag.IsActive()
     if not connected then
-        bar:SetIndeterminate(true, true)
+        -- Loading moves (something is being waited for); disconnected is parked.
+        bar:SetIndeterminate(true, not loading)
     elseif not dragging then
         bar:SetProgress(ns.State.Progress())
     end
@@ -1245,7 +1262,7 @@ local PROGRESS_TICK_SECONDS = 0.5 -- two looks a second, so the seconds never sk
 
 local function TickProgress()
     local state = ns.State.Get()
-    if not (state.connected and state.playing) or not bar then return end
+    if not (state.connected and state.playing) or state.syncing or not bar then return end
     if seekDrag.IsActive() then return end -- the bar follows the cursor until release
     bar:SetProgress(ns.State.Progress())
     elapsedLabel:SetText(FormatTime(ns.State.EffectivePosition()))
@@ -1896,6 +1913,11 @@ local function EnsureBuilt()
         if not progressTicker then
             progressTicker = C_Timer.NewTicker(PROGRESS_TICK_SECONDS, TickProgress)
         end
+        -- The link learns the player is open on its next pass; running that
+        -- pass now puts the loading state up with the window, not half a
+        -- second after what the player last knew.
+        local session = ns.Link and ns.Link.Session
+        if session and session.Tick then session.Tick() end
         FullRefresh()
     end)
     panel:HookScript("OnHide", function()

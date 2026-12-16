@@ -468,6 +468,59 @@ test("losing the companion flushes the reader's queue", function()
     ns.Link.Session.Stop()
 end)
 
+-- Opening the player: what it last knew may be old, so it says it is loading
+-- until the companion has answered once, or until the wait has run out.
+test("a player opened while linked is loading until the first answer", function()
+    local ns, disk, _, realPrint = Fresh()
+    local shown = true
+    ns.Player = { IsShown = function() return shown end }
+    Connected(ns, disk)
+    Done(realPrint)
+    Run(ns, 4, function(slot) Answer(ns, disk, "0badcafe", slot, Body("A", true, 0, 1000)) end)
+    assertEqual(ns.State.Get().syncing, false, "not loading while it is open and answered")
+    shown = false
+    Step(5)
+    shown = true
+    Step(0.5)
+    assertEqual(ns.State.Get().syncing, true, "loading as soon as it is open again")
+    Run(ns, 4, function(slot) AnswerNoChange(ns, disk, "0badcafe", slot) end,
+        function() return ns.State.Get().syncing == false end)
+    assertEqual(ns.State.Get().syncing, false, "an answer ends it, even one that says nothing changed")
+    assertEqual(ns.State.Get().connected, true, "and the link is still up")
+    ns.Link.Session.Stop()
+end)
+
+test("a player opened with no companion stops loading by itself and says not connected", function()
+    local ns, _, _, realPrint = Fresh()
+    local shown = false
+    ns.Player = { IsShown = function() return shown end }
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    Step(3)
+    assertEqual(ns.State.Get().syncing, false, "a closed player is not loading")
+    shown = true
+    Step(1)
+    assertEqual(ns.State.Get().syncing, true, "loading once it is open")
+    Step(6)
+    assertEqual(ns.State.Get().syncing, false, "the wait ran out")
+    assertEqual(ns.State.Get().connected, false, "and nothing answered")
+    ns.Link.Session.Stop()
+end)
+
+test("a player that is closed again stops loading", function()
+    local ns, _, _, realPrint = Fresh()
+    local shown = false
+    ns.Player = { IsShown = function() return shown end }
+    ns.Link.Session.Start("0badcafe")
+    Done(realPrint)
+    shown = true
+    Step(1)
+    shown = false
+    Step(1)
+    assertEqual(ns.State.Get().syncing, false, "nothing is loading for a closed player")
+    ns.Link.Session.Stop()
+end)
+
 -- Tick returns early while the player is hidden, but Strip's own announce
 -- ticker kept calling DisconnectedFrame, which named a fresh generation every
 -- ~4 s and Expected it. The player is not auto-shown at login, so a user who
