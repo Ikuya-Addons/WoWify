@@ -5,7 +5,8 @@ local _, ns = ...
 -- and the like button; in the centre shuffle, previous, play / pause, next, repeat and
 -- the progress bar with both times; on the right the three buttons of the side panel
 -- (now playing, lyrics, queue; greyed with a reason while the window has no room for
--- the panel) and the volume (only when the source can set it). It mirrors the small player's rules and commands: every button takes its
+-- the panel) and the volume (only when the source can set it). It mirrors the small
+-- player's rules and commands: every button takes its
 -- enabled / active / reason from Player.ComputeControlState(state, together), a click
 -- goes through Player.Control (the small player's own dispatcher, so Listen Along locks
 -- and routing are the same), the bar seeks through Player.SeekTo. Nothing is changed
