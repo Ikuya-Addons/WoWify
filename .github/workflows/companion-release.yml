@@ -1,7 +1,10 @@
 name: Companion release
 
 # Publishes the GitHub release for a version tag: the companion exe, the addon
-# archive, the Spicetify extension archive, a checksum file and its signature.
+# archives, the Spicetify extension archive, a checksum file and its signature.
+# The addons carry their own version (the newest tag that changed addon/), so a
+# companion-only release ships the same addon content under the older addon
+# version.
 # The Release workflow publishes the addon to the addon sites and does not
 # create the GitHub release, so the two never race.
 #
@@ -48,6 +51,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Check the tag
         run: |
@@ -56,6 +60,14 @@ jobs:
             throw "Release tags must look like v1.2.3 (three numbers). Got '$tag'."
           }
           "VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Find the addon version
+        shell: bash
+        run: |
+          out="$(bash tools/addon-version.sh "$GITHUB_REF_NAME")"
+          echo "$out"
+          echo "ADDON_VERSION=$(sed -n 's/^version=//p' <<<"$out")" >> "$GITHUB_ENV"
+          echo "ADDON_CHANGED=$(sed -n 's/^changed=//p' <<<"$out")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@v5
         with:
@@ -92,6 +104,7 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
           $ld = "-s -w -H=windowsgui " +
             "-X github.com/wowify/wowify/companion/internal/version.Version=$env:VERSION " +
+            "-X github.com/wowify/wowify/companion/internal/version.Addon=$env:ADDON_VERSION " +
             "-X github.com/wowify/wowify/companion/internal/update.Repo=$env:REPO " +
             "-X github.com/wowify/wowify/companion/internal/update.SigningKey=$env:SIGNING_PUBLIC_KEY"
           go build -ldflags $ld -o "$env:RUNNER_TEMP/out/wowify-companion.exe" ./cmd/wowify-companion
@@ -114,13 +127,13 @@ jobs:
           foreach ($name in 'WoWify.toc', 'WoWify_Camelot.toc') {
             $path = Join-Path $dir $name
             $text = [IO.File]::ReadAllText($path)
-            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:VERSION")
-            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:VERSION))\s*$") {
+            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:ADDON_VERSION")
+            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:ADDON_VERSION))\s*$") {
               throw "$name has no '## Version:' line"
             }
             [IO.File]::WriteAllText($path, $new, $utf8)
           }
-          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:ADDON_VERSION.zip"
           Push-Location $stage
           try {
             7z a -tzip $zip WoWify | Out-Null
@@ -130,7 +143,7 @@ jobs:
       - name: Check the archive layout
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:ADDON_VERSION.zip"
           $za = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $bad = @($za.Entries | Where-Object {
@@ -160,13 +173,13 @@ jobs:
           foreach ($name in 'WoWify_FullPlayer.toc', 'WoWify_FullPlayer_Camelot.toc') {
             $path = Join-Path $dir $name
             $text = [IO.File]::ReadAllText($path)
-            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:VERSION")
-            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:VERSION))\s*$") {
+            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:ADDON_VERSION")
+            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:ADDON_VERSION))\s*$") {
               throw "$name has no '## Version:' line"
             }
             [IO.File]::WriteAllText($path, $new, $utf8)
           }
-          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:VERSION.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:ADDON_VERSION.zip"
           Push-Location $stage
           try {
             7z a -tzip $zip WoWify_FullPlayer | Out-Null
@@ -176,7 +189,7 @@ jobs:
       - name: Check the Full Player archive layout
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:VERSION.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:ADDON_VERSION.zip"
           $za = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $bad = @($za.Entries | Where-Object {
@@ -205,7 +218,7 @@ jobs:
       - name: Write checksums
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'out'
-          $names = "wowify-companion.exe", "WoWify-$env:VERSION.zip", "WoWify_FullPlayer-$env:VERSION.zip",
+          $names = "wowify-companion.exe", "WoWify-$env:ADDON_VERSION.zip", "WoWify_FullPlayer-$env:ADDON_VERSION.zip",
             "wowify-spicetify-$env:VERSION.zip"
           $lines = foreach ($name in $names) {
             $h = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower()
@@ -226,6 +239,12 @@ jobs:
           go run ./cmd/signsums verify $sums
           if ($LASTEXITCODE -ne 0) { throw 'the signature does not verify' }
 
+      # Git Bash on the runner, so the notes script runs the same as in CI. The
+      # subjects are only printed into a file, never evaluated.
+      - name: Write the release notes
+        shell: bash
+        run: bash tools/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -235,9 +254,10 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           # Draft first, so a failed upload never leaves a public release with
           # missing assets; publish only after every upload succeeded.
-          gh release create $tag --draft --title $tag --generate-notes --verify-tag
+          $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+          gh release create $tag --draft --title $tag --notes-file $notes --verify-tag
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-          $names = 'wowify-companion.exe', "WoWify-$env:VERSION.zip", "WoWify_FullPlayer-$env:VERSION.zip",
+          $names = 'wowify-companion.exe', "WoWify-$env:ADDON_VERSION.zip", "WoWify_FullPlayer-$env:ADDON_VERSION.zip",
             "wowify-spicetify-$env:VERSION.zip", 'checksums.txt', 'checksums.txt.sig'
           foreach ($name in $names) {
             gh release upload $tag (Join-Path $out $name) --clobber

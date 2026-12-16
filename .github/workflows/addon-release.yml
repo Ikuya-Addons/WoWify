@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - '*'
+      - 'v*'
   workflow_dispatch:
 
 jobs:
@@ -14,15 +14,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Builds one zip per flavor by reading the Interface line out of each TOC.
-      # Secrets are optional: with none set, this still produces artifacts you can
-      # download from the workflow run, which is useful for testing the pipeline.
-      # It uploads to the addon sites only; the GitHub release is created by the
-      # "Companion release" workflow, so no GitHub token is passed here.
-      #
-      # The action is pinned to a commit SHA, not a moving branch, because this
-      # step receives the addon-site API tokens. The SHA is the v2.7.0 tag.
+      # The addons carry their own version: the newest tag that changed addon/.
+      # A tag that changed only the companion has nothing new for the addon
+      # sites, so the packager runs only when this tag changed addon/ (or on a
+      # manual run).
+      - name: Find the addon version
+        id: addon
+        if: github.event_name != 'workflow_dispatch'
+        run: bash tools/addon-version.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Package and release
+        if: github.event_name == 'workflow_dispatch' || steps.addon.outputs.changed == 'true'
         uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}

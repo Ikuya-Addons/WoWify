@@ -32,6 +32,13 @@ jobs:
           node-version: 22
       - run: node --test "spicetify/*.test.js"
 
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Addon version and release notes scripts
+        run: bash tools/addon-version.test.sh
+
   lua:
     runs-on: ubuntu-latest
     steps:
