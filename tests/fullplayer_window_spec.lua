@@ -734,7 +734,7 @@ T("Go, Back and Forward paint after navigating and never while hidden", function
     assertEqual(paints, 3, "Forward paints")
 end)
 
-T("a refused navigation paints, says its reason, and an empty query stays quiet", function()
+T("a refused navigation paints, says so, and an empty query stays quiet", function()
     local rig = Loaded()
     rig.impl.Open(true)
     local paints = 0
@@ -743,8 +743,8 @@ T("a refused navigation paints, says its reason, and an empty query stays quiet"
     assertEqual(ok, false, "refused")
     assertEqual(paints, 1, "painted anyway")
     assertEqual(#rig.chat, 1, "said once")
-    assert(rig.chat[1]:find(reason, 1, true), "the reason is in the line")
-    assert(rig.chat[1]:find("WoWify", 1, true), "with the prefix")
+    assert(reason ~= nil, "the caller still gets the reason")
+    assertEqual(rig.chat[1], rig.ns.L.FULLPLAYER_REFUSED, "the localized line, not the internal reason")
     ok, reason = rig.ns.Window.Go({ kind = "search", query = "" })
     assertEqual(ok, false, "empty query refused")
     assertEqual(reason, "empty query", "reason")

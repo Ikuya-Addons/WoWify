@@ -21,6 +21,9 @@ L.FULLPLAYER_SEARCH_LOST = "Search did not answer"
 -- Core.lua.
 L.FULLPLAYER_VERSION_MISMATCH = "WoWify and WoWify - Full Player are different versions. Update both."
 
+-- UI/Window.lua.
+L.FULLPLAYER_REFUSED = "WoWify: that page cannot be opened right now."
+
 -- UI/TopBar.lua.
 L.FULLPLAYER_BACK = "Back"
 L.FULLPLAYER_FORWARD = "Forward"

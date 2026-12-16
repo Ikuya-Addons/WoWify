@@ -359,10 +359,10 @@ end
 -- Navigation: always through the shell, so every painter redraws afterwards
 -- ============================================================================
 
--- A refused command's reason. The main addon shows none of its own for a refused
--- Library or Search command and publishes no notice function, so the shell prints it.
-local function SayRefusal(reason)
-    local text = "WoWify: " .. tostring(reason)
+-- A refused command. The main addon publishes no notice function, so the shell says
+-- it in chat. The reason itself is an internal English word and is not shown.
+local function SayRefusal()
+    local text = ns.L.FULLPLAYER_REFUSED
     local chat = rawget(_G, "DEFAULT_CHAT_FRAME")
     if chat and chat.AddMessage then
         chat:AddMessage(text)
