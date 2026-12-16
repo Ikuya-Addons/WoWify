@@ -297,7 +297,10 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     end
     if page or cover then return page or cover end
     -- Nothing else is due: the list under the pointer, if it has rested there.
-    if preload and hoverItem and not warm[hoverItem] and now - hoverAt >= HOVER_SECONDS
+    -- Never the open list itself (the index stays on screen beside it): its
+    -- songs are that list's own pages.
+    if preload and hoverItem and not warm[hoverItem] and not (open and open.item == hoverItem)
+        and now - hoverAt >= HOVER_SECONDS
         and not (warmRetryAt and now < warmRetryAt) and library.rows[hoverItem + 1] then
         return { kind = P.LIST_TRACKS, rev = rev, item = hoverItem, offset = 0, hover = true }
     end
@@ -652,8 +655,9 @@ end
 -- that is the same list: kind, name and sub. True, or false with nothing changed.
 function Library.Restore(open, rev)
     local state = ns.State.Get()
-    if type(open) ~= "table" or rev ~= state.libraryRev then return false end
-    local row = state.library and state.library.rows[(tonumber(open.item) or -1) + 1]
+    local library = state.library
+    if type(open) ~= "table" or rev ~= state.libraryRev or not library or library.rev ~= rev then return false end
+    local row = library.rows[(tonumber(open.item) or -1) + 1]
     if not row or not Matches(row, open) then return false end
     retryAt, lastVisible = nil, 0
     rebuild, fresh = nil, nil

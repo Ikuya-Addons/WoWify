@@ -1314,6 +1314,17 @@ test("split on: the pointer's list is still fetched ahead while a list is open",
     assertEqual(hover.hover, true)
 end)
 
+test("split on: the open list is not fetched again for the pointer resting on its own row", function()
+    local ns, L = SplitWithOpen(3, 5, 5)
+    L.SetIndexLastVisible(3)
+    local req = Next(ns, L, 100)
+    L.MarkAsked(100, req)
+    assert(L.Apply(CoversList(3, 0, 3, { 1, 2, 3 })))
+    L.Hover(ns.State.Get().openList.item)
+    WowStub.AdvanceTime(1)
+    assertEqual(L.NextRequest(GetTime(), ns.State.Get(), true, false, true), nil)
+end)
+
 test("IndexView gives the index whatever is open", function()
     local ns, L = SplitWithOpen(3, 5, 5)
     local v = L.IndexView(ns.State.Get())
