@@ -34,8 +34,8 @@ globals = {
     -- never-TOC-registered harness (see that file's own header).
     "SLASH_WOWIFYPANES1",
 
-    -- WoWify_FullPlayer/UI/Harness.lua: the same precedent for the Full
-    -- Player's demo harness (see that file's own header).
+    -- WoWify_FullPlayer/Core.lua: the shipped /wowifyfull command (the timing
+    -- readout); its demo harness in UI/Harness.lua extends the same handler.
     "SLASH_WOWIFYFULL1",
 
     -- SavedVariables and slash command of a throwaway spike addon that was
