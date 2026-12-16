@@ -513,7 +513,7 @@ T("a frame that cannot be built leaves the window closed", function()
     assertEqual(rig.Last("SetSuppressed")[2], false, "small player left alone")
 end)
 
--- ---- Fix list: failure path, show, animation, navigation, hooks ---------------
+-- ---- Failure path, show, animation, navigation, hooks ---------------
 
 T("a builder that throws once fails the open and the next open builds from nothing", function()
     local rig = Loaded()

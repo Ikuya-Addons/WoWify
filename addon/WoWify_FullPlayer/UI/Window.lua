@@ -377,7 +377,7 @@ local function Navigate(method, ...)
     if frame and frame:IsShown() then
         Window.Changed(nil, Api().State.Get())
     end
-    if not ok and reason ~= "empty query" then SayRefusal(reason) end
+    if not ok and reason ~= "empty query" then SayRefusal() end
     return ok, reason
 end
 

@@ -16,14 +16,19 @@ local function FakeNav(back, forward)
         Current = function() return nil end }
 end
 
+-- Every widget call the bar makes is counted, to show that an unchanged state costs none.
+local calls = 0
+
 -- A frame that remembers what the bar asks of it. Unknown methods return the frame.
+-- Like the client, a font string and an edit box refuse text until a font was set.
 local function NewFrame(kind, parent)
     local f = { kind = kind, parent = parent, scripts = {}, shown = true, text = "", focus = false, children = {} }
     if parent and parent.children then parent.children[#parent.children + 1] = f end
     function f:SetScript(name, fn) self.scripts[name] = fn end
-    function f:SetShown(v) self.shown = v and true or false end
-    function f:Show() self.shown = true end
+    function f:SetShown(v) calls = calls + 1; self.shown = v and true or false end
+    function f:Show() calls = calls + 1; self.shown = true end
     function f:Hide()
+        calls = calls + 1
         self.shown = false
         if self.scripts.OnHide then self.scripts.OnHide(self) end
     end
@@ -31,13 +36,29 @@ local function NewFrame(kind, parent)
     function f:IsVisible() return self.shown end
     function f:GetWidth() return self.width or 1180 end
     function f:SetSize(w) self.width = w end
-    function f:GetText() return self.text end
+    function f:GetText() calls = calls + 1; return self.text end
+    function f:SetFont() self.hasFont = true end
     function f:SetText(t)
+        calls = calls + 1
+        if (kind == "FontString" or kind == "EditBox") and not self.hasFont then
+            error("Font not set", 2)
+        end
         self.text = t
         if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end
     end
-    function f:HasFocus() return self.focus end
-    function f:ClearFocus() self.focus = false end
+    function f:HasFocus() calls = calls + 1; return self.focus end
+    function f:ClearFocus()
+        calls = calls + 1
+        local had = self.focus
+        self.focus = false
+        if had and self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
+    end
+    function f:SetFocus()
+        calls = calls + 1
+        local had = self.focus
+        self.focus = true
+        if not had and self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end
+    end
     function f:CreateTexture() return NewFrame("Texture", self) end
     function f:CreateFontString() return NewFrame("FontString", self) end
     -- What the player does.
@@ -46,8 +67,8 @@ local function NewFrame(kind, parent)
         self.text = t
         self.scripts.OnTextChanged(self, true)
     end
-    setmetatable(f, { __index = function(t, key)
-        return function(obj) return obj end
+    setmetatable(f, { __index = function(_, _)
+        return function(obj) calls = calls + 1; return obj end
     end })
     return f
 end
@@ -55,14 +76,15 @@ end
 local function Rig(opts)
     opts = opts or {}
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer") }
-    local rig = { timers = {}, gos = {}, calls = {}, buttons = {}, builders = {}, painters = {} }
+    local rig = { timers = {}, gos = {}, calls = {}, buttons = {}, builders = {},
+        painters = { state = {}, theme = {}, layout = {} } }
     local function Restore()
         rawset(_G, "CreateFrame", saved.CreateFrame)
         rawset(_G, "C_Timer", saved.C_Timer)
     end
     rawset(_G, "CreateFrame", function(kind, _, parent)
         local f = NewFrame(kind, parent)
-        if kind == "EditBox" then rig.box = f elseif kind == "Frame" then rig.frames = (rig.frames or 0) + 1 end
+        if kind == "EditBox" then rig.box = f end
         return f
     end)
     rawset(_G, "C_Timer", { NewTimer = function(seconds, fn)
@@ -73,6 +95,12 @@ local function Rig(opts)
     end })
     rig.db = { searchAsYouType = opts.asYouType ~= false }
     rig.state = { canSearch = opts.canSearch ~= false }
+    -- The main addon's own search logic, not a copy of it.
+    local main = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", main)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", main)
+    assert(loadfile(base .. "Link/Search.lua"))("WoWify", main)
     local ns = {
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Layout = { DEFAULT_WIDTH = 1180 },
@@ -81,7 +109,7 @@ local function Rig(opts)
             Icon = function(name) return "icons/" .. name, 0, 1, 0, 1 end,
             SetIcon = function() return true end,
             ApplyRound = function() end,
-            Font = function() return true end,
+            Font = function(fontString) fontString.hasFont = true; return true end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }
                 return { raised = c, text = c, muted = c }
@@ -90,20 +118,7 @@ local function Rig(opts)
         api = {
             State = { Get = function() return rig.state end },
             GetDB = function() return rig.db end,
-            Link = {
-                Protocol = { MAX_SEARCH_BYTES = 60 },
-                Search = {
-                    AUTO_DELAY_SECONDS = 0.5,
-                    Unescape = function(text, escaped)
-                        if escaped then text = text:gsub("||", "|") end
-                        return text
-                    end,
-                    AutoAction = function(enabled, text, current)
-                        if enabled == true and #text >= 2 and text ~= current then return "submit" end
-                        return nil
-                    end,
-                },
-            },
+            Link = main.Link,
             Widgets = {
                 CreateIconButton = function(parent, o)
                     local b = NewFrame("Button", parent)
@@ -119,9 +134,9 @@ local function Rig(opts)
         },
         Window = {
             OnBuild = function(fn) rig.builders[#rig.builders + 1] = fn end,
-            OnState = function(fn) rig.painters.state = fn end,
-            OnTheme = function(fn) rig.painters.theme = fn end,
-            OnLayout = function(fn) rig.painters.layout = fn end,
+            OnState = function(fn) rig.painters.state[#rig.painters.state + 1] = fn end,
+            OnTheme = function(fn) rig.painters.theme[#rig.painters.theme + 1] = fn end,
+            OnLayout = function(fn) rig.painters.layout[#rig.painters.layout + 1] = fn end,
             Go = function(address, o) rig.gos[#rig.gos + 1] = { address = address, opts = o }; return true end,
             Back = function() rig.calls[#rig.calls + 1] = "back" end,
             Forward = function() rig.calls[#rig.calls + 1] = "forward" end,
@@ -131,8 +146,14 @@ local function Rig(opts)
     assert(loadfile(PATH))("WoWify_FullPlayer", ns)
     rig.ns = ns
     rig.top = NewFrame("Frame")
-    function rig.build() rig.builders[1]({ top = rig.top }, {}) end
-    function rig.paint() rig.painters.state(nil, rig.state) end
+    -- Builds into `top` (the shell may call the builder again on a new region).
+    function rig.build(top)
+        rig.top = top or rig.top
+        rig.builders[1]({ top = rig.top }, {})
+    end
+    function rig.paint() rig.painters.state[1](nil, rig.state) end
+    function rig.resetCalls() calls = 0 end
+    function rig.callCount() return calls end
     rig.restore = Restore
     return rig
 end
@@ -189,15 +210,71 @@ test("search width stays between 180 and 420", function()
     assertEqual(W(100), 180, "tiny")
 end)
 
-test("nothing is created before the build, and the build runs once", function()
+test("callbacks are registered once at load; nothing exists before the build", function()
     With(nil, function(rig)
-        assertEqual(#rig.builders, 1, "registered")
+        assertEqual(#rig.builders, 1, "builder")
+        assertEqual(#rig.painters.state, 1, "state painter")
+        assertEqual(#rig.painters.theme, 1, "theme painter")
+        assertEqual(#rig.painters.layout, 1, "layout painter")
         assertEqual(#rig.buttons, 0, "no widgets yet")
+        rig.painters.state[1](nil, rig.state)
+        rig.painters.theme[1]({})
+        rig.painters.layout[1]()
         rig.build()
         assertEqual(#rig.buttons, 4, "back, forward, close, clear")
-        local n = #rig.buttons
+        assertEqual(#rig.painters.state, 1, "still one state painter")
+    end)
+end)
+
+test("a second build makes a fresh set on the new region and the painters act on it", function()
+    With({ back = true }, function(rig)
+        rig.build(); rig.paint()
+        local firstBox, firstBack = rig.box, rig.buttons[1]
+        local second = NewFrame("Frame")
+        rig.build(second)
+        assertEqual(#rig.buttons, 8, "four more widgets")
+        assertEqual(rig.buttons[5].parent, second, "new back button is on the new region")
+        assertEqual(#rig.painters.state, 1, "no callbacks added")
+        assertEqual(rig.box ~= firstBox, true, "new box")
+        rig.paint()
+        assertEqual(rig.buttons[5].enabled, true, "new back painted")
+        rig.ns.nav.Current = function() return { kind = "search", query = "queen" } end
+        rig.paint()
+        assertEqual(rig.box.text, "queen", "new box shows the query")
+        assertEqual(firstBox.text, "", "old box untouched")
+        rig.box:Type("abc")
+        assertEqual(#rig.timers, 1, "typing on the new box")
+        assertEqual(firstBack.parent ~= second, true, "old back stays on the old region")
+    end)
+end)
+
+test("a failed build leaves no stale timer and the next build works", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        local stale = rig.timers[1]
+        rig.build(NewFrame("Frame"))
+        assertEqual(stale.cancelled, true, "old timer cancelled")
+        stale.fn()
+        assertEqual(#rig.gos, 0, "old timer does nothing")
+    end)
+end)
+
+test("the box and the hint have a font before any text is set", function()
+    With(nil, function(rig)
         rig.build()
-        assertEqual(#rig.buttons, n, "second build does nothing")
+        assertEqual(rig.box.hasFont, true, "box font")
+        assertEqual(rig.box.children[1].hasFont, true, "hint font")
+        rig.paint()
+    end)
+end)
+
+test("the theme painter sets the font again", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.box.hasFont = false
+        rig.painters.theme[1]({})
+        assertEqual(rig.box.hasFont, true, "box")
     end)
 end)
 
@@ -309,4 +386,157 @@ test("hiding the box cancels the pending timer", function()
         rig.box:Hide()
         assertEqual(rig.timers[1].cancelled, true, "cancelled")
     end)
+end)
+
+test("hiding the box clears its focus", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box:Hide()
+        assertEqual(rig.box.focus, false, "focus")
+    end)
+end)
+
+test("canSearch turning false clears focus and a fired old timer does nothing", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.state.canSearch = false
+        rig.paint()
+        assertEqual(rig.box.focus, false, "focus")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 0, "nothing searched")
+    end)
+end)
+
+test("a timer cancelled by Enter does nothing when its callback runs anyway", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box.scripts.OnEnterPressed(rig.box)
+        assertEqual(#rig.gos, 1, "the Enter search")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 1, "still one")
+    end)
+end)
+
+test("a timer cancelled by hiding does nothing when its callback runs anyway", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box:Hide()
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 0, "nothing searched")
+    end)
+end)
+
+test("going back within the delay cancels the pending search", function()
+    With({ back = true }, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.buttons[1]:Click()
+        assertEqual(rig.timers[1].cancelled, true, "cancelled")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 0, "no search")
+    end)
+end)
+
+test("forward and close cancel the pending search too", function()
+    With({ forward = true }, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.buttons[2]:Click()
+        assertEqual(rig.timers[1].cancelled, true, "forward")
+        rig.box:Type("abcd")
+        rig.buttons[3]:Click()
+        assertEqual(rig.timers[2].cancelled, true, "close")
+    end)
+end)
+
+test("navigating to another page within the delay cancels the pending search", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "library" } end
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.ns.nav.Current = function() return { kind = "list", item = 2 } end
+        rig.paint()
+        assertEqual(rig.timers[1].cancelled, true, "cancelled")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 0, "no search")
+    end)
+end)
+
+test("the page the typing timer opened leaves the box and its focus alone", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "library" } end
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 1, "searched")
+        rig.ns.nav.Current = function() return { kind = "search", query = "abc" } end
+        rig.paint()
+        assertEqual(rig.box.text, "abc", "text kept")
+        assertEqual(rig.box.focus, true, "focus kept")
+        assertEqual(#rig.gos, 1, "no second search")
+    end)
+end)
+
+test("typing below the minimum while a search is shown cancels the timer and does nothing else", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "search", query = "abc" } end
+        rig.build(); rig.paint()
+        rig.box:Type("abcd")
+        assertEqual(rig.timers[1].cancelled, false, "pending")
+        rig.box:Type("a")
+        assertEqual(rig.timers[1].cancelled, true, "cancelled")
+        assertEqual(#rig.timers, 1, "no new timer")
+        assertEqual(#rig.gos, 0, "no search")
+    end)
+end)
+
+test("the clear button empties the box, cancels the timer and keeps focus", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        local clear = rig.buttons[4]
+        assertEqual(clear.shown, true, "visible while there is text")
+        clear:Click()
+        assertEqual(rig.box.text, "", "empty")
+        assertEqual(rig.box.focus, true, "focus kept")
+        assertEqual(rig.timers[1].cancelled, true, "timer cancelled")
+        assertEqual(clear.shown, false, "hidden at once")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 0, "no search")
+    end)
+end)
+
+test("a state change that alters nothing makes no widget call", function()
+    With({ back = true }, function(rig)
+        rig.build(); rig.paint()
+        rig.resetCalls()
+        rig.paint()
+        rig.painters.state[1]("position", { canSearch = true })
+        assertEqual(rig.callCount(), 0, "widget calls")
+    end)
+end)
+
+test("a typed pipe in the page's query goes back into the box doubled", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "search", query = "a|b" } end
+        rig.build(); rig.paint()
+        assertEqual(rig.box.text, "a||b", "doubled")
+    end)
+end)
+
+test("a disabled button gives its reason", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        assertEqual(rig.buttons[1].reason, "FULLPLAYER_NO_BACK", "back reason")
+    end)
+end)
+
+test("the search box at 820 wide is within bounds and clears the buttons", function()
+    local W = Pure().SearchWidth
+    assertEqual(W(820), 420, "820")
+    assertEqual(W(400) < 420, true, "shrinks when narrow")
 end)

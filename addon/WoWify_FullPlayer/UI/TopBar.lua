@@ -47,6 +47,7 @@ function TopBar.Model(state, nav, current, into)
         query = current.query
     end
     model.query = query
+    model.kind = current and current.kind or nil
     return model
 end
 
@@ -63,11 +64,12 @@ end
 -- Frames
 -- ============================================================================
 
+-- Widgets and what was painted: replaced as a whole by every Build, because the shell
+-- throws a failed frame away and builds again on new regions.
 local bar
 local back, forward, close
 local searchBg, searchIcon, box, hint, clear
-local timer
-local colours
+local timer, timerToken
 local shown = {} -- the model last painted
 local scratch = {} -- reused for each new model
 local painted = false
@@ -88,6 +90,7 @@ local function CancelTimer()
         timer:Cancel()
         timer = nil
     end
+    timerToken = nil
 end
 
 local function AsYouType()
@@ -95,18 +98,23 @@ local function AsYouType()
     return db ~= nil and db.searchAsYouType == true
 end
 
+-- Only the text and focus handlers and the places that set text call this.
 local function UpdateClear()
-    clear:SetShown(shown.searchShown == true and (box:GetText() or "") ~= "")
-    hint:SetShown(shown.searchShown == true and (box:GetText() or "") == "" and not box:HasFocus())
+    if not box then return end
+    local empty = (box:GetText() or "") == ""
+    clear:SetShown(shown.searchShown == true and not empty)
+    hint:SetShown(shown.searchShown == true and empty and not box:HasFocus())
 end
 
 local function Open(text, opts)
     ns.Window.Go({ kind = "search", query = text }, opts)
 end
 
--- The pause after typing is over: search for what is in the box now.
-local function TimerFired()
-    timer = nil
+-- The pause after typing is over: search for what is in the box now. A timer that was
+-- cancelled (or replaced, or belongs to an earlier build) finds its token gone.
+local function TimerFired(token)
+    if token ~= timerToken then return end
+    timer, timerToken = nil, nil
     if not (shown.searchShown and box:IsVisible()) then return end
     Open(BoxText(), { typed = true, replace = true })
 end
@@ -117,10 +125,13 @@ local function OnTextChanged(_, userInput)
     local current = shown.query ~= "" and shown.query or nil
     local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), current)
     CancelTimer()
-    -- "clear" has nothing to do here: an empty search is refused by the page logic
-    -- and the page stays as it is.
+    -- "clear" needs nothing more than the cancel above: the main addon empties its
+    -- results here, but this window has no empty-search page (the page logic refuses an
+    -- empty query), so the page stays as it is.
     if action == "submit" then
-        timer = C_Timer.NewTimer(Api().Link.Search.AUTO_DELAY_SECONDS, TimerFired)
+        local token = {}
+        timerToken = token
+        timer = C_Timer.NewTimer(Api().Link.Search.AUTO_DELAY_SECONDS, function() TimerFired(token) end)
     end
 end
 
@@ -132,6 +143,19 @@ end
 
 local function OnEscapePressed(self)
     self:ClearFocus()
+end
+
+local function OnBoxHide(self)
+    CancelTimer()
+    self:ClearFocus()
+end
+
+-- Navigation by the buttons drops a search still waiting for its pause.
+local function Navigating(fn)
+    return function()
+        CancelTimer()
+        fn()
+    end
 end
 
 local function Resize()
@@ -156,15 +180,18 @@ local function IconButton(parent, name, tooltip, onClick, size)
 end
 
 function TopBar.Build(regions)
-    if bar then return end
+    CancelTimer() -- a pending search of an earlier build must not reach the new one
     local L = ns.L
+    local skin = ns.Skin
     bar = regions.top
+    shown, painted = {}, false
 
-    back = IconButton(bar, "chevron-left", L.FULLPLAYER_BACK, function() ns.Window.Back() end, BUTTON)
+    back = IconButton(bar, "chevron-left", L.FULLPLAYER_BACK, Navigating(function() ns.Window.Back() end), BUTTON)
     back:SetPoint("LEFT", bar, "LEFT", PAD, 0)
-    forward = IconButton(bar, "chevron-right", L.FULLPLAYER_FORWARD, function() ns.Window.Forward() end, BUTTON)
+    forward = IconButton(bar, "chevron-right", L.FULLPLAYER_FORWARD,
+        Navigating(function() ns.Window.Forward() end), BUTTON)
     forward:SetPoint("LEFT", back, "RIGHT", GAP, 0)
-    close = IconButton(bar, "x", L.FULLPLAYER_CLOSE, function() ns.Window.Close() end, BUTTON)
+    close = IconButton(bar, "x", L.FULLPLAYER_CLOSE, Navigating(function() ns.Window.Close() end), BUTTON)
     close:SetPoint("RIGHT", bar, "RIGHT", -PAD, 0)
 
     searchBg = CreateFrame("Frame", nil, bar)
@@ -177,6 +204,8 @@ function TopBar.Build(regions)
     clear = IconButton(searchBg, "x", L.FULLPLAYER_SEARCH_CLEAR, function()
         CancelTimer()
         box:SetText("")
+        box:SetFocus() -- the player keeps typing
+        UpdateClear()
     end, CLEAR)
     clear:SetPoint("RIGHT", searchBg, "RIGHT", -4, 0)
 
@@ -186,7 +215,10 @@ function TopBar.Build(regions)
     box:SetAutoFocus(false) -- never takes the keyboard by itself
     box:SetMaxBytes(Api().Link.Protocol.MAX_SEARCH_BYTES)
     box:SetTextInsets(0, 0, 0, 0)
+    -- A font before any text: the client refuses SetText on a widget with none.
+    skin.Font(box, "body")
     hint = box:CreateFontString(nil, "OVERLAY")
+    skin.Font(hint, "body")
     hint:SetPoint("LEFT", box, "LEFT", 0, 0)
     hint:SetText(L.FULLPLAYER_SEARCH_PLACEHOLDER)
     box:SetScript("OnTextChanged", OnTextChanged)
@@ -194,14 +226,11 @@ function TopBar.Build(regions)
     box:SetScript("OnEscapePressed", OnEscapePressed)
     box:SetScript("OnEditFocusGained", UpdateClear)
     box:SetScript("OnEditFocusLost", UpdateClear)
-    box:SetScript("OnHide", CancelTimer)
+    box:SetScript("OnHide", OnBoxHide) -- also when the window or the bar hides
     searchBg:Hide()
     clear:Hide()
 
     Resize()
-    ns.Window.OnTheme(TopBar.Theme)
-    ns.Window.OnState(TopBar.Paint)
-    ns.Window.OnLayout(Resize)
 end
 
 -- ============================================================================
@@ -210,7 +239,7 @@ end
 
 function TopBar.Theme(theme)
     if not bar then return end
-    colours = ns.Skin.Colours(theme)
+    local colours = ns.Skin.Colours(theme)
     ns.Skin.ApplyRound(searchBg, colours.raised)
     ns.Skin.SetIcon(searchIcon, "search", colours.muted)
     ns.Skin.Font(box, "body")
@@ -228,6 +257,11 @@ function TopBar.Paint(changed, snapshot)
     local nav = ns.nav
     local model = TopBar.Model(state, nav, nav and nav:Current() or nil, scratch)
     local all = not painted
+    if not all and model.back == shown.back and model.forward == shown.forward
+        and model.searchShown == shown.searchShown and model.query == shown.query
+        and model.kind == shown.kind then
+        return
+    end
     painted = true
 
     if all or model.back ~= shown.back then
@@ -238,8 +272,12 @@ function TopBar.Paint(changed, snapshot)
     end
     local hidden = all or model.searchShown ~= shown.searchShown
     local queryChanged = all or model.query ~= shown.query
+    -- A search still waiting for its pause belongs to the page it was typed on. The
+    -- timer's own search clears the timer before it navigates, so a pending one here
+    -- means somebody else moved the player.
+    if timer and (queryChanged or model.kind ~= shown.kind) then CancelTimer() end
     shown.back, shown.forward = model.back, model.forward
-    shown.searchShown, shown.query = model.searchShown, model.query
+    shown.searchShown, shown.query, shown.kind = model.searchShown, model.query, model.kind
 
     if hidden then
         searchBg:SetShown(model.searchShown)
@@ -253,7 +291,10 @@ function TopBar.Paint(changed, snapshot)
         local text = Escape(model.query)
         if box:GetText() ~= text then box:SetText(text) end
     end
-    UpdateClear()
+    if hidden or queryChanged then UpdateClear() end
 end
 
 ns.Window.OnBuild(TopBar.Build)
+ns.Window.OnTheme(TopBar.Theme)
+ns.Window.OnState(TopBar.Paint)
+ns.Window.OnLayout(Resize)
