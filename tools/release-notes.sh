@@ -17,7 +17,7 @@ if ! printf '%s\n' "$tag" | grep -Eq "$tag_re"; then
   exit 1
 fi
 
-info="$("$here/addon-version.sh" "$tag")"
+info="$(bash "$here/addon-version.sh" "$tag")"
 addon_version="$(printf '%s\n' "$info" | sed -n 's/^version=//p')"
 changed="$(printf '%s\n' "$info" | sed -n 's/^changed=//p')"
 
