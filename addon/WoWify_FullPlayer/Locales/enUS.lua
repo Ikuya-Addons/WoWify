@@ -18,4 +18,7 @@ L.FULLPLAYER_GONE = "This page is no longer there"
 L.FULLPLAYER_LIST_GONE = "This list is no longer in your library"
 L.FULLPLAYER_SEARCH_LOST = "Search did not answer"
 
+-- Core.lua.
+L.FULLPLAYER_VERSION_MISMATCH = "WoWify and WoWify - Full Player are different versions. Update both."
+
 ns.L = L

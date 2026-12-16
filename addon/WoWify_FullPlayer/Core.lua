@@ -1,10 +1,34 @@
-local addonName = ...
+local addonName, ns = ...
 
--- Loaded on demand by WoWify the first time the Full Player is opened.
-local frame = CreateFrame("Frame")
-pcall(frame.RegisterEvent, frame, "ADDON_LOADED")
-frame:SetScript("OnEvent", function(_, _, loaded)
+-- Loaded on demand by WoWify the first time the Full Player is opened. Checks that
+-- the main addon publishes the version of its table this one was written for, then
+-- hands over to the window, which registers itself with the main addon's bridge.
+
+local EXPECTED_API = 1
+
+local mismatchSaid = false
+local handlers = {}
+
+function handlers.ADDON_LOADED(loaded)
     if loaded ~= addonName then return end
-    print("WoWify - Full Player: loaded, saved settings " .. (WoWifyFullPlayerDB == nil and "new" or "found"))
+    if WoWify == nil or WoWify.apiVersion ~= EXPECTED_API then
+        if not mismatchSaid then
+            mismatchSaid = true
+            print(ns.L.FULLPLAYER_VERSION_MISMATCH)
+        end
+        return
+    end
+    ns.api = WoWify
     WoWifyFullPlayerDB = WoWifyFullPlayerDB or {}
+    ns.db = WoWifyFullPlayerDB
+    ns.Window.Init()
+end
+
+local frame = CreateFrame("Frame")
+frame:SetScript("OnEvent", function(_, event, ...)
+    local handler = handlers[event]
+    if handler then handler(...) end
 end)
+for event in pairs(handlers) do
+    pcall(frame.RegisterEvent, frame, event)
+end
