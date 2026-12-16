@@ -28,9 +28,16 @@ ns.Link.TogetherWire = TogetherWire
 
 local TICK_SECONDS = 0.5
 
-local PROMPT_WIDTH, PROMPT_HEIGHT = 300, 120
+local PROMPT_WIDTH = 300
 local PROMPT_TOP = 160
 local PROMPT_BUTTON_WIDTH, PROMPT_BUTTON_HEIGHT = 104, 24
+
+-- How tall the invite window is under a theme: its border, the header, the one
+-- line of text and the row of buttons, with the theme's spacing between them. A
+-- theme with a wide border (the gold dialog art) needs a taller window. Pure.
+function TogetherWire.PromptHeight(theme, headerHeight)
+    return 2 * theme.panelInset + headerHeight + 4 * theme.spacing + 2 * PROMPT_BUTTON_HEIGHT
+end
 
 local session       -- the live Together session, nil before Start
 local ticker        -- the half-second tick, only while there is something to tick
@@ -436,7 +443,7 @@ end
 
 local function BuildPrompt()
     local L, W = ns.L, ns.Widgets
-    promptFrame = W.CreatePanel(UIParent, { width = PROMPT_WIDTH, height = PROMPT_HEIGHT })
+    promptFrame = W.CreatePanel(UIParent, { width = PROMPT_WIDTH })
     promptFrame:Hide() -- build every child while it is not on screen, as the player does
     promptFrame:SetFrameStrata("DIALOG")
     promptFrame:SetPoint("TOP", UIParent, "TOP", 0, -PROMPT_TOP)
@@ -462,6 +469,7 @@ local function BuildPrompt()
     -- change since the header height, spacing and insets are theme tokens.
     W.AttachThemeAutoRestyle(body, function(theme)
         local top = -(W.HeaderHeight(theme) + 2 * theme.spacing)
+        promptFrame:SetHeight(TogetherWire.PromptHeight(theme, W.HeaderHeight(theme)))
         promptText:ClearAllPoints()
         promptText:SetPoint("TOPLEFT", promptFrame.Content, "TOPLEFT", theme.spacing, top)
         promptText:SetPoint("TOPRIGHT", promptFrame.Content, "TOPRIGHT", -theme.spacing, top)

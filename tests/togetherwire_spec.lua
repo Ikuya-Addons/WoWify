@@ -604,3 +604,17 @@ test("wire: an invite the game refused is not called sent", function()
     W.Stop()
     Cleanup()
 end)
+
+test("wire: the invite window is tall enough for the text and the buttons under any border", function()
+    local _, W = Load()
+    -- Content height = window - 2 * inset; the text ends at header + 2 * spacing + 24
+    -- and the buttons start 24 + spacing above the bottom: they must not meet.
+    for _, theme in ipairs({ { panelInset = 24, spacing = 8 }, { panelInset = 9, spacing = 6 } }) do
+        local header = 24
+        local content = W.PromptHeight(theme, header) - 2 * theme.panelInset
+        local textBottom = header + 2 * theme.spacing + 24
+        local buttonsTop = content - theme.spacing - 24
+        assertTrue(buttonsTop >= textBottom + theme.spacing, "the buttons sit below the text")
+    end
+    Cleanup()
+end)
