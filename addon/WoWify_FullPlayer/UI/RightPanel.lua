@@ -73,6 +73,7 @@ local instances = {} -- view -> { frame, Paint, Theme, Layout }
 local active -- the view whose frame is shown
 local colours
 local pending -- a theme change that came while the panel was not shown
+local wasShown = false -- was the panel shown at the last layout (or paint)?
 
 local function Api() return ns.api end
 
@@ -205,37 +206,18 @@ end
 -- shell builds again after a failed build). The card itself waits for the first show.
 function RightPanel.Build(regions, layout)
     panelRegion = regions.panel
-    card, host, colours, active, pending = nil, nil, nil, nil, nil
+    card, host, colours, active, pending, wasShown = nil, nil, nil, nil, nil, false
     tabs, instances = {}, {}
-    if Shown(layout) then EnsureCard() end
-end
-
-function RightPanel.Layout(layout)
-    if not Shown(layout) then return end
-    EnsureCard()
-    if pending then
-        local theme = pending
-        pending = nil
-        ApplyTheme(theme)
+    if Shown(layout) then
+        EnsureCard()
+        wasShown = true
     end
-    local instance = active and instances[active]
-    if instance and instance.Layout then instance.Layout() end
 end
 
-function RightPanel.Theme(theme)
-    if not card or not Shown(ns.Window.GetLayout()) then
-        pending = theme
-        return
-    end
-    pending = nil
-    ApplyTheme(theme)
-end
-
--- Paints the active view: `changed` is the table of changed State keys, or nil for
--- "everything". A view that has just come on screen is painted in full.
-function RightPanel.Paint(changed, state)
-    if not Shown(ns.Window.GetLayout()) then return end
+-- Paints the active view for a state that is known to be shown. `changed` nil is "everything".
+local function PaintShown(changed, state)
     EnsureCard()
+    wasShown = true
     if pending then
         local theme = pending
         pending = nil
@@ -260,6 +242,39 @@ function RightPanel.Paint(changed, state)
     else
         instance.Paint(changed, state)
     end
+end
+
+-- When the panel comes back after a time without room (or shows for the first time because the
+-- window was opened narrow), the window repaints nothing by itself: this paints it in full.
+function RightPanel.Layout(layout)
+    if not Shown(layout) then
+        wasShown = false
+        return
+    end
+    if not wasShown then
+        local instance = active and instances[active]
+        if instance and instance.Layout then instance.Layout() end
+        PaintShown(nil, Api().State.Get())
+        return
+    end
+    local instance = active and instances[active]
+    if instance and instance.Layout then instance.Layout() end
+end
+
+function RightPanel.Theme(theme)
+    if not card or not Shown(ns.Window.GetLayout()) then
+        pending = theme
+        return
+    end
+    pending = nil
+    ApplyTheme(theme)
+end
+
+-- Paints the active view: `changed` is the table of changed State keys, or nil for
+-- "everything". A view that has just come on screen is painted in full.
+function RightPanel.Paint(changed, state)
+    if not Shown(ns.Window.GetLayout()) then return end
+    PaintShown(changed, state)
 end
 
 ns.Window.OnBuild(RightPanel.Build)

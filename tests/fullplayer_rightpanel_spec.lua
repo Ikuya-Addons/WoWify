@@ -290,7 +290,9 @@ test("closed, nothing is forwarded; a theme change meanwhile reaches the views o
         assertEqual(#now.paints, paints, "no paint while closed")
         rig.ns.Window.PressPanel("now") -- opens
         assertEqual(now.themes[#now.themes], other, "themed when it shows again")
-        assertEqual(#now.paints, paints + 1, "painted in full when it shows again")
+        -- The layout callback paints it, and the press's own repaint follows.
+        assertEqual(#now.paints, paints + 2, "painted in full when it shows again")
+        assertEqual(now.paints[#now.paints].changed, nil)
     end)
 end)
 
@@ -352,5 +354,49 @@ test("the active tab has the accent line and the text colour; the others are mut
         assertEqual(rig.tab(2).line.shown, false)
         assertEqual(rig.tab(3).line.shown, true)
         assertEqual(rig.tab(3).label.textColour[1], 1)
+    end)
+end)
+
+-- Narrows and widens through the layout callback alone, as a resize does: no repaint
+-- follows from the window.
+local function Resize(rig, width)
+    rig.layout = { panel = width }
+    rig.painters.layout(rig.layout)
+end
+
+test("widened again by a resize alone, a view built earlier is painted in full once", function()
+    With(nil, function(rig)
+        local now = rig.view("now")
+        rig.build()
+        rig.paint(nil)
+        assertEqual(#now.paints, 1)
+        Resize(rig, 0)
+        assertEqual(#now.paints, 1, "nothing while there is no room")
+        rig.paint({ title = true })
+        assertEqual(#now.paints, 1)
+        Resize(rig, 270)
+        assertEqual(#now.paints, 2, "painted again, once")
+        assertEqual(now.paints[2].changed, nil, "in full, not a partial change")
+        assertEqual(now.paints[2].state, rig.state)
+        Resize(rig, 270)
+        assertEqual(#now.paints, 2, "a layout that changes nothing paints nothing")
+    end)
+end)
+
+test("a window opened without room builds and paints the card and the view when first widened", function()
+    With({ view = "queue" }, function(rig)
+        local now, queue = rig.view("now"), rig.view("queue")
+        rig.layout = { panel = 0 } -- the choice is open, there is no room
+        rig.build()
+        rig.paint(nil)
+        assertEqual(#rig.region.children, 0, "no card yet")
+        Resize(rig, 270)
+        assertEqual(#rig.region.children, 1, "the card is built")
+        assertEqual(queue.builds, 1, "the active view is built")
+        assertEqual(now.builds, 0)
+        assertEqual(#queue.paints, 1, "painted once")
+        assertEqual(queue.paints[1].changed, nil, "in full")
+        assertEqual(queue.frame.shown, true)
+        assertEqual(rig.tab(2).line.shown, true, "the tab shows the view")
     end)
 end)
