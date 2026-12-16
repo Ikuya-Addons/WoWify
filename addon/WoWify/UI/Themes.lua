@@ -195,6 +195,8 @@ local SCHEMA = {
     artBorder     = { kind = "color" },
     rowHover      = { kind = "color" },
     rowDivider    = { kind = "color" },
+    baseBg        = { kind = "color" },
+    surfaceRaised = { kind = "color" },
     dividerStyle  = { kind = "enum", values = ENUM_DIVIDER_STYLE },
     spacing       = { kind = "size" },
     padding       = { kind = "size" },
@@ -305,6 +307,9 @@ do
         -- the dark panel, and the panel's gold rim, thinned, divides the rows.
         rowHover = Color("#ffd100", 0.09),
         rowDivider = Color("#8f7640", 0.35),
+        -- The large window's backdrop and the surface raised above it.
+        baseBg = Color("#05070c"),
+        surfaceRaised = Color("#1b2436"),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,
@@ -371,6 +376,8 @@ do
         -- Dark red accent on paper: light tints would vanish on the parchment.
         rowHover = Color("#6b1f0e", 0.10),
         rowDivider = Color("#6f5222", 0.35),
+        baseBg = Color("#c9ad73"),
+        surfaceRaised = Color("#e6d5ab"),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,
@@ -436,6 +443,8 @@ do
         -- alpha does both jobs here.
         rowHover = Color("#ffffff", 0.08),
         rowDivider = Color("#ffffff", 0.10),
+        baseBg = Color("#000000"),
+        surfaceRaised = Color("#242424"),
         dividerStyle = "line",
         spacing = LAYOUT.spacing,
         padding = LAYOUT.padding,

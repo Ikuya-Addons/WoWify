@@ -57,7 +57,7 @@ end
 local COLOR_TOKENS = {
     "panelBorder", "headerBorder", "textTitle", "textBody", "textMuted", "textAccent",
     "buttonIcon", "buttonIconDim", "buttonIconOn", "buttonBorder", "barBg", "barBorder",
-    "artBorder", "rowHover", "rowDivider",
+    "artBorder", "rowHover", "rowDivider", "baseBg", "surfaceRaised",
 }
 
 -- Every "gradient"-kind token (4 entries) -- each is two colours (a top
@@ -90,7 +90,7 @@ local SIZE_TOKENS = {
 -- They stay reachable through the theme import/export string instead.
 local EXCLUDED_TOKENS = { "fontFace", "barTexture" }
 
--- 15 + 4 + 4 + 6 + 2 = 31, matching the 31-token schema and
+-- 17 + 4 + 4 + 6 + 2 = 33, matching the 33-token schema and
 -- tests/themes_spec.lua's own TOKENS table size -- a cheap cross-check
 -- that this file's retyped breakdown didn't drop or double-count a token.
 local function AllSchemaTokenCount()
@@ -107,8 +107,8 @@ local function CountMatching(specs, predicate)
     return n
 end
 
-test("sanity check: this spec's retyped token breakdown covers all 31 schema tokens", function()
-    assertEqual(AllSchemaTokenCount(), 31, "retyped token counts should sum to the 31-token schema")
+test("sanity check: this spec's retyped token breakdown covers all 33 schema tokens", function()
+    assertEqual(AllSchemaTokenCount(), 33, "retyped token counts should sum to the 33-token schema")
 end)
 
 test("every colour token in the schema gets exactly one swatch spec", function()

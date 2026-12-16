@@ -22,6 +22,7 @@ local TOKENS = {
     buttonBg = "gradient", buttonBorder = "color",
     barTexture = "string", barFill = "gradient", barBg = "color", barBorder = "color",
     artBorder = "color", rowHover = "color", rowDivider = "color",
+    baseBg = "color", surfaceRaised = "color",
     dividerStyle = "enum", spacing = "size", padding = "size",
 }
 
@@ -295,6 +296,72 @@ test("a saved theme string written before the row tokens existed loads with the 
     assertEqual(ok, true, "a string without the newer tokens should still load")
     assertTokensEqual("color", Themes.Current().rowHover, Themes.presets.parchment.rowHover, "rowHover default")
     assertTokensEqual("color", Themes.Current().rowDivider, Themes.presets.parchment.rowDivider, "rowDivider default")
+end)
+
+test("every preset carries the window backdrop and raised surface colours, opaque", function()
+    local Themes = FreshThemes()
+    local expected = {
+        azeroth = { baseBg = "#05070c", surfaceRaised = "#1b2436" },
+        parchment = { baseBg = "#c9ad73", surfaceRaised = "#e6d5ab" },
+        minimal = { baseBg = "#000000", surfaceRaised = "#242424" },
+    }
+    for presetName, tokens in pairs(expected) do
+        Themes.Apply(presetName)
+        for token, hex in pairs(tokens) do
+            local want = {
+                r = tonumber(hex:sub(2, 3), 16) / 255,
+                g = tonumber(hex:sub(4, 5), 16) / 255,
+                b = tonumber(hex:sub(6, 7), 16) / 255,
+                a = 1,
+            }
+            assertTokensEqual("color", Themes.Current()[token], want, presetName .. " " .. token)
+        end
+    end
+end)
+
+test("a saved theme string written before the window colours existed loads with the preset's values", function()
+    local Themes = FreshThemes()
+    Themes.Apply("parchment")
+
+    local str = Themes.Serialize()
+    local payload = Themes._internal.Base64Decode(str:sub(#Themes._internal.PREFIX + 1))
+    local kv = payload:match("^(.*)|%x+$")
+    assert(kv, "test setup: could not split the real serialized payload")
+    local kept = {}
+    for entry in (kv .. ";"):gmatch("([^;]*);") do
+        if entry ~= "" and not entry:match("^baseBg=") and not entry:match("^surfaceRaised=") then
+            kept[#kept + 1] = entry
+        end
+    end
+    local oldKV = table.concat(kept, ";")
+    assert(not oldKV:find("baseBg", 1, true) and not oldKV:find("surfaceRaised", 1, true),
+        "test setup: the old-format payload must not carry the new tokens")
+    local old = Themes._internal.PREFIX
+        .. Themes._internal.Base64Encode(oldKV .. "|" .. Themes._internal.Checksum(oldKV))
+
+    Themes.Apply("parchment")
+    local ok = Themes.Deserialize(old)
+
+    assertEqual(ok, true, "a string without the newer tokens should still load")
+    assertTokensEqual("color", Themes.Current().baseBg, Themes.presets.parchment.baseBg, "baseBg default")
+    assertTokensEqual("color", Themes.Current().surfaceRaised, Themes.presets.parchment.surfaceRaised,
+        "surfaceRaised default")
+end)
+
+test("the window colours survive a Serialize then Deserialize round trip", function()
+    local Themes = FreshThemes()
+    Themes.Apply("minimal")
+    local custom = { r = 0.2, g = 0.4, b = 0.6, a = 1 }
+    assertEqual(Themes.Set("baseBg", custom), true, "baseBg accepts a colour")
+    assertEqual(Themes.Set("surfaceRaised", custom), true, "surfaceRaised accepts a colour")
+    local str = Themes.Serialize()
+
+    Themes.Apply("azeroth")
+    local ok = Themes.Deserialize(str)
+
+    assertEqual(ok, true, "the string should load")
+    assertTokensEqual("color", Themes.Current().baseBg, custom, "baseBg round trip")
+    assertTokensEqual("color", Themes.Current().surfaceRaised, custom, "surfaceRaised round trip")
 end)
 
 test("Deserialize rejects a colour outside 0..1 or a non-numeric size", function()
