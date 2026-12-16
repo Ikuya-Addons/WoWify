@@ -30,5 +30,6 @@ UI\Pages\List.lua
 UI\Pages\Search.lua
 UI\RightPanel.lua
 UI\Panel\Now.lua
+UI\Panel\Queue.lua
 UI\BottomBar.lua
 Core.lua
