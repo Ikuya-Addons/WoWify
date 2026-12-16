@@ -16,12 +16,26 @@ such as a browser tab or another music player.
 
 ## What you get
 
-- A player window in game with the track title, artist, album, cover art, and a progress bar
-  that follows the music.
-- Play, pause, next, previous, seek, shuffle and repeat, from inside the game.
-- Three layouts (compact, standard, expanded), a size slider, and a choice of themes. The default
-  look is built to sit beside the game's own windows.
+- **A player in game** with the track title, artists, album, cover art, and a progress bar that
+  follows the music.
+- **Controls**: play, pause, next, previous, seek, volume, shuffle, repeat and like, from inside
+  the game.
+- **Lyrics** that follow the song. Click a line to jump to it.
+- **Queue**: see what is up next; play a song now, move it or remove it.
+- **Playlists and Search**: open your playlists, Liked Songs and saved albums, or search
+  Spotify for songs, artists, albums and playlists, and start anything from the game.
+- **Listen along**: invite a friend, your group or your guild to hear what you hear, each on
+  their own Spotify.
+- **Full Player** (optional): a large Spotify-style window with your library down the side,
+  pages for playlists, albums, artists and search, and a panel for the playing song, the queue
+  and the lyrics.
+- **Three layouts** (compact, standard, expanded), a size slider, and themes: Azeroth, built
+  to sit beside the game's own windows, Parchment, Minimal, or your own colours.
 - A minimap button and an entry in the game's addon menu.
+
+Lyrics, the queue, playlists, search, like and listen along need Spotify and one of the
+connections under [Spotify extras](#spotify-extras-optional). Everything else works with any
+music app.
 
 ## What you need
 
@@ -66,16 +80,49 @@ The link to the game works without it.
 | `/wowify layout compact` | Switch layout: `compact`, `standard` or `expanded` |
 | `/wowify scale 1.2` | Set the player's size, from 0.5 to 1.5 |
 | `/wowify lock` | Lock or unlock dragging |
+| `/wowify full` | Open the Full Player, when it is installed |
+| `/wowify host` | Start a listen along |
+| `/wowify invite group` | Invite your `group`, your `guild`, or a player by name |
+| `/wowify leave` | Leave a listen along (`/wowify end` when you are the host) |
 | `/wowify version` | Print the addon version |
 
-More options, including themes, are in the game's Options under AddOns, WoWify.
+More options, including themes and lyrics, are in the game's Options under AddOns, WoWify.
+
+<p align="center">
+  <img src="screenshots/companion-settings.png" alt="The companion window's Settings page" width="380">
+  <img src="screenshots/companion-spotify.png" alt="The companion window's Spotify page" width="380">
+</p>
+
+## Full Player (optional)
+
+The Full Player is a second, larger window: your library on the left, a page in the middle, and
+on the right a panel with three views, Now playing, Queue and Lyrics. It is a separate addon
+that loads only when you open it, so it costs nothing until then.
+
+Turn on **Install Full Player** on the companion's Settings page, then restart the game. Open it
+with the expand button on the player, with `/wowify full`, or with a key you choose in the
+game's key bindings. Turning the switch off removes it again.
+
+## Listen along
+
+One player hosts and the others follow: every listener hears the host's song, at the same
+place, on their own Spotify. The host's music always leads.
+
+Open the Together tab or type `/wowify host`, then invite your group, your guild or one player.
+They get a line in their chat window, visible only to them, with a link to click. Nothing is
+posted to any chat channel, and players without WoWify see nothing. The host can let listeners
+add songs to the queue. Every listener needs WoWify and a connected Spotify; a song that is not
+available to a listener is skipped for them until the next one.
+
+You can turn invites off in the options ("Accept invites to listen along").
 
 ## Spotify extras (optional)
 
 WoWify works without this: play, pause, skip and the song's title come from Windows for any
-music app. For Spotify the companion can do more: the like button, the list of upcoming tracks
-in the Queue tab, and the Playlists tab, where you can open your playlists, Liked Songs and
-saved albums and click a song to start it. It also makes shuffle and repeat reliable.
+music app. For Spotify the companion can do more: lyrics, the like button, the list of upcoming
+tracks in the Queue tab, search, the Playlists tab, where you can open your playlists, Liked
+Songs and saved albums and click a song to start it, the Full Player's pages, and listen along.
+It also makes shuffle and repeat reliable.
 
 The companion window's Spotify page has one dropdown, "How WoWify connects", with three
 choices. Only the one you pick is used; picking another turns the first off and removes
@@ -136,9 +183,14 @@ app, and afterwards a notification tells you whether to `/reload` or restart the
 
 ## Privacy
 
-WoWify has no accounts and collects nothing. The companion itself only contacts GitHub, to look
-for and download updates. The optional Spicetify link is a connection between two programs on
-your own PC and is off unless you turn it on. Its window is drawn by the Microsoft Edge WebView2 Runtime that ships
+WoWify has no accounts and collects nothing. By itself the companion only contacts GitHub, to
+look for and download updates. Two things you can turn on add to that. **Online lyrics** (off
+by default) looks a song up on lrclib.net when Spotify has no lyrics for it, sending the song's
+title, artist, album and length. **Spotify Dev App** mode talks to Spotify as you, with the
+sign-in kept in the Windows Credential Manager and removed when you disconnect. The Native and
+Spicetify connections are links between two programs on your own PC and are off unless you
+turn them on. Listen along sends the song and your place in it to the players you invited,
+through the game's own addon messages. The companion's window is drawn by the Microsoft Edge WebView2 Runtime that ships
 with Windows. The companion keeps a small settings file and a log
 on your own PC, under `%APPDATA%\WoWify`, and, if you use the Spicetify link, a small folder
 (`covers`, never more than 8 MB) of playlist pictures so they show sooner next time.
