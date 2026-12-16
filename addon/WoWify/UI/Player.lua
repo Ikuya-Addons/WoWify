@@ -277,10 +277,12 @@ function Player.ArtistLine(artist, coArtists, withOthers)
     return artist .. ", " .. coArtists
 end
 
--- Whether the title scrolls instead of being cut: only in the compact layout,
--- and only when the user turned it on.
+-- Whether the title scrolls instead of being cut: in every layout, and only
+-- when the user turned it on. The saved key keeps the name it had when only
+-- the compact layout scrolled.
 function Player.ShouldScrollTitle(layoutName, db)
-    return layoutName == "compact" and db ~= nil and db.compactScrollTitle == true
+    local known = layoutName == "compact" or layoutName == "standard" or layoutName == "expanded"
+    return known and db ~= nil and db.compactScrollTitle == true
 end
 
 -- Listen Along. `together` is nil or { listening, locked, canControl, host } (what
