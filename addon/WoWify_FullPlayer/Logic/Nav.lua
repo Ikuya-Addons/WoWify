@@ -11,8 +11,8 @@ local KEY_FIELDS = {
     library = {},
     list = { "item" },
     search = { "query" },
-    artist = { "query", "fromArtist", "item" },
-    searchList = { "query", "fromArtist", "artist", "item" },
+    artist = { "query", "fromArtist", "fromArtistItem", "item" },
+    searchList = { "query", "fromArtist", "fromArtistItem", "artist", "artistItem", "item" },
 }
 
 -- Every value is length-prefixed, so user text with any character cannot make two

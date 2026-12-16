@@ -615,7 +615,7 @@ test("the theme painter tints the circular play button and the placeholder", fun
 end)
 
 -- ============================================================================
--- Fix round: anchors, the slider's truth, the memory of a mute, tooltips, tickers, art
+-- Anchors, the slider's truth, the memory of a mute, tooltips, tickers, art
 -- ============================================================================
 
 local function FindText(rig, text)

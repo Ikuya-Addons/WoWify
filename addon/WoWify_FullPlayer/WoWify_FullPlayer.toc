@@ -15,9 +15,11 @@ Logic\Layout.lua
 Logic\Transition.lua
 Logic\Rows.lua
 Logic\Pages.lua
+Logic\Budget.lua
 UI\Skin.lua
 UI\Window.lua
 UI\TopBar.lua
+UI\Notice.lua
 UI\Sidebar.lua
 UI\Page.lua
 UI\Tiles.lua
