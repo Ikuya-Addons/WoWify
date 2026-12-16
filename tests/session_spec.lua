@@ -2251,3 +2251,13 @@ test("SlotsUsed is the slot counter: zero before any request, the last slot name
     assertEqual(ns.Link.Session.SlotsUsed() >= gen, true, "it never goes down")
     ns.Link.Session.Stop()
 end)
+
+test("the heartbeat comes sooner while a queue change is awaited, and not after it showed", function()
+    local ns = Fresh()
+    local S = ns.Link.Session
+    assertEqual(S.HeartbeatGap(100, nil, nil, 4), 3, "nothing awaited")
+    assertEqual(S.HeartbeatGap(100, 105, 4, 4), 0.7, "the old revision still: look again soon")
+    assertEqual(S.HeartbeatGap(100, 105, 4, 5), 3, "the new revision is here")
+    assertEqual(S.HeartbeatGap(106, 105, 4, 4), 3, "given up after the window")
+    Done()
+end)

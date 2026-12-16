@@ -453,9 +453,24 @@ local function RequestOfKind(msgType, tail, isList)
     return true
 end
 
+-- While a queue change is awaited (Session.HurryQueue) the next heartbeat is close.
+local HURRY_STATE_SECONDS = 0.7
+local HURRY_FOR_SECONDS = 5
+local hurryUntil, hurryRev
+
+-- Pure. Seconds until the next heartbeat: short while a queue change is awaited
+-- and the state still names the old revision.
+function Session.HeartbeatGap(now, until_, awaitedRev, queueRev)
+    if until_ and now < until_ and queueRev == awaitedRev then return HURRY_STATE_SECONDS end
+    return HEARTBEAT_SECONDS
+end
+
 function Session.Request()
     if not RequestOfKind() then return false end
-    nextHeartbeatAt = Now() + HEARTBEAT_SECONDS
+    local now = Now()
+    local gap = Session.HeartbeatGap(now, hurryUntil, hurryRev, ns.State.Get().queueRev)
+    if gap == HEARTBEAT_SECONDS then hurryUntil = nil end
+    nextHeartbeatAt = now + gap
     Pump()
     return true
 end
@@ -813,13 +828,15 @@ end
 
 -- The queue was just edited: the next tick asks for it again as soon as a state
 -- announces a new revision, without waiting out the usual spacing between asks.
--- The new revision comes with a state, so one is asked for a second from now (the
--- music app needs a moment to change its queue) instead of at the next heartbeat.
-local HURRY_STATE_SECONDS = 1
-
+-- The new revision comes with a state, and the music app needs a moment to change
+-- its queue. So for HURRY_FOR_SECONDS the heartbeat comes every HURRY_STATE_SECONDS
+-- instead of every HEARTBEAT_SECONDS, and goes back to normal as soon as a state
+-- names a new revision.
 function Session.HurryQueue()
     lastQueueAskAt = -math.huge
-    local soon = Now() + HURRY_STATE_SECONDS
+    local now = Now()
+    hurryUntil, hurryRev = now + HURRY_FOR_SECONDS, ns.State.Get().queueRev
+    local soon = now + HURRY_STATE_SECONDS
     if nextHeartbeatAt > soon then nextHeartbeatAt = soon end
 end
 
