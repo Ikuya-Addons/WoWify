@@ -175,6 +175,23 @@ local function FakeButton()
     return button
 end
 
+test("BindButtonToList makes Hover and Pressed opaque again on a first bind", function()
+    local button = FakeButton()
+    button.Pressed = FakeRegion()
+    for _, region in ipairs({ button.Hover, button.Pressed }) do
+        region.alpha = 0 -- left so by another list that draws its own hover
+        function region:SetAlpha(a) self.alpha = a end
+    end
+    local List = FreshList()
+    local listFrame = {}
+    List.BindButtonToList(button, listFrame)
+    assertEqual(button.Hover.alpha, 1, "hover")
+    assertEqual(button.Pressed.alpha, 1, "pressed")
+    button.Hover.alpha = 0
+    List.BindButtonToList(button, listFrame)
+    assertEqual(button.Hover.alpha, 0, "a rebind by the same list leaves it alone")
+end)
+
 test("BindButtonToList reports a first bind and hides every region but Hover on a brand-new button", function()
     local List = FreshList()
     local button = FakeButton()

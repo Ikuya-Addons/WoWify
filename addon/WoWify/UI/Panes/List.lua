@@ -219,6 +219,9 @@ function List.BindButtonToList(button, listFrame)
                 region:Hide()
             end
         end
+        -- A list that draws its own hover may have left these two transparent.
+        if button.Hover and button.Hover.SetAlpha then button.Hover:SetAlpha(1) end
+        if button.Pressed and button.Pressed.SetAlpha then button.Pressed:SetAlpha(1) end
     end
     return isFirstBind
 end
