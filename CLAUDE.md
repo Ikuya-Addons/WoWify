@@ -174,6 +174,35 @@ node --test "spicetify/*.test.js"
 cd companion && go build -ldflags "-s -w -H=windowsgui" -o dist/wowify-companion.exe ./cmd/wowify-companion
 ```
 
+## Releasing
+
+A release is one tag on `main`, nothing else: the tag `vX.Y.Z` starts the "Companion release"
+workflow, which tests, builds, signs and publishes the GitHub release (the exe, both addon
+archives, the Spicetify archive, the signed checksums and a changelog written from the commit
+subjects since the previous tag). Installed companions find it by themselves.
+
+```
+git switch main && git pull
+git tag v0.1.1          # the next number; three numbers, with the leading v
+git push origin v0.1.1  # this one tag only: never --tags, --mirror or other refs
+```
+
+- Tag only a commit that is on `origin/main` with a green CI run. Pick the next number up from
+  `git tag --list 'v*' --sort=-v:refname | head -1`; a tag that is not `vX.Y.Z` is refused.
+- Nothing in the tree is edited for a release: the build stamps the version into the exe and
+  the TOC files. Do not change `## Version:` by hand.
+- There is no separate addon tag. The addon version is worked out from the tags
+  (`bash tools/addon-version.sh vX.Y.Z` prints it and whether this tag changed `addon/`).
+- Commit subjects become the changelog, one bullet each under "Addon" or "Companion": write
+  them as plain sentences a player can read.
+- The release is created as a draft and published only after every file uploaded, so a failed
+  run publishes nothing. Fix the cause on `main`, then move the tag to the fixed commit
+  (`git push origin :refs/tags/vX.Y.Z`, tag again, push it). Never move the tag of a release
+  that was published: release the next number instead.
+- The repository secret `WOWIFY_SIGNING_KEY` must never change: companions already installed
+  accept only releases signed with it.
+- The addon sites workflow ("Release") is started by hand and is not part of tagging.
+
 ## Testing
 
 Changes to `## SavedVariables`, `## Interface` or dependencies in the TOC need a full client
