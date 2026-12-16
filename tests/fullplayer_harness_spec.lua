@@ -81,10 +81,11 @@ local function NewRig(options)
     rawset(_G, "WoWify", nil)
 
     -- The main addon.
-    local main = { Link = {} }
+    local main = { Link = {}, Panes = {} }
     for _, path in ipairs({
         "WoWify/Locales/enUS.lua", "WoWify/Link/Protocol.lua", "WoWify/State.lua", "WoWify/Link/Search.lua",
         "WoWify/Views.lua", "WoWify/UI/Themes.lua", "WoWify/UI/Player.lua", "WoWify/UI/Browser.lua",
+        "WoWify/UI/Panes/List.lua",
     }) do
         assert(loadfile(ROOT .. path))("WoWify", main)
     end
@@ -92,7 +93,7 @@ local function NewRig(options)
     api = {
         apiVersion = options.apiVersion or 2,
         State = main.State, Link = main.Link, Themes = main.Themes, Player = main.Player,
-        Browser = main.Browser, Views = main.Views, L = main.L, Panes = {},
+        Browser = main.Browser, Views = main.Views, L = main.L, Panes = main.Panes,
         GetDB = function() return {} end,
         FullPlayer = {
             Register = function(impl) rig.impl = impl end,
@@ -155,13 +156,13 @@ end
 
 local NAMES = {
     "library", "list", "album", "liked", "search", "artist", "related", "searchlist", "empty", "loading",
-    "failed", "slow", "locked", "nosearch", "novolume", "budget", "paused",
+    "failed", "slow", "locked", "nosearch", "novolume", "budget", "paused", "idle", "noqueue",
 }
 local KIND = {
     library = "library", list = "list", album = "list", liked = "list", search = "search", artist = "artist",
     related = "artist", searchlist = "searchList", empty = "library", loading = "library", failed = "library",
     slow = "list", locked = "list", nosearch = "library", novolume = "library", budget = "library",
-    paused = "library",
+    paused = "library", idle = "library", noqueue = "library",
 }
 
 -- A "|" is only ever there as a pair.
@@ -487,6 +488,150 @@ T("the controls change the song and the volume through the fixture", function()
     assertEqual(rig.api.Link.Controls, controls, "one table for both reads")
 end)
 
+local function Titles(rows)
+    local out = {}
+    for i, row in ipairs(rows) do out[i] = row.title end
+    return out
+end
+
+T("every scenario seeds eight songs up next that the Queue view lists as rows", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("library"), true, "ran")
+    local state = rig.api.State.Get()
+    assertEqual(#state.queue, 8, "eight rows")
+    for i, row in ipairs(state.queue) do
+        assert(type(row.title) == "string" and row.title ~= "", "title " .. i)
+        assert(type(row.artist) == "string" and row.artist ~= "", "artist " .. i)
+        assert(type(row.duration) == "number" and row.duration > 0, "duration " .. i)
+        assertEqual(Escaped(row.title) and Escaped(row.artist), true, "escaped " .. i)
+        assert(rig.api.Player.QueueRowDetail(row):find(row.artist, 1, true), "detail " .. i)
+    end
+    assert(state.queueRev ~= 0 and state.queueRev == state.queueHeldRev, "a held queue revision")
+    assertEqual(state.canQueueEdit, true, "editable")
+    assertEqual(rig.api.Panes.List.QueuePaneState(state, false), "rows", "a source with a queue")
+    assertEqual(rig.api.Player.CanEditQueue(), true, "the view's rows light")
+end)
+
+T("the queue edits change the fixture queue and move its revision on", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("library"), true, "ran")
+    local P = rig.api.Link.Protocol
+    local controls, State = rig.ns.api.Link.Controls, rig.api.State
+    local first = Titles(State.Get().queue)
+    local function Edit(op, index, to)
+        local before = State.Get().queueHeldRev
+        local held = rig.api.Player.QueueMenuHold(State.Get(), (index or 0) + 1)
+        assertEqual(controls.QueueEdit(op, index, to, before), true, "sent")
+        local now = State.Get()
+        assert(now.queueHeldRev ~= before and now.queueRev == now.queueHeldRev, "a new revision")
+        assertEqual(rig.api.Player.QueueEditAnswered(before, now), true, "answered")
+        assertEqual(rig.api.Player.QueueMenuStale(now, (index or 0) + 1, held), true, "an open menu goes stale")
+        return Titles(now.queue)
+    end
+    -- play next: row 4 to the front
+    local after = Edit(P.QUEUE_OP_MOVE, 3, 0)
+    assertEqual(after[1], first[4], "moved to the front")
+    assertEqual(#after, 8, "none lost")
+    -- move down, then up
+    after = Edit(P.QUEUE_OP_MOVE, 0, 1)
+    assertEqual(after[2], first[4], "one down")
+    after = Edit(P.QUEUE_OP_MOVE, 1, 0)
+    assertEqual(after[1], first[4], "one up")
+    -- remove
+    after = Edit(P.QUEUE_OP_REMOVE, 0)
+    assertEqual(#after, 7, "one removed")
+    assertEqual(after[1], first[1], "the next row came up")
+    -- play now: row 3 plays, the rows up to it go
+    local target = State.Get().queue[3]
+    after = Edit(P.QUEUE_OP_JUMP, 2)
+    assertEqual(State.Get().title, target.title, "playing it")
+    assertEqual(#after, 4, "the rest follows")
+    -- clear
+    after = Edit(P.QUEUE_OP_CLEAR)
+    assertEqual(#after, 0, "cleared")
+    assertEqual(rig.api.Panes.List.QueuePaneState(State.Get(), false), "empty", "an empty queue, not no source")
+end)
+
+T("a queue edit is refused where the link would refuse it, and a stale one changes nothing", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("library"), true, "ran")
+    local P, State = rig.api.Link.Protocol, rig.api.State
+    local controls = rig.ns.api.Link.Controls
+    assertEqual((controls.QueueEdit(P.QUEUE_OP_REMOVE, 8)), false, "past the last row")
+    assertEqual((controls.QueueEdit(P.QUEUE_OP_MOVE, 0, 8)), false, "to past the last row")
+    local before = State.Get()
+    assertEqual(controls.QueueEdit(P.QUEUE_OP_REMOVE, 0, nil, before.queueHeldRev + 1), true, "sent")
+    assertEqual(State.Get().queue, before.queue, "a stale revision has no effect")
+    assertEqual(State.Get().queueRev, before.queueRev, "nor on the revision")
+    assertEqual(rig.ns.Harness.Run("locked"), true, "a follower")
+    local ok, why = rig.ns.api.Link.Controls.QueueEdit(P.QUEUE_OP_REMOVE, 0)
+    assertEqual(ok, false, "refused")
+    assertEqual(why, "listening to a session", "with the link's reason")
+    assertEqual(#State.Get().queue, 8, "nothing changed")
+end)
+
+T("a slow scenario answers a queue edit after its delay", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("slow"), true, "ran")
+    local State = rig.api.State
+    assertEqual(rig.ns.api.Link.Controls.QueueEdit(rig.api.Link.Protocol.QUEUE_OP_CLEAR), true, "sent")
+    assertEqual(#State.Get().queue, 8, "not yet")
+    WowStub.AdvanceTime(2.5)
+    assertEqual(#State.Get().queue, 0, "after the delay")
+end)
+
+T("Next plays the head of the queue and takes it off, and the song then has no lyrics", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("library"), true, "ran")
+    local State = rig.api.State
+    local head, rest = State.Get().queue[1], #State.Get().queue - 1
+    assertEqual(rig.ns.api.Link.Controls.Next(), true, "next")
+    assertEqual(State.Get().title, head.title, "the head plays")
+    assertEqual(#State.Get().queue, rest, "and leaves the queue")
+    assertEqual(State.Get().lyrics, nil, "no lyrics for another song")
+    assertEqual(State.Get().lyricsStatus, "none", "and it says so")
+end)
+
+T("the playing song has a dozen synced lines, one a pause, in ascending order", function()
+    local rig = Loaded()
+    assertEqual(rig.ns.Harness.Run("library"), true, "ran")
+    local state = rig.api.State.Get()
+    assertEqual(#state.lyrics, 12, "a dozen")
+    assertEqual(state.lyricsSynced, true, "synced")
+    assertEqual(state.lyricsStatus, "ok", "held")
+    assertEqual(state.lyricsRev, nil, "no revision for the link's lyrics module to rebase on")
+    local pauses = 0
+    for i, line in ipairs(state.lyrics) do
+        assert(type(line.time) == "number" and type(line.text) == "string", "shape " .. i)
+        assertEqual(Escaped(line.text), true, "escaped " .. i)
+        if i > 1 then assert(line.time > state.lyrics[i - 1].time, "ascending " .. i) end
+        if line.text == "" then pauses = pauses + 1 end
+    end
+    assertEqual(pauses, 1, "one pause")
+    assert(state.lyrics[#state.lyrics].time < state.duration, "inside the song")
+end)
+
+T("idle plays nothing and noqueue leaves a song with an empty queue", function()
+    local rig = Loaded()
+    local State = rig.api.State
+    assertEqual(rig.ns.Harness.Run("idle"), true, "idle")
+    local state = State.Get()
+    assertEqual(state.connected, true, "connected")
+    assertEqual(state.title, nil, "no song")
+    assertEqual(state.artist, nil, "no artist")
+    assertEqual(state.playing, false, "not playing")
+    assertEqual(#state.queue, 0, "no queue")
+    assertEqual(state.lyrics, nil, "no lyrics")
+    assertEqual(rig.api.Panes.List.QueuePaneState(state, false), "empty", "an empty queue, not no source")
+    assertEqual(rig.ns.Harness.Run("noqueue"), true, "noqueue")
+    state = State.Get()
+    assertEqual(state.title, rig.ns.Harness.Fixture.PLAYING.title, "a song")
+    assertEqual(#state.queue, 0, "no queue")
+    assertEqual(#state.lyrics, 12, "its lyrics")
+    assertEqual(rig.ns.Harness.Run("library"), true, "back to the full fixture")
+    assertEqual(#State.Get().queue, 8, "the queue is back")
+end)
+
 T("no fixture string holds an unescaped pipe", function()
     local rig = Loaded()
     local H = rig.ns.Harness
@@ -499,6 +644,7 @@ T("no fixture string holds an unescaped pipe", function()
     end
     for _, row in ipairs(H.Fixture.Library()) do Strings(H.Fixture.Tracks(row.name, row.count), strings) end
     Strings(H.Fixture.Tracks("Kettle Hour Favourites", 120), strings)
+    Strings(H.Fixture.UpNext(), strings)
     assert(#strings > 1000, "enough strings were checked")
     local pairsSeen = 0
     for _, text in ipairs(strings) do

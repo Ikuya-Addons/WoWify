@@ -28,6 +28,12 @@
 -- (`library`, `openList`, `search`, `searchRev`, `searchNotice`, `libraryFailed`) with rows
 -- in the real row shapes, with text escaped the way Link/Ingest.lua escapes it.
 --
+-- The side panel's views read the same State: `queue` (eight rows, with the revision keys
+-- `queueRev` / `queueHeldRev` and `canQueueEdit`, so the Queue view lists them) and `lyrics` (a
+-- dozen synced lines for the playing song). The queue's right-click menu reaches the faked
+-- `Controls.QueueEdit`, which changes the fixture queue and moves its revision on; Next plays
+-- the head of the queue. The `idle` and `noqueue` scenarios show the empty states.
+--
 -- Everything here is invented: no real artist, song, album, person or brand.
 
 local _, ns = ...
@@ -218,9 +224,39 @@ local function ArtistRows(name)
     return rows
 end
 
+-- The songs up next of the side panel's Now playing and Queue views: eight rows in the link's
+-- row shape (title, artist, duration), one title long and one holding a pipe.
+local function UpNext()
+    local rows = Tracks("Up next", 8)
+    rows[3] = Song("The Unhurried Procession of Lanterns Along the Old Harbour Wall", ARTISTS[4], 233)
+    rows[5] = Song("Static | Silence (Slow Version)", ARTISTS[6], 187)
+    return rows
+end
+
+-- Synced lyrics of the playing song, { time = seconds, text }, ascending: a dozen invented
+-- lines, one empty (a pause between verses). Display text, as State holds it.
+local function LyricLines()
+    return {
+        { time = 8, text = "A lantern on the sill and the kettle going slow" },
+        { time = 19, text = "Every window in the harbour wears a borrowed glow" },
+        { time = 31, text = "Paper boats are sleeping where the quiet water goes" },
+        { time = 43, text = "Nobody is counting what the morning might disclose" },
+        { time = 55, text = "" },
+        { time = 62, text = "So carry me, season, past the copper weather" },
+        { time = 74, text = "Hold the ledger lightly, we were never here together" },
+        { time = 86, text = "Hollow orchards humming in a key I used to know" },
+        { time = 99, text = "A velvet kind of silence that was worth the long way home" },
+        { time = 113, text = "Salt on every signal, amber on the stairs" },
+        { time = 126, text = "Light the little lantern, nobody will care" },
+        { time = 140, text = "Lantern season, lantern season, let the evening stay" },
+    }
+end
+
 Harness.Fixture = {
     QUERY = QUERY,
     PLAYING = PLAYING,
+    UpNext = UpNext,
+    Lyrics = LyricLines,
     Escape = Escape,
     Library = LibraryRows,
     Tracks = Tracks,
@@ -461,11 +497,24 @@ local function Unavailable()
     return nil
 end
 
--- The song now playing changes, as it does when the companion reports one.
+-- The song now playing changes, as it does when the companion reports one. Only the song the
+-- fixture has lyrics for keeps them; any other has none.
 local function PlaySong(song)
-    State().Set({ title = song.title, artist = song.artist, album = State().CLEAR,
-        coArtists = State().CLEAR, duration = song.duration, position = 0, positionAt = GetTime(),
-        playing = true, liked = false })
+    local state = State()
+    local patch = { title = song.title, artist = song.artist, album = state.CLEAR,
+        coArtists = state.CLEAR, duration = song.duration, position = 0, positionAt = GetTime(),
+        playing = true, liked = false }
+    if song.title ~= Escape(PLAYING.title) or song.artist ~= Escape(PLAYING.artist) then
+        patch.lyrics, patch.lyricsSynced, patch.lyricsStatus = state.CLEAR, state.CLEAR, "none"
+    end
+    state.Set(patch)
+end
+
+-- The queue changes: new rows under a new revision, which the held revision follows (the
+-- rows were "read again"), as the main addon's menu and its staleness check expect.
+local function SetQueue(rows)
+    local rev = (State().Get().queueRev or 0) % 255 + 1
+    State().Set({ queue = rows, queueRev = rev, queueHeldRev = rev })
 end
 
 local function Stepped(by)
@@ -487,8 +536,18 @@ function FixtureControls.Pause()
     return true
 end
 
+-- Next plays the head of the queue and takes it off; with an empty queue it steps through the
+-- fixture's own list.
 function FixtureControls.Next()
     if Unavailable() then return false, Unavailable() end
+    local queue = State().Get().queue
+    if type(queue) == "table" and #queue > 0 then
+        local rows = {}
+        for i = 2, #queue do rows[#rows + 1] = queue[i] end
+        PlaySong(queue[1])
+        SetQueue(rows)
+        return true
+    end
     return Stepped(1)
 end
 
@@ -559,6 +618,54 @@ function FixtureControls.SearchPlay(_, item, track, action)
     end
     if not song then return false, "no such song" end
     PlaySong(song)
+    return true
+end
+
+-- The rows of `queue` after edit `op` on 0-based `index` (and `to`), as the companion does it;
+-- a jump also returns the song now playing.
+local function EditedQueue(op, index, to, queue)
+    local P = Proto()
+    local rows = {}
+    for i = 1, #queue do rows[i] = queue[i] end
+    if op == P.QUEUE_OP_CLEAR then return {} end
+    if op == P.QUEUE_OP_REMOVE then
+        table.remove(rows, index + 1)
+    elseif op == P.QUEUE_OP_MOVE then
+        table.insert(rows, to + 1, table.remove(rows, index + 1))
+    elseif op == P.QUEUE_OP_JUMP then
+        local song = rows[index + 1]
+        for _ = 1, index + 1 do table.remove(rows, 1) end
+        return rows, song
+    end
+    return rows
+end
+
+-- Edits the songs up next: the same refusals as the link's, then the change arrives like an
+-- answer (at once, or after the scenario's delay) and moves the queue's revision on. An edit
+-- made against rows that are no longer the held ones is sent and has no effect, as when the
+-- companion refuses a stale revision.
+function FixtureControls.QueueEdit(op, index, to, rev)
+    local P = Proto()
+    if Unavailable() then return false, Unavailable() end
+    local state = State().Get()
+    if state.canQueueEdit ~= true then return false, "queue editing is not available" end
+    if run.together and run.together.listening == true then return false, "listening to a session" end
+    local queue = type(state.queue) == "table" and state.queue or {}
+    rev = rev or state.queueHeldRev
+    if not rev or rev == 0 then return false, "no queue held" end
+    index, to = index or 0, to or 0
+    if op ~= P.QUEUE_OP_CLEAR then
+        if index >= #queue then return false, "no such row" end
+        if op == P.QUEUE_OP_MOVE and to >= #queue then return false, "no such row" end
+    end
+    if not P.EncodeQueueEdit(op, rev, index, to) then return false, "not a valid queue edit" end
+    Answer(function()
+        local now = State().Get()
+        if now.queueHeldRev ~= rev then return end
+        local rows, song = EditedQueue(op, index, to, now.queue or {})
+        if song then PlaySong(song) end
+        SetQueue(rows)
+    end)
     return true
 end
 
@@ -666,6 +773,10 @@ local SCENARIOS = {
         steps = { function() return { kind = "library" } end }, flags = { budget = true } },
     { name = "paused", what = "a paused song", steps = { function() return { kind = "library" } end },
         state = { playing = false } },
+    { name = "idle", what = "connected and nothing playing: the side panel's idle states",
+        steps = { function() return { kind = "library" } end }, flags = { nothing = true } },
+    { name = "noqueue", what = "a song playing and nothing up next: an empty queue",
+        steps = { function() return { kind = "library" } end }, flags = { noQueue = true } },
 }
 
 local BY_NAME = {}
@@ -714,7 +825,24 @@ local function Seed(scenario)
         shuffle = false, repeatMode = "off", liked = false, volume = 0.6,
         canSeek = true, canNext = true, canPrev = true, canLike = true, canShuffle = true,
         canRepeat = true, canVolume = true, canSearch = true, libraryRev = 1,
+        -- The side panel: eight songs up next that can be edited (a source that holds a queue,
+        -- so the Queue view lists rows and not "no source") and the playing song's lyrics. The
+        -- lyrics revision is not set: the link's lyrics module would read that as a new song
+        -- and drop the lines.
+        queue = UpNext(), queueRev = 1, queueHeldRev = 1, canQueueEdit = true,
+        lyrics = LyricLines(), lyricsSynced = true, lyricsStatus = "ok", lyricsHeldRev = 1,
     }
+    if scenario.flags and scenario.flags.nothing then
+        -- Connected, and nothing is playing: no song, no queue, no lyrics.
+        patch.title, patch.artist, patch.album, patch.duration = state.CLEAR, state.CLEAR, state.CLEAR, state.CLEAR
+        patch.position, patch.playing = 0, false
+        patch.queue = {}
+        patch.lyrics, patch.lyricsSynced, patch.lyricsStatus = state.CLEAR, state.CLEAR, state.CLEAR
+        patch.lyricsHeldRev = state.CLEAR
+    end
+    if scenario.flags and scenario.flags.noQueue then
+        patch.queue = {}
+    end
     for key, value in pairs(scenario.state or {}) do patch[key] = value end
     if run.indexStatus == "failed" then patch.libraryFailed = true end
     if run.indexStatus == "ok" then
