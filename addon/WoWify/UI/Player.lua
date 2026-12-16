@@ -1927,6 +1927,13 @@ local function FadePanel(from, to, seconds, done)
                 waiting()
             end
         end)
+        -- However the panel comes to be hidden mid-fade (its close button, the
+        -- quick menu), it is never left transparent for the next Show.
+        panel:HookScript("OnHide", function()
+            fadeDone = nil
+            fadeGroup:Stop()
+            panel:SetAlpha(1)
+        end)
     end
     fadeAlpha:SetFromAlpha(from)
     fadeAlpha:SetToAlpha(to)
