@@ -33,4 +33,8 @@ L.FULLPLAYER_CLOSE = "Close"
 L.FULLPLAYER_SEARCH_PLACEHOLDER = "Search"
 L.FULLPLAYER_SEARCH_CLEAR = "Clear"
 
+-- UI/Sidebar.lua.
+L.FULLPLAYER_SIDEBAR_LOADING = "Loading..."
+L.FULLPLAYER_SIDEBAR_EMPTY = "Your library is empty"
+
 ns.L = L
