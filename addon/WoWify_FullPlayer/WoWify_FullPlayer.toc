@@ -18,4 +18,5 @@ Logic\Pages.lua
 UI\Skin.lua
 UI\Window.lua
 UI\TopBar.lua
+UI\Sidebar.lua
 Core.lua
