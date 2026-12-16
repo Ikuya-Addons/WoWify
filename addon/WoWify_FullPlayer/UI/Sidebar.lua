@@ -8,11 +8,23 @@ local _, ns = ...
 --
 -- Controller operation is a recorded exclusion for this window: no PAD handling.
 --
--- Widget calls (checked against the wiki pages for Forever, not run in game):
--- Texture:SetTexCoord(l, r, t, b), SetVertexColor, SetColorTexture; FontString
--- SetJustifyH, SetWordWrap, GetStringWidth; Frame:SetShown, Button:RegisterForClicks and
--- the OnClick / OnEnter / OnLeave scripts. The tooltip of a row is the list's own (it
--- shows `button.tooltipText` on enter), so no GameTooltip call is made for rows.
+-- Verified: the pure parts (model, repaint rule, last-visible mapping) and the wiring
+-- against fake frames in the headless specs. Not verified: any of it in game or in a
+-- simulator.
+-- UNVERIFIED: the widget calls below were not checked against the Forever
+-- documentation; they are the ones the main addon's own list and browser already make
+-- in the client: Texture:SetTexCoord(l, r, t, b), SetVertexColor, SetColorTexture;
+-- FontString SetJustifyH, SetWordWrap, GetStringWidth; Frame:SetShown,
+-- Button:RegisterForClicks and the OnClick / OnEnter / OnLeave scripts. The tooltip of a
+-- row is the list's own (it shows `button.tooltipText` on enter), so no GameTooltip call
+-- is made for rows.
+--
+-- The module follows the content module pattern: its callbacks are registered once, when
+-- the file loads; Build makes a fresh widget set each time it is called; every font
+-- string gets its font before its first text.
+--
+-- In the compact layout the list keeps its scroll bar gutter, so a cover is centred in
+-- the width that is left of it, not in the whole panel.
 
 local Sidebar = {}
 ns.Sidebar = Sidebar
@@ -42,7 +54,16 @@ local EMPTY = {}
 -- State keys, or nil for "everything".
 function Sidebar.ShouldRepaint(changed)
     if changed == nil then return true end
-    return changed.library ~= nil or changed.libraryRev ~= nil or changed.openList ~= nil
+    return changed.library ~= nil or changed.libraryRev ~= nil or changed.libraryFailed ~= nil
+        or changed.openList ~= nil
+end
+
+-- The index row (0-based) a page address names, when it is a list page.
+function Sidebar.OpenItem(current)
+    if type(current) == "table" and current.kind == "list" and type(current.item) == "number" then
+        return current.item
+    end
+    return nil
 end
 
 -- What the sidebar shows:
@@ -65,10 +86,7 @@ function Sidebar.Model(indexView, filter, current, compact, protocol, previous)
     else
         rows = ns.Rows.Sidebar(indexView, effective, protocol)
     end
-    local openItem = nil
-    if type(current) == "table" and current.kind == "list" and type(current.item) == "number" then
-        openItem = current.item
-    end
+    local openItem = Sidebar.OpenItem(current)
     return { rows = rows, filter = effective, openItem = openItem, compact = compact == true, empty = #rows == 0 }
 end
 
@@ -100,6 +118,8 @@ local compact = false
 local model -- the model last painted
 local painted = false
 local shownChips = 0
+local last = {} -- what the list was last drawn from, to skip a repaint that would change nothing
+local announced = false -- has the companion announced a library?
 
 local function Colours()
     local theme = Api().Themes.Current()
@@ -180,7 +200,8 @@ local function AnchorItem(button)
         Anchor(button, "wide", function()
             local left = ROW_PAD + COVER + TEXT_GAP
             local half = LINE_GAP / 2
-            button.FPCover:SetPoint("LEFT", button, "LEFT", ROW_PAD, 0)
+            -- Centred in the cover square, so a heart and a cover share one centre.
+            button.FPCover:SetPoint("CENTER", button, "LEFT", ROW_PAD + COVER / 2, 0)
             button.FPName:SetPoint("BOTTOMLEFT", button, "LEFT", left, half)
             button.FPName:SetPoint("BOTTOMRIGHT", button, "RIGHT", -ROW_PAD, half)
             button.FPSub:SetPoint("TOPLEFT", button, "LEFT", left, -half)
@@ -196,13 +217,17 @@ local function AnchorStatus(button)
     end)
 end
 
-local function DrawCover(button, data, theme)
+local function DrawCover(button, data, theme, c)
     local cover = button.FPCover
     shim.kind, shim.art = data.kind, data.art
     local path, isIcon = Api().Browser.CoverPath(shim)
     if not path then
-        cover:SetTexture(nil)
-        cover:Hide()
+        -- No picture (yet): a quiet tile in the same square, in both layouts.
+        cover:SetSize(COVER, COVER)
+        cover:SetColorTexture(c.raised.r, c.raised.g, c.raised.b, c.raised.a)
+        cover:SetTexCoord(0, 1, 0, 1)
+        cover:SetVertexColor(1, 1, 1, 1)
+        cover:Show()
         return
     end
     -- The heart sits a little smaller inside the square than a cover does.
@@ -236,7 +261,8 @@ local function RenderRow(button, data)
         local text = data.type == "failed" and ns.L.FULLPLAYER_FAILED or ns.L.FULLPLAYER_SIDEBAR_LOADING
         name:SetText(text)
         SetColour(name, c.muted)
-        name:Show()
+        -- Compact: the words would be cut to a stub, so only the tooltip carries them.
+        name:SetShown(not compact)
         button.tooltipText = compact and text or nil
         return
     end
@@ -248,7 +274,7 @@ local function RenderRow(button, data)
     else
         button.FPOpen:Hide()
     end
-    DrawCover(button, data, theme)
+    DrawCover(button, data, theme, c)
     local title, detail = data.name or "", data.sub or ""
     name:SetText(title)
     SetColour(name, isOpen and c.accent or c.text)
@@ -275,6 +301,9 @@ end
 local function OpenRow(data)
     if type(data) == "table" and data.type == "item" then
         ns.Window.Go({ kind = "list", item = data.item })
+        -- Ask for its songs now, not on the link's next tick (as the small player does).
+        local session = Api().Link.Session
+        if session and session.Poke then session.Poke() end
     end
 end
 
@@ -315,7 +344,8 @@ local function GetData()
 end
 
 local function GetEmptyText()
-    return compact and "" or ns.L.FULLPLAYER_SIDEBAR_EMPTY
+    if compact or not announced then return "" end
+    return ns.L.FULLPLAYER_SIDEBAR_EMPTY
 end
 
 local function GetViewKey()
@@ -376,28 +406,50 @@ local function PaintChips()
     end
 end
 
--- Rebuilds the list's rows from the state. `keepRows`: the index did not change, so the
--- rows built before stay.
-local function Repaint(snapshot, keepRows)
+-- Redraws the list from the state, but only when something it shows changed: the index
+-- (its rows table, totals and status), the saved filter, the open row, the layout or
+-- whether a library is announced. Returns at once otherwise, so a navigation (which
+-- reports a change twice) and the pages of an open list cost nothing.
+local function Repaint(snapshot)
     local api = Api()
     local state = snapshot or api.State.Get()
     local view = api.Link.Library.IndexView(state)
+    local saved = SavedFilter()
     local current = ns.pages and ns.pages:Current() or nil
-    model = Sidebar.Model(view, SavedFilter(), current, compact, api.Link.Protocol,
-        keepRows and model or nil)
+    local openItem = Sidebar.OpenItem(current)
+    local isAnnounced = (state.libraryRev or 0) ~= 0
+    local indexSame = painted and last.rows == view.rows and last.total == view.total
+        and last.failed == view.failed and last.loading == view.loading
+        and last.announced == isAnnounced
+    if indexSame and last.saved == saved and last.compact == compact then
+        if last.openItem == openItem then return end
+        -- Only the open row moved: the rows stay, their marks are drawn again.
+        last.openItem = openItem
+        model.openItem = openItem
+        list:Refresh(true)
+        return
+    end
+    local relayout = not painted or last.compact ~= compact
+    model = Sidebar.Model(view, saved, current, compact, api.Link.Protocol, indexSame and model or nil)
+    announced = isAnnounced
+    last.rows, last.total, last.failed, last.loading = view.rows, view.total, view.failed, view.loading
+    last.announced, last.saved, last.compact, last.openItem = isAnnounced, saved, compact, openItem
     painted = true
 
-    local chips = ns.Rows.Chips(view, api.Link.Protocol, api.L)
-    local before = shownChips
-    shownChips = math.min(#chips, #chipButtons)
-    for i = 1, shownChips do
-        chipButtons[i].filter = chips[i].filter
-        if chipButtons[i].Label:GetText() ~= chips[i].label then
-            chipButtons[i].Label:SetText(chips[i].label)
-            before = -1 -- a label changed: the chips are measured again
+    if not indexSame or relayout then
+        local chips = ns.Rows.Chips(view, api.Link.Protocol, api.L)
+        local before = shownChips
+        shownChips = math.min(#chips, #chipButtons)
+        for i = 1, shownChips do
+            chipButtons[i].filter = chips[i].filter
+            if chipButtons[i].Label:GetText() ~= chips[i].label then
+                chipButtons[i].Label:SetText(chips[i].label)
+                relayout = true -- a label changed: the chips are measured again
+            end
         end
+        if before ~= shownChips then relayout = true end
     end
-    if before ~= shownChips or not keepRows then Arrange() end
+    if relayout then Arrange() end
     PaintChips()
     list:Refresh(true)
 end
@@ -406,7 +458,7 @@ local function OnChipClick(chip)
     if not ns.db then return end
     local active = model ~= nil and model.filter == chip.filter
     ns.db.sidebarFilter = (not active) and chip.filter or nil
-    Repaint(nil, false)
+    Repaint(nil)
 end
 
 local function BuildChip(index)
@@ -420,10 +472,13 @@ local function BuildChip(index)
     chipButtons[index] = chip
 end
 
+-- Makes a fresh widget set on the sidebar region each time it is called (the shell
+-- builds again after a failed build), and forgets the one before.
 function Sidebar.Build(regions, layout)
-    if panel then return end
     local api = Api()
     compact = layout ~= nil and layout.sidebarCompact == true
+    chipButtons, colours, colourTheme, model = {}, nil, nil, nil
+    painted, shownChips, announced, last = false, 0, false, {}
     panel = CreateFrame("Frame", nil, regions.sidebar)
     panel:SetAllPoints(regions.sidebar)
 
@@ -435,6 +490,7 @@ function Sidebar.Build(regions, layout)
     headingText = heading:CreateFontString(nil, "OVERLAY")
     headingText:SetJustifyH("LEFT")
     headingText:SetWordWrap(false)
+    ns.Skin.Font(headingText, "body")
     headingText:SetText(ns.L.FULLPLAYER_YOUR_LIBRARY)
     heading:SetScript("OnClick", function() ns.Window.Go({ kind = "library" }) end)
     heading:SetScript("OnEnter", function(self)
@@ -465,10 +521,6 @@ function Sidebar.Build(regions, layout)
         onHover = OnHover,
     })
     Arrange()
-
-    ns.Window.OnTheme(Sidebar.Theme)
-    ns.Window.OnState(Sidebar.Paint)
-    ns.Window.OnLayout(Sidebar.Layout)
 end
 
 -- ============================================================================
@@ -491,13 +543,11 @@ function Sidebar.Theme(theme)
     end
 end
 
--- Repaints what changed. `changed == nil` means everything.
+-- Repaints what changed. `changed == nil` means everything (a show or a navigation).
 function Sidebar.Paint(changed, snapshot)
     if not panel then return end
     if painted and not Sidebar.ShouldRepaint(changed) then return end
-    -- Only the open page moved: the held rows stay.
-    local keep = painted and changed ~= nil and changed.library == nil and changed.libraryRev == nil
-    Repaint(snapshot, keep)
+    Repaint(snapshot)
 end
 
 function Sidebar.Layout(layout)
@@ -506,10 +556,13 @@ function Sidebar.Layout(layout)
     if now == compact then return end
     compact = now
     if painted then
-        Repaint(nil, true)
+        Repaint()
     else
         Arrange()
     end
 end
 
 ns.Window.OnBuild(Sidebar.Build)
+ns.Window.OnTheme(Sidebar.Theme)
+ns.Window.OnState(Sidebar.Paint)
+ns.Window.OnLayout(Sidebar.Layout)
