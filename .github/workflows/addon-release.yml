@@ -1,9 +1,12 @@
 name: Release
 
+# The addon sites (CurseForge, Wago, WoWInterface). Started by hand for now: the
+# project is not listed on them yet. To publish from tags again, add
+#   push:
+#     tags:
+#       - 'v*'
+# under "on:"; the steps below already skip a tag that did not change addon/.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 jobs:
