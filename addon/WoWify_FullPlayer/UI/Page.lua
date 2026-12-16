@@ -19,8 +19,9 @@ local _, ns = ...
 --     Body() -> number, optional           where the body (under any header) starts, units from the top
 --     Keys, optional                       array of extra State keys that make Paint worth calling
 --   }
--- Kinds nobody registered (search, artist, searchList until their pages exist) show the
--- loading state, never an error.
+-- One page object may be registered under several kinds (search and artist, list and
+-- searchList); it is built once per window build and told the address it shows.
+-- Kinds nobody registered show the loading state, never an error.
 --
 -- Controller operation is a recorded exclusion for this window: no PAD handling.
 -- No OnUpdate: nothing here runs on a frame; Paint is called on State changes only.
@@ -97,10 +98,10 @@ local function Api() return ns.api end
 -- Widgets and what was painted: replaced as a whole by every Build, because the shell
 -- throws a failed frame away and builds again on new regions.
 local panel, overlay, stateText, retry, retryLabel
-local holders = {} -- kind -> the frame a built page lives in
+local holders = {} -- page -> the frame a built page lives in
 local colours, theme
 local layout
-local shownPage, shownKind -- the page on show (nil: none, or an unregistered kind) and its kind
+local shownPage -- the page on show (nil: none, or an unregistered kind)
 local shownAddress = {} -- kind, item, query of the address on show; reused
 local active = false -- an address was shown since the window last hid
 local overlayShown, shownText = false, nil
@@ -184,31 +185,31 @@ local function PaintOverlay(status, text, page)
 end
 
 local function HideShownPage()
-    local page, kind = shownPage, shownKind
-    shownPage, shownKind = nil, nil
+    local page = shownPage
+    shownPage = nil
     if page then
         page.Hide()
-        local holder = holders[kind]
+        local holder = holders[page]
         if holder then holder:Hide() end
     end
 end
 
 -- A page's widgets are made once per window build, the first time it is shown.
-local function EnsureBuilt(kind, page)
-    local holder = holders[kind]
+local function EnsureBuilt(page)
+    local holder = holders[page]
     if holder then return holder end
     holder = CreateFrame("Frame", nil, panel)
     holder:SetAllPoints(panel)
     holder:Hide()
-    holders[kind] = holder
+    holders[page] = holder
     page.Build(holder)
     if theme then page.Theme(theme) end
     return holder
 end
 
 local function ShowPage(kind, page, address)
-    local holder = EnsureBuilt(kind, page)
-    shownPage, shownKind = page, kind
+    local holder = EnsureBuilt(page)
+    shownPage = page
     holder:Show()
     page.Show(address, layout)
 end
@@ -221,7 +222,7 @@ end
 local function OnPanelHide()
     -- The window hid: the page lets go of timers and tooltips, and is shown again with the window.
     if shownPage then shownPage.Hide() end
-    shownPage, shownKind = nil, nil
+    shownPage = nil
     active = false
     shownAddress.kind, shownAddress.item, shownAddress.query = nil, nil, nil
 end
@@ -229,7 +230,7 @@ end
 function Page.Build(regions, newLayout)
     layout = newLayout
     holders = {}
-    shownPage, shownKind, shownText, overlayShown = nil, nil, nil, false
+    shownPage, shownText, overlayShown = nil, nil, false
     active = false
     reported = {}
     shownAddress = {}
@@ -279,17 +280,13 @@ function Page.Theme(newTheme)
     ns.Skin.Font(retryLabel, "body")
     local t = colours.text
     retryLabel:SetTextColor(t.r, t.g, t.b, t.a)
-    for kind, page in pairs(registered) do
-        if holders[kind] then page.Theme(newTheme) end
-    end
+    for page in pairs(holders) do page.Theme(newTheme) end
 end
 
 function Page.Layout(newLayout)
     layout = newLayout
     if not panel then return end
-    for kind, page in pairs(registered) do
-        if holders[kind] then page.Layout(newLayout) end
-    end
+    for page in pairs(holders) do page.Layout(newLayout) end
 end
 
 -- Repaints what changed. `changed == nil` means everything.
