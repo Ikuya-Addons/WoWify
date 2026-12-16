@@ -258,17 +258,26 @@ newer than the release.
 
 ## Privacy
 
-WoWify has no accounts and collects nothing. By itself the companion only contacts GitHub, to
-look for and download updates. Two things you can turn on add to that. **Online lyrics** (off
-by default) looks a song up on lrclib.net when Spotify has no lyrics for it, sending the song's
-title, artist, album and length. **Spotify Dev App** mode talks to Spotify as you, with the
-sign-in kept in the Windows Credential Manager and removed when you disconnect. The Native and
-Spicetify connections are links between two programs on your own PC and are off unless you
-turn them on. Listen along sends the song and your place in it to the players you invited,
-through the game's own addon messages. The companion's window is drawn by the Microsoft Edge WebView2 Runtime that ships
-with Windows. The companion keeps a small settings file and a log
-on your own PC, under `%APPDATA%\WoWify`, and, if you use the Spicetify link, a small folder
-(`covers`, never more than 8 MB) of playlist pictures so they show sooner next time.
+WoWify has no accounts and collects nothing. These are all the places the companion can
+contact:
+
+- **GitHub**, always: to look for and download WoWify's updates, without signing in. If you
+  install or update Spicetify from the companion, its files come from GitHub too.
+- **lrclib.net**, only while **Online lyrics** is on (off by default): when Spotify has no
+  lyrics for a song, the companion looks it up there, sending the song's title, artist, album
+  and length.
+- **Spotify**, only in **Spotify Dev App** mode, after you connect your account: the companion
+  talks to Spotify as you and fetches cover pictures from Spotify. The sign-in is kept in the
+  Windows Credential Manager and removed when you disconnect.
+
+Nothing else is contacted. The Native and Spicetify connections are links between two programs
+on your own PC and are off unless you turn them on. Listen along sends the song and your place
+in it to the players you invited, through the game's own addon messages.
+
+The companion's window is drawn by the Microsoft Edge WebView2 Runtime that ships with Windows.
+The companion keeps a small settings file and a log on your own PC, under `%APPDATA%\WoWify`,
+and, if you use the Spicetify link, a small folder (`covers`, never more than 8 MB) of playlist
+pictures so they show sooner next time.
 
 ## Third-party notices
 
