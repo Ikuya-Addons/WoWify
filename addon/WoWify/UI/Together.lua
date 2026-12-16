@@ -693,18 +693,36 @@ end
 
 -- ---- Actions -----------------------------------------------------------------
 
+-- Whether an "Up next" row still shows the song the player's own queue has at that
+-- place. The session's copy of a title may be cut short, so one may be the start of
+-- the other. Pure.
+function Together.SameSong(shown, own)
+    if type(shown) ~= "string" or type(own) ~= "string" then return false end
+    local a, b = shown:gsub("||", "|"):lower(), own:gsub("||", "|"):lower()
+    if a == "" or b == "" then return a == b end
+    if #a > #b then a, b = b, a end
+    return b:sub(1, #a) == a
+end
+
 -- A right click on a song under "Up next": the host gets the Queue tab's own menu
 -- (UI/Player.lua), its sentences said in the feedback line. Mouse only, the same
 -- known limit as the Queue tab's: a gamepad cannot open it.
-local function OpenQueueRowMenu(_, index, row)
+local function OpenQueueRowMenu(data, index, row)
     local player = ns.Player
     if not (player and player.OpenQueueMenu and player.CanEditQueue) then
         return
     end
-    local ownCount = #(ns.State.Get().queue or {})
-    if Together.QueueMenuOpens(CurrentView(), player.CanEditQueue(), index, ownCount) then
-        player.OpenQueueMenu(index, row, Feedback)
+    local own = ns.State.Get().queue or {}
+    if not Together.QueueMenuOpens(CurrentView(), player.CanEditQueue(), index, #own) then
+        return
     end
+    -- The list under the pointer may be a moment behind the player's queue: a menu
+    -- is offered only for the song the row really shows.
+    if not (type(data) == "table" and own[index] and Together.SameSong(data.title, own[index].title)) then
+        Feedback(ns.L.WOWIFY_QUEUE_CHANGED)
+        return
+    end
+    player.OpenQueueMenu(index, row, Feedback)
 end
 
 local function Unescape(name)
