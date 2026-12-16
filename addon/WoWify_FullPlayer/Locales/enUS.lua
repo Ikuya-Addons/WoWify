@@ -43,4 +43,9 @@ L.FULLPLAYER_PAGE_EMPTY_LIBRARY = "Your library is empty"
 L.FULLPLAYER_PAGE_EMPTY_LIST = "Nothing here"
 L.FULLPLAYER_TRY_AGAIN = "Try again"
 
+-- UI/Pages/List.lua.
+L.FULLPLAYER_COL_NUMBER = "#"
+L.FULLPLAYER_COL_TITLE = "Title"
+L.FULLPLAYER_COL_LENGTH = "Length"
+
 ns.L = L

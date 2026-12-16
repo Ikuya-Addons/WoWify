@@ -1,0 +1,597 @@
+local _, ns = ...
+
+-- UI/Pages/List.lua -- the list page of the full player window: a playlist, an album or
+-- Liked Songs. A header band (the small cover, what it is, its name, whose it is and how
+-- many songs), a large play button, and the songs as a table in the main addon's virtual
+-- list (ns.api.Panes.List). Double-clicking a song plays it; a single click does nothing.
+-- The header is drawn at once from the page logic's header, before any song exists.
+--
+-- A row's widgets are regions (textures and font strings) of the list's pooled row
+-- button, never child frames: the pool is shared with the sidebar, and a child frame left
+-- on a row would show up there. The number turns into the play icon while the pointer is
+-- over the row (OnEnter / OnLeave hooks; no timer, no OnUpdate).
+--
+-- Controller operation is a recorded exclusion for this window: no PAD handling.
+--
+-- Widget calls (checked against the calls the main addon already makes for the same
+-- purpose; not run in game): Button:HookScript, the OnDoubleClick script of a Button
+-- (wiki: "Fires when double-clicking a Button"; UNVERIFIED for this client),
+-- Texture:SetGradient(orientation, min, max) as Widgets.lua paints a gradient token,
+-- Frame:IsMouseOver (guarded), GameTooltip:SetOwner / SetText / Show / Hide.
+
+local PageList = {}
+ns.PageList = PageList
+
+local PAD = 16 -- panel edge to the page's contents
+local BAND_PAD = 14
+local COVER = 96
+local BAND_HEIGHT = COVER + 2 * BAND_PAD
+local TEXT_GAP = 16 -- cover to text in the band
+local KIND_HEIGHT = 16
+local NAME_HEIGHT = 40
+local META_HEIGHT = 18
+local PLAY_SIZE = 48
+local PLAY_ROW = PLAY_SIZE + 16
+local PLAY_ICON = 24
+local COLUMNS_HEIGHT = 28
+local ROW_HEIGHT = 52
+local NUM_PAD = 8
+local NUM_WIDTH = 40
+local TEXT_LEFT = NUM_PAD + NUM_WIDTH + 8
+local LENGTH_WIDTH = 56
+local LINE_GAP = 2
+local PLAY_ICON_ROW = 16
+local EMPTY = {}
+local BODY_TOP = BAND_HEIGHT + PLAY_ROW
+
+-- ============================================================================
+-- Pure parts
+-- ============================================================================
+
+-- Whether a State change touches what the page draws. `changed` is the table of changed
+-- State keys, or nil for "everything". A position tick touches nothing.
+function PageList.ShouldRepaint(changed)
+    if changed == nil then return true end
+    return changed.openList ~= nil or changed.library ~= nil or changed.libraryRev ~= nil
+        or changed.libraryFailed ~= nil or changed.title ~= nil or changed.artist ~= nil
+end
+
+-- The word for what a list is, in the main addon's own words; `strings` is its string table.
+function PageList.KindLabel(kind, protocol, strings)
+    if kind == protocol.ROW_ALBUM then return strings.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM end
+    if kind == protocol.ROW_COMPILATION then return strings.WOWIFY_PANE_PLAYLISTS_KIND_COMPILATION end
+    return strings.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST
+end
+
+-- The line under the name: whose it is and how many songs it holds, each left out when
+-- not known. Liked Songs is the player's own, so it names no owner. `formatCount` is the
+-- main addon's song count wording.
+function PageList.MetaLine(header, protocol, formatCount)
+    local parts = {}
+    if header.kind ~= protocol.ROW_LIKED and type(header.sub) == "string" and header.sub ~= "" then
+        parts[#parts + 1] = header.sub
+    end
+    if (tonumber(header.meta) or 0) > 0 then
+        parts[#parts + 1] = formatCount(header.meta)
+    end
+    return table.concat(parts, " - ")
+end
+
+-- The key under which the list keeps its scroll position: a list re-found at another
+-- index row keeps the key the model gave it; a new list starts at the top.
+function PageList.ViewKey(open, address)
+    if open and address and open.item == address.item then return open.viewKey or open.item end
+    return address and address.item or "none"
+end
+
+-- ============================================================================
+-- Frames
+-- ============================================================================
+
+local function Api() return ns.api end
+
+-- Widgets and what was painted: replaced as a whole by every Build.
+local band, bandBg, cover, coverBack, kindText, nameText, nameHit, metaText
+local play, playIcon
+local columnsRow, numHead, titleHead, lengthHead, rule
+local list
+local colours, headerGradient, iconTint
+local built = false
+local fontEpoch = 0 -- changes with the theme: rows set their fonts again
+local model = EMPTY -- the display rows
+local current = { kind = nil, item = nil } -- the address on show
+local lastStatus, shownStatus
+local shownHeader = {} -- the header texts last drawn
+local playing = { title = nil, artist = nil }
+
+local function Colours()
+    if not colours then colours = ns.Skin.Colours(Api().Themes.Current()) end
+    return colours
+end
+
+local function SetColour(region, c)
+    if region.SetTextColor then
+        region:SetTextColor(c.r, c.g, c.b, c.a)
+    else
+        region:SetColorTexture(c.r, c.g, c.b, c.a)
+    end
+end
+
+local function StringWidth(fontString)
+    local measure = fontString.GetUnboundedStringWidth or fontString.GetStringWidth
+    local width = measure(fontString)
+    return type(width) == "number" and width or 0
+end
+
+local function IsOver(frame)
+    local probe = frame.IsMouseOver
+    if type(probe) ~= "function" then return false end
+    local ok, over = pcall(probe, frame)
+    return ok and over == true
+end
+
+local function ElementData(button)
+    local bound = button:GetElementData()
+    return bound and bound.data
+end
+
+-- ---- playing a list --------------------------------------------------------
+
+-- Why a click may not start something on this player right now, or nil.
+local function BlockedReason()
+    local browser = Api().Browser
+    local blocked = browser.PlayBlocked()
+    if blocked then return browser.BlockedNotice(blocked) end
+    return nil
+end
+
+-- Starts the list on show (from song `track`, 0-based). Refused while this player follows
+-- a Listen Along host.
+function PageList.Play(item, track)
+    if type(item) ~= "number" or BlockedReason() then return false end
+    return Api().Link.Controls.PlayList(item, track)
+end
+
+local function PaintPlayButton()
+    if not (play and colours) then return end
+    local blocked = BlockedReason() ~= nil
+    ns.Skin.ApplyRound(play, blocked and colours.raised or colours.accent)
+    local icon = blocked and colours.muted or colours.base
+    playIcon:SetVertexColor(icon.r, icon.g, icon.b, icon.a)
+    play.blocked = blocked
+end
+
+local function OnPlayClick()
+    PaintPlayButton()
+    if play.blocked then return end
+    PageList.Play(current.item, 0)
+end
+
+local function OnPlayEnter(self)
+    PaintPlayButton()
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(BlockedReason() or Api().L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP, 1, 1, 1, 1, true)
+    GameTooltip:Show()
+end
+
+local function OnLeaveTip(self)
+    if GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+end
+
+local function OnNameEnter(self)
+    if not GameTooltip then return end
+    local width = self:GetWidth()
+    if type(width) ~= "number" or StringWidth(nameText) <= width then return end
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText(nameText:GetText() or "", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+end
+
+-- ---- rows ------------------------------------------------------------------
+
+local function SetOver(button, over)
+    button.FLOver = over
+    if button.FLNum then
+        button.FLNum:SetShown(not over)
+        button.FLIcon:SetShown(over)
+    end
+end
+
+local function OnRowEnter(button)
+    if button.ownerList == list and button.FLTrack then SetOver(button, true) end
+end
+
+local function OnRowLeave(button)
+    if button.ownerList == list and button.FLTrack then SetOver(button, false) end
+end
+
+local function OnRowDoubleClick(button)
+    if button.ownerList ~= list then return end
+    local data = ElementData(button)
+    if type(data) == "table" and data.type == "track" then
+        PageList.Play(current.item, data.track)
+    end
+end
+
+local function EnsureFields(button)
+    if button.FLTitle then return end
+    button.FLNum = button:CreateFontString(nil, "OVERLAY")
+    button.FLNum:SetJustifyH("CENTER")
+    button.FLIcon = button:CreateTexture(nil, "OVERLAY")
+    button.FLIcon:SetSize(PLAY_ICON_ROW, PLAY_ICON_ROW)
+    ns.Skin.SetIcon(button.FLIcon, "play")
+    button.FLTitle = button:CreateFontString(nil, "OVERLAY")
+    button.FLTitle:SetJustifyH("LEFT")
+    button.FLTitle:SetWordWrap(false)
+    button.FLArtist = button:CreateFontString(nil, "OVERLAY")
+    button.FLArtist:SetJustifyH("LEFT")
+    button.FLArtist:SetWordWrap(false)
+    button.FLLength = button:CreateFontString(nil, "OVERLAY")
+    button.FLLength:SetJustifyH("RIGHT")
+    button:HookScript("OnEnter", OnRowEnter)
+    button:HookScript("OnLeave", OnRowLeave)
+    -- Not set by the list: a song plays on a double click only.
+    button:SetScript("OnDoubleClick", OnRowDoubleClick)
+end
+
+local function Anchor(button, key, fn)
+    if button.FLAnchorKey == key then return end
+    button.FLAnchorKey = key
+    button.FLNum:ClearAllPoints()
+    button.FLIcon:ClearAllPoints()
+    button.FLTitle:ClearAllPoints()
+    button.FLArtist:ClearAllPoints()
+    button.FLLength:ClearAllPoints()
+    fn()
+end
+
+local function AnchorTrack(button)
+    Anchor(button, "track", function()
+        local half = LINE_GAP / 2
+        button.FLNum:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
+        button.FLNum:SetWidth(NUM_WIDTH)
+        button.FLIcon:SetPoint("CENTER", button.FLNum, "CENTER", 0, 0)
+        button.FLLength:SetPoint("RIGHT", button, "RIGHT", -PAD, 0)
+        button.FLLength:SetWidth(LENGTH_WIDTH)
+        local right = -(PAD + LENGTH_WIDTH + 8)
+        button.FLTitle:SetPoint("BOTTOMLEFT", button, "LEFT", TEXT_LEFT, half)
+        button.FLTitle:SetPoint("BOTTOMRIGHT", button, "RIGHT", right, half)
+        button.FLArtist:SetPoint("TOPLEFT", button, "LEFT", TEXT_LEFT, -half)
+        button.FLArtist:SetPoint("TOPRIGHT", button, "RIGHT", right, -half)
+    end)
+end
+
+local function AnchorStatus(button)
+    Anchor(button, "status", function()
+        button.FLTitle:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
+        button.FLTitle:SetPoint("RIGHT", button, "RIGHT", -PAD, 0)
+    end)
+end
+
+-- Draws one display row. Called on every bind (rows are reused), so it sets everything.
+local function RenderRow(button, data)
+    EnsureFields(button)
+    local c = Colours()
+    if button.FLFontEpoch ~= fontEpoch then
+        button.FLFontEpoch = fontEpoch
+        ns.Skin.Font(button.FLNum, "body")
+        ns.Skin.Font(button.FLTitle, "body")
+        ns.Skin.Font(button.FLArtist, "small")
+        ns.Skin.Font(button.FLLength, "small")
+    end
+    button.tooltipText = nil
+    if data.type ~= "track" then
+        -- A status row: one quiet line.
+        button.FLTrack = false
+        AnchorStatus(button)
+        button.FLNum:Hide()
+        button.FLIcon:Hide()
+        button.FLArtist:Hide()
+        button.FLLength:Hide()
+        button.FLTitle:SetText(data.type == "failed" and ns.L.FULLPLAYER_FAILED or ns.L.FULLPLAYER_PAGE_LOADING)
+        SetColour(button.FLTitle, c.muted)
+        button.FLTitle:Show()
+        return
+    end
+    button.FLTrack = true
+    AnchorTrack(button)
+    local accent = data.isPlaying
+    local over = IsOver(button)
+    button.FLOver = over
+    button.FLNum:SetText(tostring(data.track + 1))
+    SetColour(button.FLNum, accent and c.accent or c.muted)
+    button.FLNum:SetShown(not over)
+    local tint = c.text
+    button.FLIcon:SetVertexColor(tint.r, tint.g, tint.b, tint.a)
+    button.FLIcon:SetShown(over)
+    button.FLTitle:SetText(data.title or "")
+    SetColour(button.FLTitle, accent and c.accent or c.text)
+    button.FLTitle:Show()
+    button.FLArtist:SetText(data.artist or "")
+    SetColour(button.FLArtist, c.muted)
+    button.FLArtist:Show()
+    local duration = data.duration
+    button.FLLength:SetText(type(duration) == "number" and duration > 0 and Api().Player.FormatTime(duration) or "")
+    SetColour(button.FLLength, c.muted)
+    button.FLLength:Show()
+end
+
+local function IsClickable(data)
+    return type(data) == "table" and data.type == "track"
+end
+
+local function OnLastVisible(position, data)
+    local state = Api().State.Get()
+    if (state.libraryRev or 0) == 0 or lastStatus ~= "rows" then return end
+    local Library = Api().Link.Library
+    local box = list and list.ScrollBox
+    local height = box and box:GetHeight() or 0
+    if type(height) == "number" and height >= ROW_HEIGHT and Library.SetViewRows then
+        Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
+    end
+    Library.SetLastVisible(Api().Panes.List.LoadedRowsUpTo(data, position))
+end
+
+local function GetData() return model end
+local function GetEmptyText() return "" end -- the host says it
+local function GetViewKey()
+    local open = Api().State.Get().openList
+    return PageList.ViewKey(open, current)
+end
+
+-- ---- header ----------------------------------------------------------------
+
+local shim = { type = "index" } -- what the main addon's cover lookup reads
+
+local function DrawCover(header)
+    local browser = Api().Browser
+    local c = Colours()
+    SetColour(coverBack, c.raised)
+    shim.kind, shim.art = header.kind, header.art
+    local path, isIcon = browser.CoverPath(shim)
+    if not path then
+        cover:SetTexture(nil)
+        cover:Hide()
+        return
+    end
+    local side = isIcon and math.floor(COVER * 0.5) or COVER
+    cover:SetSize(side, side)
+    cover:SetTexture(path)
+    if isIcon then
+        cover:SetTexCoord(0, 1, 0, 1)
+        if iconTint then
+            cover:SetVertexColor(iconTint.r, iconTint.g, iconTint.b, iconTint.a or 1)
+        else
+            cover:SetVertexColor(1, 1, 1, 1)
+        end
+    else
+        cover:SetTexCoord(browser.CoverCell(header.artItem, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetVertexColor(1, 1, 1, 1)
+    end
+    cover:Show()
+end
+
+local function PaintHeader()
+    local header = ns.pages:Header()
+    local protocol = Api().Link.Protocol
+    local browser = Api().Browser
+    local kindLabel = PageList.KindLabel(header.kind, protocol, Api().L)
+    local meta = PageList.MetaLine(header, protocol, browser.FormatTrackCount)
+    local name = header.title or ""
+    if shownHeader.kind ~= kindLabel then
+        shownHeader.kind = kindLabel
+        kindText:SetText(kindLabel)
+    end
+    if shownHeader.name ~= name then
+        shownHeader.name = name
+        nameText:SetText(name)
+    end
+    if shownHeader.meta ~= meta then
+        shownHeader.meta = meta
+        metaText:SetText(meta)
+    end
+    if shownHeader.art ~= header.art or shownHeader.item ~= header.artItem or shownHeader.coverKind ~= header.kind then
+        shownHeader.art, shownHeader.item, shownHeader.coverKind = header.art, header.artItem, header.kind
+        DrawCover(header)
+    end
+end
+
+local function PaintGradient()
+    if not (bandBg and headerGradient) then return end
+    bandBg:SetColorTexture(1, 1, 1, 1)
+    bandBg:SetGradient("VERTICAL", headerGradient.to, headerGradient.from)
+end
+
+local function PaintColours()
+    local c = Colours()
+    SetColour(kindText, c.muted)
+    SetColour(nameText, c.text)
+    SetColour(metaText, c.muted)
+    SetColour(numHead, c.muted)
+    SetColour(titleHead, c.muted)
+    SetColour(lengthHead, c.muted)
+    SetColour(rule, c.divider)
+    SetColour(coverBack, c.raised)
+    PaintGradient()
+    PaintPlayButton()
+end
+
+-- ============================================================================
+-- Page
+-- ============================================================================
+
+local List = { Keys = { "title", "artist", "libraryFailed" } }
+
+function List.Body() return BODY_TOP end
+
+-- The live songs of the address: the open list when it is this one, else none yet.
+local pending = { rows = EMPTY, loading = true, failed = false }
+
+function List.View(state, address)
+    local open = state.openList
+    if open and address and open.item == address.item then
+        return Api().Link.Library.View(state)
+    end
+    return pending
+end
+
+function List.Build(parent)
+    model, shownStatus, lastStatus = EMPTY, nil, nil
+    shownHeader = {}
+    colours, headerGradient, iconTint = nil, nil, nil
+    fontEpoch = fontEpoch + 1
+    local widgets = Api().Widgets
+
+    band = CreateFrame("Frame", nil, parent)
+    band:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+    band:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
+    band:SetHeight(BAND_HEIGHT)
+    bandBg = band:CreateTexture(nil, "BACKGROUND")
+    bandBg:SetAllPoints(band)
+    coverBack = band:CreateTexture(nil, "ARTWORK", nil, -1)
+    coverBack:SetSize(COVER, COVER)
+    coverBack:SetPoint("TOPLEFT", band, "TOPLEFT", PAD, -BAND_PAD)
+    cover = band:CreateTexture(nil, "ARTWORK")
+    cover:SetPoint("CENTER", coverBack, "CENTER", 0, 0)
+
+    local left = PAD + COVER + TEXT_GAP
+    kindText = band:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(kindText, "small")
+    kindText:SetJustifyH("LEFT")
+    kindText:SetWordWrap(false)
+    kindText:SetPoint("BOTTOMLEFT", band, "LEFT", left, NAME_HEIGHT / 2 + 4)
+    kindText:SetPoint("BOTTOMRIGHT", band, "RIGHT", -PAD, NAME_HEIGHT / 2 + 4)
+    kindText:SetHeight(KIND_HEIGHT)
+    nameText = band:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(nameText, "display")
+    nameText:SetJustifyH("LEFT")
+    nameText:SetWordWrap(false)
+    nameText:SetPoint("LEFT", band, "LEFT", left, 0)
+    nameText:SetPoint("RIGHT", band, "RIGHT", -PAD, 0)
+    nameText:SetHeight(NAME_HEIGHT)
+    metaText = band:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(metaText, "body")
+    metaText:SetJustifyH("LEFT")
+    metaText:SetWordWrap(false)
+    metaText:SetPoint("TOPLEFT", band, "LEFT", left, -(NAME_HEIGHT / 2 + 4))
+    metaText:SetPoint("TOPRIGHT", band, "RIGHT", -PAD, -(NAME_HEIGHT / 2 + 4))
+    metaText:SetHeight(META_HEIGHT)
+    nameHit = CreateFrame("Button", nil, band)
+    nameHit:SetAllPoints(nameText)
+    nameHit:SetScript("OnEnter", OnNameEnter)
+    nameHit:SetScript("OnLeave", OnLeaveTip)
+
+    play = CreateFrame("Button", nil, parent)
+    play:SetSize(PLAY_SIZE, PLAY_SIZE)
+    play:SetPoint("TOPLEFT", band, "BOTTOMLEFT", PAD, -(PLAY_ROW - PLAY_SIZE) / 2)
+    play:RegisterForClicks("LeftButtonUp")
+    playIcon = play:CreateTexture(nil, "OVERLAY")
+    playIcon:SetSize(PLAY_ICON, PLAY_ICON)
+    playIcon:SetPoint("CENTER", play, "CENTER", 0, 0)
+    ns.Skin.SetIcon(playIcon, "play")
+    play:SetScript("OnClick", OnPlayClick)
+    play:SetScript("OnEnter", OnPlayEnter)
+    play:SetScript("OnLeave", OnLeaveTip)
+
+    columnsRow = CreateFrame("Frame", nil, parent)
+    columnsRow:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -BODY_TOP)
+    columnsRow:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -PAD, -BODY_TOP)
+    columnsRow:SetHeight(COLUMNS_HEIGHT)
+    numHead = columnsRow:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(numHead, "small")
+    numHead:SetJustifyH("CENTER")
+    numHead:SetPoint("LEFT", columnsRow, "LEFT", NUM_PAD, 0)
+    numHead:SetWidth(NUM_WIDTH)
+    numHead:SetText(ns.L.FULLPLAYER_COL_NUMBER)
+    titleHead = columnsRow:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(titleHead, "small")
+    titleHead:SetJustifyH("LEFT")
+    titleHead:SetPoint("LEFT", columnsRow, "LEFT", TEXT_LEFT, 0)
+    titleHead:SetText(ns.L.FULLPLAYER_COL_TITLE)
+    lengthHead = columnsRow:CreateFontString(nil, "OVERLAY")
+    ns.Skin.Font(lengthHead, "small")
+    lengthHead:SetJustifyH("RIGHT")
+    lengthHead:SetPoint("RIGHT", columnsRow, "RIGHT", -PAD, 0)
+    lengthHead:SetWidth(LENGTH_WIDTH)
+    lengthHead:SetText(ns.L.FULLPLAYER_COL_LENGTH)
+    rule = columnsRow:CreateTexture(nil, "BORDER")
+    widgets.SetHairline(rule, "h", 1)
+    rule:SetPoint("BOTTOMLEFT", columnsRow, "BOTTOMLEFT", 0, 0)
+    rule:SetPoint("BOTTOMRIGHT", columnsRow, "BOTTOMRIGHT", 0, 0)
+    columnsRow:Hide()
+
+    list = Api().Panes.List.Create(parent, {
+        rowHeight = ROW_HEIGHT,
+        getData = GetData,
+        getEmptyText = GetEmptyText,
+        emptyText = "",
+        getViewKey = GetViewKey,
+        renderRow = RenderRow,
+        isClickable = IsClickable,
+        onClick = function() end, -- a single click does nothing
+        onLastVisible = OnLastVisible,
+    })
+    list:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -(BODY_TOP + COLUMNS_HEIGHT))
+    list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, PAD)
+    built = true
+end
+
+function List.Theme(theme)
+    if not built then return end
+    colours = ns.Skin.Colours(theme)
+    headerGradient = theme.headerBg
+    iconTint = theme.buttonIcon
+    fontEpoch = fontEpoch + 1
+    ns.Skin.Font(kindText, "small")
+    ns.Skin.Font(nameText, "display")
+    ns.Skin.Font(metaText, "body")
+    ns.Skin.Font(numHead, "small")
+    ns.Skin.Font(titleHead, "small")
+    ns.Skin.Font(lengthHead, "small")
+    PaintColours()
+    shownHeader = {} -- the cover takes the new tint
+    if shownStatus then
+        PaintHeader()
+        list:Refresh(true)
+    end
+end
+
+function List.Layout() end -- the band and the table follow the panel's anchors
+
+function List.Show(address)
+    if not built then return end
+    current.kind, current.item = address and address.kind, address and address.item
+    shownStatus = nil -- the first paint after this builds the rows and reports what is visible
+    shownHeader = {}
+end
+
+function List.Hide()
+    if not built then return end
+    if GameTooltip then
+        local owner = GameTooltip:GetOwner()
+        if owner == play or owner == nameHit then GameTooltip:Hide() end
+    end
+end
+
+function List.Paint(changed, state, _, status, source)
+    if not built then return end
+    local all = changed == nil
+    if not (all or PageList.ShouldRepaint(changed) or status ~= shownStatus) then return end
+    lastStatus = status
+    PaintHeader()
+    PaintPlayButton()
+    local showRows = status == "rows" or status == "held"
+    columnsRow:SetShown(showRows)
+    if showRows then
+        playing.title, playing.artist = state.title, state.artist
+        model = ns.Rows.Songs(source, playing)
+    else
+        model = EMPTY
+    end
+    shownStatus = status
+    list:Refresh(true)
+end
+
+ns.Page.Register("list", List)
+PageList.Page = List

@@ -1,0 +1,409 @@
+-- tests/fullplayer_pagelist_spec.lua -- spec for the full player's list page: the pure
+-- helpers, then the page against fake frames, list, host and window.
+-- Nothing here draws anything: layout and look are checked in game.
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error(("%s (expected %s, got %s)"):format(
+            message or "values differ", tostring(expected), tostring(actual)))
+    end
+end
+
+local ROOT = WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/"
+local P = { ROW_RECENT = 0, ROW_PLAYLIST = 1, ROW_LIKED = 2, ROW_ALBUM = 3, ROW_COMPILATION = 4, COVER_SHEET_SIDE = 4 }
+
+local calls = 0
+
+-- Like the client, a font string refuses text until a font was set.
+local function NewFrame(kind, parent)
+    local f = { kind = kind, parent = parent, scripts = {}, hooks = {}, shown = true, text = "", children = {} }
+    if parent and parent.children then parent.children[#parent.children + 1] = f end
+    function f:SetScript(name, fn) self.scripts[name] = fn end
+    function f:HookScript(name, fn) self.hooks[name] = fn end
+    function f:SetShown(v) calls = calls + 1; self.shown = v and true or false end
+    function f:Show() calls = calls + 1; self.shown = true end
+    function f:Hide() calls = calls + 1; self.shown = false end
+    function f:GetWidth() return self.width or 600 end
+    function f:GetHeight() return self.height or 0 end
+    function f:SetSize(w, h) self.width, self.height = w, h end
+    function f:SetWidth(w) self.width = w end
+    function f:SetFont() self.hasFont = true end
+    function f:SetText(t)
+        calls = calls + 1
+        if kind == "FontString" and not self.hasFont then error("Font not set", 2) end
+        self.text = t
+    end
+    function f:GetText() return self.text end
+    function f:GetStringWidth() return 40 end
+    function f:CreateTexture() return NewFrame("Texture", self) end
+    function f:CreateFontString() return NewFrame("FontString", self) end
+    function f:SetTexture(t) self.texture = t end
+    function f:SetTextColor(r) calls = calls + 1; self.textColour = r end
+    function f:SetColorTexture(r) self.colour = r end
+    function f:SetVertexColor(r) self.vertex = r end
+    function f:SetTexCoord() end
+    function f:SetGradient(_, to, from) self.gradient = { to, from } end
+    function f:IsMouseOver() return self.over == true end
+    setmetatable(f, { __index = function(_, key)
+        if key == "ownerList" or key == "width" or key == "height" or key == "over" or key == "blocked"
+            or key == "GetUnboundedStringWidth" or key:sub(1, 2) == "FL" then return nil end
+        return function(obj) calls = calls + 1; return obj end
+    end })
+    return f
+end
+
+local function Songs(n)
+    local rows = {}
+    for i = 1, n do rows[i] = { title = "Song " .. i, artist = "Artist", duration = 125 } end
+    return rows
+end
+
+local function Rig(opts)
+    opts = opts or {}
+    local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip") }
+    local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked }
+    rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
+    rawset(_G, "GameTooltip", {
+        SetOwner = function(_, owner) rig.tipOwner = owner end,
+        SetText = function(_, text) rig.tips[#rig.tips + 1] = text end,
+        Show = function() end, Hide = function() rig.tipOwner = nil end,
+        GetOwner = function() return rig.tipOwner end,
+    })
+    rig.state = { libraryRev = 1, title = "Song 2", artist = "Artist" }
+    rig.view = { rows = Songs(4), loading = false, failed = false }
+    rig.header = { title = "Mix", sub = "me", kind = P.ROW_PLAYLIST, art = 2, artItem = 5, meta = 4 }
+    local ns = {
+        L = setmetatable({}, { __index = function(_, k) return k end }),
+        Skin = {
+            Font = function(fs) fs.hasFont = true; return true end,
+            ApplyRound = function(frame, c) frame.roundColour = c end,
+            SetIcon = function() return true end,
+            Colours = function()
+                local function C(r) return { r = r, g = 0, b = 0, a = 1 } end
+                return { base = C(1), panelTop = C(2), raised = C(3), text = C(4), muted = C(5), accent = C(6),
+                    hover = C(7), divider = C(8) }
+            end,
+        },
+        pages = { Header = function() return rig.header end },
+        Page = { Register = function(kind, page) rig.registered[kind] = page end },
+        Window = { Go = function() end },
+        api = {
+            L = setmetatable({}, { __index = function(_, k) return k end }),
+            State = { Get = function() return rig.state end },
+            Themes = { Current = function() return {} end },
+            Widgets = { SetHairline = function() end },
+            Player = { FormatTime = function(s) return ("%d:%02d"):format(s / 60, s % 60) end },
+            Browser = {
+                CoverPath = function(d) return "art" .. tostring(d.art), false end,
+                CoverCell = function() return 0, 1, 0, 1 end,
+                FormatTrackCount = function(n) return n .. " songs" end,
+                PlayBlocked = function() return rig.blocked end,
+                BlockedNotice = function() return "locked by host" end,
+            },
+            Link = {
+                Protocol = P,
+                Controls = { PlayList = function(item, track)
+                    rig.plays[#rig.plays + 1] = { item, track }
+                    return true
+                end },
+                Library = {
+                    View = function() return rig.view end,
+                    SetLastVisible = function(n) rig.lastVisible[#rig.lastVisible + 1] = n end,
+                    SetViewRows = function(n) rig.viewRows[#rig.viewRows + 1] = n end,
+                },
+            },
+            Panes = { List = {
+                LoadedRowsUpTo = function(display, index)
+                    local n = 0
+                    for i = 1, math.min(index or 0, #display) do
+                        if display[i].type == "track" then n = n + 1 end
+                    end
+                    return n
+                end,
+                Create = function(parent, o)
+                    local f = NewFrame("Frame", parent)
+                    f.opts = o
+                    f.ScrollBox = NewFrame("Frame", f)
+                    f.ScrollBox.height = 400
+                    function f:Refresh() rig.refreshes = (rig.refreshes or 0) + 1 end
+                    rig.list = f
+                    return f
+                end } },
+        },
+    }
+    assert(loadfile(ROOT .. "Logic/Rows.lua"))("WoWify_FullPlayer", ns)
+    assert(loadfile(ROOT .. "UI/Pages/List.lua"))("WoWify_FullPlayer", ns)
+    rig.ns = ns
+    rig.page = rig.registered.list
+    rig.address = { kind = "list", item = 3 }
+    function rig.build()
+        rig.parent = NewFrame("Frame")
+        rig.page.Build(rig.parent)
+        rig.page.Theme({ name = "t", headerBg = { from = { r = 1 }, to = { r = 2 } } })
+        rig.page.Show(rig.address, { columns = 3 })
+    end
+    function rig.paint(changed, status)
+        status = status or "rows"
+        rig.page.Paint(changed, rig.state, rig.address, status, rig.view)
+    end
+    function rig.button(data, over)
+        local b = NewFrame("Button")
+        b.ownerList = rig.list
+        b.over = over
+        function b:GetElementData() return { data = data, index = 1 } end
+        return b
+    end
+    function rig.restore()
+        rawset(_G, "CreateFrame", saved.CreateFrame)
+        rawset(_G, "GameTooltip", saved.GameTooltip)
+    end
+    return rig
+end
+
+local function With(opts, fn)
+    local rig = Rig(opts)
+    local ok, err = pcall(fn, rig)
+    rig.restore()
+    if not ok then error(err, 0) end
+end
+
+local function Pure()
+    local rig = Rig()
+    rig.restore()
+    return rig.ns.PageList
+end
+
+test("repaint rule: the open list, the library, the playing song; never a position tick", function()
+    local S = Pure().ShouldRepaint
+    assertEqual(S(nil), true)
+    assertEqual(S({ openList = true }), true)
+    assertEqual(S({ library = true }), true)
+    assertEqual(S({ libraryRev = true }), true)
+    assertEqual(S({ libraryFailed = true }), true)
+    assertEqual(S({ title = true }), true)
+    assertEqual(S({ artist = true }), true)
+    assertEqual(S({ position = true, positionAt = true }), false)
+    assertEqual(S({}), false)
+end)
+
+test("kind label and meta line follow the list's kind", function()
+    local lib = Pure()
+    local strings = { WOWIFY_PANE_PLAYLISTS_KIND_ALBUM = "Album", WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST = "Playlist",
+        WOWIFY_PANE_PLAYLISTS_KIND_COMPILATION = "Compilation" }
+    assertEqual(lib.KindLabel(P.ROW_ALBUM, P, strings), "Album")
+    assertEqual(lib.KindLabel(P.ROW_COMPILATION, P, strings), "Compilation")
+    assertEqual(lib.KindLabel(P.ROW_PLAYLIST, P, strings), "Playlist")
+    assertEqual(lib.KindLabel(P.ROW_LIKED, P, strings), "Playlist")
+    local count = function(n) return n .. " songs" end
+    assertEqual(lib.MetaLine({ kind = P.ROW_PLAYLIST, sub = "me", meta = 4 }, P, count), "me - 4 songs")
+    assertEqual(lib.MetaLine({ kind = P.ROW_LIKED, sub = "me", meta = 4 }, P, count), "4 songs", "no owner")
+    assertEqual(lib.MetaLine({ kind = P.ROW_ALBUM, sub = "Beatles" }, P, count), "Beatles", "no count yet")
+    assertEqual(lib.MetaLine({ kind = P.ROW_ALBUM }, P, count), "")
+end)
+
+test("view key: a list found again keeps its key, another list starts a new one", function()
+    local K = Pure().ViewKey
+    assertEqual(K({ item = 3, viewKey = 1 }, { item = 3 }), 1)
+    assertEqual(K({ item = 3, viewKey = false }, { item = 3 }), 3)
+    assertEqual(K({ item = 2 }, { item = 3 }), 3, "the open list is another one")
+    assertEqual(K(nil, { item = 3 }), 3)
+end)
+
+test("the header is drawn at once, before any song exists", function()
+    With(nil, function(rig)
+        rig.view = { rows = {}, loading = true, failed = false }
+        rig.build(); rig.paint(nil, "loading")
+        local band = rig.parent.children[1]
+        local texts = {}
+        for _, child in ipairs(band.children) do
+            if child.kind == "FontString" then texts[#texts + 1] = child.text end
+        end
+        local joined = table.concat(texts, "|")
+        assertEqual(joined:find("Mix", 1, true) ~= nil, true, "name")
+        assertEqual(joined:find("me - 4 songs", 1, true) ~= nil, true, "owner and count")
+        assertEqual(joined:find("WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST", 1, true) ~= nil, true, "kind")
+        assertEqual(#rig.list.opts.getData(), 0, "no rows yet")
+    end)
+end)
+
+test("rows come from the model with the playing song marked; held rows stand in for live ones", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local rows = rig.list.opts.getData()
+        assertEqual(#rows, 4)
+        assertEqual(rows[2].isPlaying, true)
+        assertEqual(rows[1].isPlaying, false)
+        rig.view = { rows = {}, loading = true, failed = false }
+        rig.page.Paint({ openList = true }, rig.state, rig.address, "held", { rows = Songs(2), loading = true })
+        rows = rig.list.opts.getData()
+        assertEqual(#rows, 3, "two held rows and the loading line")
+        assertEqual(rows[3].type, "loading")
+        rig.page.Paint({ openList = true }, rig.state, rig.address, "loading", rig.view)
+        assertEqual(#rig.list.opts.getData(), 0, "the host draws the state")
+    end)
+end)
+
+test("a position tick makes no widget call and no new rows", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local rows, before, refreshes = rig.list.opts.getData(), calls, rig.refreshes
+        rig.paint({ position = true, positionAt = true })
+        assertEqual(calls, before)
+        assertEqual(rig.refreshes, refreshes)
+        assertEqual(rig.list.opts.getData(), rows)
+        rig.paint({ title = true })
+        assertEqual(rig.refreshes, refreshes + 1, "another song playing")
+    end)
+end)
+
+test("the play button plays the list from the top", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local play = rig.parent.children[2]
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 1)
+        assertEqual(rig.plays[1][1], 3)
+        assertEqual(rig.plays[1][2], 0)
+        play.scripts.OnEnter(play)
+        assertEqual(rig.tips[#rig.tips], "WOWIFY_PANE_PLAYLISTS_PLAY_TIP")
+    end)
+end)
+
+test("the play button is greyed and inert with a reason while this player follows a host", function()
+    With({ blocked = { host = "x" } }, function(rig)
+        rig.build(); rig.paint(nil)
+        local play = rig.parent.children[2]
+        assertEqual(play.roundColour.r, 3, "the raised grey, not the accent")
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 0)
+        play.scripts.OnEnter(play)
+        assertEqual(rig.tips[#rig.tips], "locked by host")
+        rig.blocked = nil
+        play.scripts.OnEnter(play)
+        assertEqual(play.roundColour.r, 6, "back to the accent once allowed")
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 1)
+    end)
+end)
+
+test("a double click on song row n plays that song; a single click does nothing", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[3])
+        o.renderRow(button, rows[3], 3)
+        button.scripts.OnDoubleClick(button)
+        assertEqual(#rig.plays, 1)
+        assertEqual(rig.plays[1][1], 3, "the list")
+        assertEqual(rig.plays[1][2], 2, "song 3 is track 2")
+        o.onClick(rows[3], 3, button)
+        assertEqual(#rig.plays, 1)
+        local stranger = rig.button(rows[3])
+        stranger.ownerList = nil
+        stranger.scripts.OnDoubleClick = button.scripts.OnDoubleClick
+        stranger.scripts.OnDoubleClick(stranger)
+        assertEqual(#rig.plays, 1, "a row another pane took over plays nothing")
+        rig.blocked = { host = "x" }
+        button.scripts.OnDoubleClick(button)
+        assertEqual(#rig.plays, 1, "nor while following a host")
+    end)
+end)
+
+test("a row sets its fonts before its text and shows number, title, artist and length", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLNum.text, "1")
+        assertEqual(button.FLTitle.text, "Song 1")
+        assertEqual(button.FLArtist.text, "Artist")
+        assertEqual(button.FLLength.text, "2:05")
+        assertEqual(button.FLTitle.textColour, 4, "plain title")
+        o.renderRow(button, rows[2], 2)
+        assertEqual(button.FLTitle.textColour, 6, "the playing song in the accent")
+        assertEqual(button.FLNum.textColour, 6)
+        o.renderRow(button, { type = "failed" }, 5)
+        assertEqual(button.FLTitle.text, "FULLPLAYER_FAILED")
+        assertEqual(button.FLNum.shown, false)
+        o.renderRow(button, { type = "loading" }, 5)
+        assertEqual(button.FLTitle.text, "FULLPLAYER_PAGE_LOADING")
+    end)
+end)
+
+test("the number gives way to the play icon while the pointer is over a song row", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLNum.shown, true)
+        assertEqual(button.FLIcon.shown, false)
+        button.hooks.OnEnter(button)
+        assertEqual(button.FLNum.shown, false)
+        assertEqual(button.FLIcon.shown, true)
+        button.hooks.OnLeave(button)
+        assertEqual(button.FLNum.shown, true)
+        local over = rig.button(rows[1], true)
+        o.renderRow(over, rows[1], 1)
+        assertEqual(over.FLIcon.shown, true, "a row bound under the pointer starts lit")
+    end)
+end)
+
+test("the last visible song feeds the library; held and loading states do not", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        o.onLastVisible(3, o.getData())
+        assertEqual(rig.lastVisible[#rig.lastVisible], 3)
+        assertEqual(rig.viewRows[#rig.viewRows], 8, "400 units of 52")
+        local before = #rig.lastVisible
+        rig.page.Paint({ openList = true }, rig.state, rig.address, "held", { rows = Songs(2) })
+        o.onLastVisible(2, o.getData())
+        assertEqual(#rig.lastVisible, before)
+        rig.paint({ openList = true })
+        rig.state.libraryRev = 0
+        o.onLastVisible(2, o.getData())
+        assertEqual(#rig.lastVisible, before, "no library")
+    end)
+end)
+
+test("showing the page again reports the visible rows again", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local before = rig.refreshes
+        rig.page.Show({ kind = "list", item = 5 }, { columns = 3 })
+        rig.paint(nil)
+        assertEqual(rig.refreshes, before + 1, "the list is refreshed, which reports the last visible row")
+        rig.paint({ position = true })
+        assertEqual(rig.refreshes, before + 1)
+        assertEqual(rig.list.opts.getViewKey(), 5, "the new list starts at the top")
+    end)
+end)
+
+test("the view is the open list when it is this one, else a wait", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.state.openList = { item = 3 }
+        assertEqual(rig.page.View(rig.state, rig.address), rig.view)
+        rig.state.openList = { item = 9 }
+        local v = rig.page.View(rig.state, rig.address)
+        assertEqual(#v.rows, 0)
+        assertEqual(v.loading, true)
+        rig.state.openList = nil
+        assertEqual(rig.page.View(rig.state, rig.address).loading, true)
+    end)
+end)
+
+test("building twice parents the page to the new holder", function()
+    With(nil, function(rig)
+        rig.build()
+        local first = rig.list.parent
+        rig.build()
+        assertEqual(rig.list.parent, rig.parent)
+        assertEqual(rig.list.parent ~= first, true)
+    end)
+end)
