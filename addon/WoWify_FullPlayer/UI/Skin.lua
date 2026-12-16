@@ -6,6 +6,7 @@
 --   Skin.Icon(name) -> path, left, right, top, bottom   (nil for an unknown name)
 --   Skin.SetIcon(texture, name, colour) -> true | false  path, tex coords and tint
 --   Skin.ApplyRound(frame, colour)                       rounded, tinted background
+--   Skin.ApplyCircle(frame, colour)                      round (circle) tinted background
 --   Skin.Colours(theme) -> table                         see below
 --   Skin.Font(fontString, role) -> true | false          roles: title, body, small, display
 --
@@ -29,6 +30,7 @@ ns.Skin = Skin
 local MEDIA = "Interface\\AddOns\\WoWify_FullPlayer\\media\\"
 local ICON_SHEET = MEDIA .. "icons"
 local ROUND_TEXTURE = MEDIA .. "round"
+local CIRCLE_TEXTURE = MEDIA .. "circle"
 
 -- Sheet geometry, as printed by tools/build-fullplayer-art.py.
 local SHEET_COLUMNS = 8
@@ -159,6 +161,19 @@ function Skin.ApplyRound(frame, colour)
     for _, texture in ipairs(round) do
         texture:SetVertexColor(colour.r, colour.g, colour.b, colour.a)
     end
+end
+
+-- Gives `frame` a circular background (once): one texture of circle.tga filling
+-- the frame, tinted with `colour`. Calling it again only changes the tint.
+function Skin.ApplyCircle(frame, colour)
+    local circle = frame.WoWifyCircle
+    if not circle then
+        circle = frame:CreateTexture(nil, ROUND_LAYER, nil, ROUND_SUBLEVEL)
+        circle:SetTexture(CIRCLE_TEXTURE)
+        circle:SetAllPoints(frame)
+        frame.WoWifyCircle = circle
+    end
+    circle:SetVertexColor(colour.r, colour.g, colour.b, colour.a)
 end
 
 -- ---- colours and fonts ----------------------------------------------------

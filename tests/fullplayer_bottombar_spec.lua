@@ -32,6 +32,11 @@ local function NewFrame(kind, parent, rig)
     function f:SetWidth(w) self.width = w end
     function f:SetSize(w) self.width = w end
     function f:SetFont() self.hasFont = true end
+    function f:SetPoint(...) local list = rawget(self, "points")
+        if not list then list = {}; self.points = list end
+        list[#list + 1] = { ... } end
+    function f:SetWordWrap(v) self.wordWrap = v end
+    function f:GetStringWidth() return self.stringWidth or 0 end
     function f:SetText(t)
         if kind == "FontString" and not self.hasFont then error("Font not set", 2) end
         self.text = t
@@ -93,10 +98,12 @@ local function Rig(opts)
             Icon = function(name) return "icons/" .. name, 0, 1, 0, 1 end,
             SetIcon = function(texture, name) texture.icon = name; return true end,
             ApplyRound = function(frame, colour) frame.roundColour = colour end,
+            ApplyCircle = function(frame, colour) frame.circleColour = colour end,
             Font = function(fontString) fontString.hasFont = true; return true end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }
-                return { raised = c, text = c, muted = c, accent = { r = 2, g = 2, b = 2, a = 1 }, base = c }
+                return { raised = c, text = { r = 3, g = 3, b = 3, a = 1 },
+                    muted = { r = 4, g = 4, b = 4, a = 1 }, accent = { r = 2, g = 2, b = 2, a = 1 }, base = c }
             end,
         },
         api = {
@@ -595,14 +602,158 @@ test("hiding the bar releases the ticker and the drags", function()
     end)
 end)
 
-test("the theme painter tints the round play button and the placeholder", function()
+test("the theme painter tints the circular play button and the placeholder", function()
     With(nil, function(rig)
         Ready(rig)
         rig.painters.theme[1](THEME)
         local play
-        for _, f in ipairs(rig.frames) do if rawget(f, "roundColour") and rawget(f, "Icon") then play = f end end
-        assertEqual(play.roundColour.r, 2, "accent while enabled")
+        for _, f in ipairs(rig.frames) do if rawget(f, "circleColour") and rawget(f, "Icon") then play = f end end
+        assertEqual(play.circleColour.r, 2, "accent while enabled")
         rig.set({ connected = false })
-        assertEqual(play.roundColour.r, 1, "muted while disabled")
+        assertEqual(play.circleColour.r, 4, "muted while disabled")
+    end)
+end)
+
+-- ============================================================================
+-- Fix round: anchors, the slider's truth, the memory of a mute, tooltips, tickers, art
+-- ============================================================================
+
+local function FindText(rig, text)
+    for _, fs in ipairs(rig.texts()) do if fs.text == text then return fs end end
+end
+
+local function PointNames(frame)
+    local out = {}
+    for i, p in ipairs(rawget(frame, "points") or {}) do out[i] = p[1] end
+    return table.concat(out, ",")
+end
+
+local function ActiveTickers(rig)
+    local n = 0
+    for _, t in ipairs(rig.tickers) do if not t.cancelled then n = n + 1 end end
+    return n
+end
+
+test("the title and the artist are one line each, anchored left and right on the same edge", function()
+    With(nil, function(rig)
+        Ready(rig)
+        local title, artist = FindText(rig, "Song"), FindText(rig, "Band")
+        assertEqual(PointNames(title), "BOTTOMLEFT,BOTTOMRIGHT", "title points")
+        assertEqual(PointNames(artist), "TOPLEFT,TOPRIGHT", "artist points")
+        assertEqual(rawget(title, "wordWrap"), false, "title cut, not wrapped")
+        assertEqual(rawget(artist, "wordWrap"), false, "artist cut, not wrapped")
+    end)
+end)
+
+test("the volume slider goes back to the player's volume when a drag's command is refused", function()
+    With(nil, function(rig)
+        Ready(rig)
+        assertEqual(rig.volumeBar.ratio, 0.4, "shows the state")
+        rig.volumeBar.opts.onSeek(0.9)
+        rig.volumeBar.ratio = 0.9
+        rig.volumeBar.opts.onSeekRelease()
+        assertEqual(Names(rig.commands), "SetVolume", "the command went out")
+        assertEqual(rig.volumeBar.ratio, 0.4, "the state did not change, so the slider returns")
+        rig.set({ volume = 0.7 })
+        assertEqual(rig.volumeBar.ratio, 0.7, "and follows the next volume")
+    end)
+end)
+
+test("a volume drag cut off by a hide does not leave the slider at the dragged value", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.volumeBar.opts.onSeek(0.9)
+        rig.volumeBar.ratio = 0.9
+        rig.hide()
+        rig.show()
+        rig.paint(nil)
+        assertEqual(rig.volumeBar.ratio, 0.4, "repainted from the state")
+    end)
+end)
+
+test("the volume is not repainted under a drag in progress", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.volumeBar.opts.onSeek(0.9)
+        rig.volumeBar.ratio = 0.9
+        rig.set({ volume = 0.5 })
+        assertEqual(rig.volumeBar.ratio, 0.9, "the cursor wins until release")
+    end)
+end)
+
+test("unmuting with no kept level gives the small player's default of 50", function()
+    With(nil, function(rig)
+        Ready(rig, { volume = 0 })
+        rig.byIcon["volume-2"]:Click()
+        assertEqual(rig.commands[1].args[1], 50, "the small player's fallback")
+    end)
+end)
+
+test("a cut title shows a tooltip in the theme's colours; an uncut one shows none", function()
+    With(nil, function(rig)
+        local lines = {}
+        rawset(_G, "GameTooltip", {
+            SetOwner = function() end, Show = function() end, Hide = function() end,
+            SetText = function(_, text, r) lines.title = { text, r } end,
+            AddLine = function(_, text, r) lines.second = { text, r } end,
+        })
+        Ready(rig)
+        local hit
+        for _, f in ipairs(rig.frames) do
+            if f.kind == "Frame" and f.scripts.OnEnter then hit = f end
+        end
+        local title, artist = FindText(rig, "Song"), FindText(rig, "Band")
+        title.width, title.stringWidth = 200, 100
+        artist.width, artist.stringWidth = 200, 100
+        hit.scripts.OnEnter(hit)
+        assertEqual(lines.title, nil, "nothing cut: no tooltip")
+        title.stringWidth = 300
+        hit.scripts.OnEnter(hit)
+        assertEqual(lines.title[1], "Song", "title text")
+        assertEqual(lines.title[2], 3, "the theme's text colour")
+        assertEqual(lines.second[1], "Band", "artist line")
+        assertEqual(lines.second[2], 4, "the theme's muted colour")
+    end)
+end)
+
+test("the ticker is never doubled by a second build, show/hide/show or play/pause/play", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.state.Set(PLAYING)
+        rig.set({ playing = true })
+        rig.show()
+        rig.show()
+        assertEqual(ActiveTickers(rig), 1, "show twice")
+        rig.hide()
+        rig.show()
+        assertEqual(ActiveTickers(rig), 1, "hide and show")
+        rig.set({ playing = false })
+        rig.set({ playing = true })
+        rig.set({ playing = false })
+        rig.set({ playing = true })
+        assertEqual(ActiveTickers(rig), 1, "play, pause, play")
+        rig.build()
+        assertEqual(ActiveTickers(rig), 0, "a rebuild cancels the old one")
+        rig.state.Set({ playing = true })
+        rig.show()
+        assertEqual(ActiveTickers(rig), 1, "and the new bar has one")
+    end)
+end)
+
+test("a cover that arrives after the track change replaces the placeholder", function()
+    With(nil, function(rig)
+        Ready(rig, { artSlot = rig.state.CLEAR })
+        local function CoverState()
+            for _, f in ipairs(rig.frames) do
+                if f.kind == "Texture" and f.texture == "Interface\\AddOns\\WoWify\\art\\a005" then return f end
+            end
+        end
+        assertEqual(CoverState(), nil, "no cover yet")
+        rig.set({ title = "Next song" })
+        assertEqual(CoverState(), nil, "a new title alone brings none")
+        rig.set({ artSlot = 5 })
+        local cover = CoverState()
+        assertEqual(cover ~= nil, true, "the cover texture is set")
+        assertEqual(cover.shown, true, "and shown")
     end)
 end)

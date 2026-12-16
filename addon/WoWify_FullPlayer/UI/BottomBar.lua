@@ -146,7 +146,10 @@ local seekDrag, volumeDrag
 local ticker
 local visible = false
 local sliderRoom = true -- whether the bar is wide enough for the slider
-local muteMemory -- the level a mute kept, for this window only
+-- The level a mute kept, for this window only. The small player keeps its own (a local
+-- of its file, not published), so a mute made there is not known here and an unmute
+-- here then falls back to the same default its own rule gives (Player.NextMute).
+local muteMemory
 local colours, colourTheme
 local shown = {} -- the model last painted
 local scratch = {} -- reused for each new model
@@ -187,8 +190,9 @@ end
 local function ShowTip(owner, text, second)
     if not GameTooltip or not text or text == "" then return end
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:SetText(text, 1, 1, 1, 1, true)
-    if second and second ~= "" then GameTooltip:AddLine(second, 0.8, 0.8, 0.8, true) end
+    local c = Colours()
+    GameTooltip:SetText(text, c.text.r, c.text.g, c.text.b, c.text.a, true)
+    if second and second ~= "" then GameTooltip:AddLine(second, c.muted.r, c.muted.g, c.muted.b, true) end
     GameTooltip:Show()
     tipOwner = owner
 end
@@ -335,11 +339,11 @@ local function BuildLeft(parent)
     titleText = Label(parent, "body")
     titleText:SetWordWrap(false) -- one line, cut at the edge
     titleText:SetPoint("BOTTOMLEFT", cover, "RIGHT", TEXT_GAP, 1)
-    titleText:SetPoint("RIGHT", likeButton, "LEFT", -GAP, 0)
+    titleText:SetPoint("BOTTOMRIGHT", likeButton, "LEFT", -GAP, 1)
     artistText = Label(parent, "small")
     artistText:SetWordWrap(false)
     artistText:SetPoint("TOPLEFT", cover, "RIGHT", TEXT_GAP, -1)
-    artistText:SetPoint("RIGHT", likeButton, "LEFT", -GAP, 0)
+    artistText:SetPoint("TOPRIGHT", likeButton, "LEFT", -GAP, -1)
 
     -- The tooltip of a cut title and artist.
     titleHit = CreateFrame("Frame", nil, parent)
@@ -400,8 +404,17 @@ local function Zone(point, x, width)
     return zone
 end
 
+-- The slider shows the player's own volume, whatever a drag left on it; a drag in
+-- progress keeps the cursor.
+local function PaintVolumeSlider()
+    local entry = shown.volume
+    if not entry or not volumeSlider or volumeDrag.IsActive() then return end
+    volumeSlider:SetProgress(entry.enabled and entry.value or 0)
+end
+
 local function OnShow()
     visible = true
+    PaintVolumeSlider()
     BottomBar.Sync(Api().State.Get())
 end
 
@@ -467,7 +480,7 @@ end
 local function PaintPlay(entry, c)
     local button = playButton
     local tint = entry.enabled and c.accent or c.muted
-    ns.Skin.ApplyRound(button, tint)
+    ns.Skin.ApplyCircle(button, tint)
     ns.Skin.SetIcon(button.Icon, entry.active and "pause" or "play", c.base)
 end
 
@@ -531,6 +544,7 @@ local function PaintControls(state, control)
     local L = ns.L
     local api = Api()
     local model = BottomBar.Model(state, control, scratch)
+    -- (the volume slider is repainted from the state below, whether or not its entry changed)
     for i = 1, #BUTTONS do
         local name = BUTTONS[i]
         local entry = model[name]
@@ -570,10 +584,10 @@ local function PaintControls(state, control)
                 volumeSlider:SetCanSeek(entry.enabled, entry.reason)
                 volumeSlider:SetShown(sliderRoom and entry.present)
                 if not entry.enabled then volumeDrag.Cancel() end
-                if not volumeDrag.IsActive() then volumeSlider:SetProgress(entry.enabled and entry.value or 0) end
             end
         end
     end
+    PaintVolumeSlider()
 end
 
 -- The bar and the two times from the state; the ticker calls the same for a playing song.

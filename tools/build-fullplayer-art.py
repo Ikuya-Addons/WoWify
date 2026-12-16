@@ -3,6 +3,7 @@
 
   addon/WoWify_FullPlayer/media/icons.tga   512x512 sheet, 8 columns of 64x64 cells
   addon/WoWify_FullPlayer/media/round.tga   64x64 white rounded square, radius 12
+  addon/WoWify_FullPlayer/media/circle.tga 64x64 white filled circle, diameter 64
   addon/WoWify/media/expand.tga             32x32, the maximize-2 icon alone
 
 The icons are Lucide (ISC licence, see media/LICENSE-icons.txt), taken unmodified
@@ -61,6 +62,7 @@ EXPAND_SIZE = 32
 EXPAND_GLYPH = 24
 ROUND_SIZE = 64
 ROUND_RADIUS = 12
+CIRCLE_SIZE = 64
 SUPERSAMPLE = 8
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -184,6 +186,24 @@ def rounded_square(size, radius, samples):
     return bytes(out)
 
 
+def circle(size, samples):
+    """White filled circle touching the edges; alpha is the covered share of 8x8 sub-pixels."""
+    out = bytearray()
+    total = samples * samples
+    radius = size / 2
+    for y in range(size):
+        for x in range(size):
+            covered = 0
+            for sy in range(samples):
+                py = y + (sy + 0.5) / samples - radius
+                for sx in range(samples):
+                    px = x + (sx + 0.5) / samples - radius
+                    if px * px + py * py <= radius * radius:
+                        covered += 1
+            out += bytes((255, 255, 255, (covered * 255 + total // 2) // total))
+    return bytes(out)
+
+
 def main():
     resvg = find_resvg(sys.argv)
     os.makedirs(FULL_MEDIA, exist_ok=True)
@@ -202,6 +222,8 @@ def main():
     write_tga(os.path.join(FULL_MEDIA, "icons.tga"), SHEET, SHEET, bytes(sheet))
     write_tga(os.path.join(FULL_MEDIA, "round.tga"), ROUND_SIZE, ROUND_SIZE,
               rounded_square(ROUND_SIZE, ROUND_RADIUS, SUPERSAMPLE))
+    write_tga(os.path.join(FULL_MEDIA, "circle.tga"), CIRCLE_SIZE, CIRCLE_SIZE,
+              circle(CIRCLE_SIZE, SUPERSAMPLE))
     write_tga(os.path.join(MAIN_MEDIA, "expand.tga"), EXPAND_SIZE, EXPAND_SIZE, bytes(expand))
 
     print("-- Lucide %s; sheet %dx%d, %d-pixel cells, %d columns" % (LUCIDE_TAG, SHEET, SHEET, CELL, COLUMNS))

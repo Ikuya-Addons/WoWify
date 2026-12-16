@@ -142,3 +142,26 @@ test("ApplyRound builds the background once and tints it on every call", functio
     assertEqual(created, made, "no second set of textures")
     assertEqual(tints[#tints][2], 1, "latest tint applied")
 end)
+
+test("ApplyCircle fills the frame with one tinted circle, made once", function()
+    local Skin = Fresh()
+    local made, points, tints, paths = 0, 0, {}, {}
+    local function Tex()
+        made = made + 1
+        local t = {}
+        function t:SetTexture(p) paths[#paths + 1] = p end
+        function t:SetAllPoints() points = points + 1 end
+        function t:SetVertexColor(...) tints[#tints + 1] = { ... } end
+        return t
+    end
+    local frame = { CreateTexture = function() return Tex() end }
+    Skin.ApplyCircle(frame, { r = 1, g = 0, b = 0, a = 1 })
+    assertEqual(made, 1, "one texture")
+    assertEqual(points, 1, "fills the frame")
+    assert(paths[1]:find("circle", 1, true), "uses circle.tga")
+    Skin.ApplyCircle(frame, { r = 0, g = 1, b = 0, a = 0.5 })
+    assertEqual(made, 1, "not created again")
+    assertEqual(#tints, 2, "tinted on each call")
+    assertEqual(tints[2][2], 1, "latest tint")
+    assertEqual(tints[2][4], 0.5, "latest alpha")
+end)
