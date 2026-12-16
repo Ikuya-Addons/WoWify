@@ -119,8 +119,8 @@ Go:
   companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
   message bodies.
 - Write locations are exactly: the game's `Interface\AddOns\WoWify` (and, only while the player
-  has turned on Install Full Player, `Interface\AddOns\WoWify_FullPlayer`, which turning it off
-  removes), `%APPDATA%\WoWify`, the
+  has installed it from the Updates page, `Interface\AddOns\WoWify_FullPlayer`, which Remove
+  undoes), `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
   during an update the companion's own exe and a `.old` copy beside it. When the user installs
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
@@ -160,8 +160,11 @@ Go:
   `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
   (its Ed25519 signature; the companion installs nothing from a release without a valid one). The
   release build sets `version.Version`, `version.Addon`, `update.Repo` and `update.SigningKey`
-  with `-X`. A companion-only update leaves the installed addon alone, and the addon sites
-  (CurseForge, Wago, WoWInterface) are updated only by tags that changed `addon/`.
+  with `-X`. The companion, the WoWify addon and the Full Player addon are each updated by their
+  own job. The companion replaces an addon only on the player's click on that part's button
+  (or Update all) or under that part's own switch on the Updates page (off by default); a
+  companion-only update leaves the installed addons alone. The addon sites (CurseForge, Wago,
+  WoWInterface) are updated only by tags that changed `addon/`.
 
 ## Commands
 

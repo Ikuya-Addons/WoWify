@@ -120,8 +120,9 @@ other companion apps. The companion:
 ## Using it
 
 Start the companion, then the game. The first time, the companion opens a setup window: it finds
-your game folder and offers an `Install addon` button. Once the game is open, the link to it
-happens by itself. After that it lives in the tray; open the window again from the tray icon.
+your game folder and offers an `Install addon` button. If you would rather put the addon in
+the game's `Interface\AddOns` folder yourself, choose `I will install it myself` and the
+companion waits for it. Once the game is open, the link to it happens by itself. After that it lives in the tray; open the window again from the tray icon.
 Open the player in game with `/wowify`.
 
 The window is drawn by the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 normally already have.
@@ -156,9 +157,10 @@ that loads only when you open it, so it costs nothing until then.
   <img src="screenshots/addon-full-player.png" alt="The Full Player: library on the left, an album page in the middle, the queue on the right" width="820">
 </p>
 
-Turn on **Install Full Player** on the companion's Settings page, then restart the game. Open it
-with the expand button on the player, with `/wowify full`, or with a key you choose in the
-game's key bindings. Turning the switch off removes it again.
+Press `Install` on the Full Player row of the companion's Updates page, then restart the game.
+Open it with the expand button on the player, with `/wowify full`, or with a key you choose in
+the game's key bindings. `Remove` on the same row takes it away again. `Install` is greyed until
+the WoWify addon is installed and matches the release.
 
 ## Listen along
 
@@ -227,10 +229,22 @@ turn the switch off to stop using it.
 ## Updates
 
 The companion checks for an update when it starts and then once a day. Each check is one
-anonymous request to GitHub. You can also check on demand from the Updates page. It never installs
-anything by itself unless automatic updating is turned on, which is off by default. With it on,
-the companion only updates while the game is not running. The addon is updated together with the
-app, and afterwards a notification tells you whether to `/reload` or restart the game.
+anonymous request to GitHub. You can also check on demand from the Updates page.
+
+The Updates page has one row for each part: the companion, the WoWify addon and the Full Player
+addon. Each row shows what is installed, whether a newer version is out, and has its own button
+(`Install` or `Update`) and its own switch to update that part by itself. All three switches are
+off by default. `Update all` runs every part that has an update, one after another, and stops at
+the first one that fails. The Full Player row also has `Remove`.
+
+The companion changes an addon only when you press its button or when that part's switch is on.
+An addon updates by itself only while the game is closed; the companion's own update also waits
+until nothing is playing. After an addon changes, the companion tells you whether to `/reload` or
+restart the game. If you install the addon yourself, its row still shows its version.
+
+If the addon in the game is older or newer than the companion, the window and the tray menu say
+so. The Full Player's button is greyed, with the reason, when the WoWify addon is behind or
+newer than the release.
 
 ## If the player says "not connected"
 
