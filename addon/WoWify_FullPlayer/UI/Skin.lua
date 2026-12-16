@@ -92,15 +92,9 @@ local ROUND_CORNER = 12
 local ROUND_EDGE = ROUND_CORNER / ROUND_SIZE
 local ROUND_LAYER, ROUND_SUBLEVEL = "BACKGROUND", -8
 
--- UNVERIFIED at runtime: Texture:SetTextureSliceMargins(left, top, right, bottom)
--- and SetTextureSliceMode are declared for this client in the generated widget
--- documentation, so they are feature-detected and a hand-built nine-patch is the fallback.
-local function CanSlice(texture)
-    local mode = _G.Enum and _G.Enum.UITextureSliceMode
-    return type(texture.SetTextureSliceMargins) == "function"
-        and type(texture.SetTextureSliceMode) == "function"
-        and type(mode) == "table" and mode.Stretched ~= nil
-end
+-- The background is nine plain textures. The client declares texture slicing
+-- (SetTextureSliceMargins), but in the UI simulator a sliced texture came out
+-- stretched whole, corners and all; nine pieces look the same everywhere.
 
 -- The nine pieces: anchor points, size and the part of the texture each shows.
 local function BuildPatch(frame)
@@ -137,16 +131,6 @@ local function BuildPatch(frame)
 end
 
 local function BuildRound(frame)
-    local texture = frame:CreateTexture(nil, ROUND_LAYER, nil, ROUND_SUBLEVEL)
-    if CanSlice(texture) then
-        texture:SetTexture(ROUND_TEXTURE)
-        texture:SetTextureSliceMargins(ROUND_CORNER, ROUND_CORNER, ROUND_CORNER, ROUND_CORNER)
-        texture:SetTextureSliceMode(_G.Enum.UITextureSliceMode.Stretched)
-        texture:SetAllPoints(frame)
-        return { texture }
-    end
-    -- Without slicing: the nine pieces replace this single texture.
-    texture:SetTexture(nil)
     return BuildPatch(frame)
 end
 

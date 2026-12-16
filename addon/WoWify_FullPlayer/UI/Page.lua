@@ -269,7 +269,13 @@ end
 
 local function OnPanelHide()
     -- The window hid: the page lets go of timers and tooltips, and is shown again with the window.
-    if shownPage then shownPage.Hide() end
+    if shownPage then
+        shownPage.Hide()
+        -- Its holder goes too: the address may change while the window is hidden, and the
+        -- page shown next must not find this one still drawn under it.
+        local holder = holders[shownPage]
+        if holder then holder:Hide() end
+    end
     shownPage = nil
     active = false
     shownAddress.kind, shownAddress.item, shownAddress.query = nil, nil, nil
