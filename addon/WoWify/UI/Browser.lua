@@ -474,6 +474,20 @@ function Browser.RowAction(data, picking)
     return nil
 end
 
+-- Browser.IsPickSong(data) -> whether a display row is a song that offers the
+-- two pick buttons: a song of an opened list, or a song row of the Search
+-- window's results.
+function Browser.IsPickSong(data)
+    if type(data) ~= "table" then
+        return false
+    end
+    if data.type == "track" then
+        return true
+    end
+    local P = ns.Link and ns.Link.Protocol
+    return data.type == "index" and data.search == true and P ~= nil and data.kind == P.ROW_SONG
+end
+
 -- A list's Play button is not offered while picking: it would play on this
 -- player, which follows the host.
 function Browser.ShowPlayButton(picking)
@@ -633,6 +647,29 @@ local function PickZoneUnderCursor(button)
         button.pickQueueWidth or 0, PICK_CHIP_GAP)
 end
 
+-- Browser.PickZoneFor(button) -> "play" | "queue" | nil
+--
+-- Which of a pick row's two buttons the pointer is on, nil outside pick mode.
+function Browser.PickZoneFor(button)
+    return pick and PickZoneUnderCursor(button) or nil
+end
+
+-- Browser.Choose(id, title, artist, mode) -> the banner's sentence, or nil
+--
+-- A song was chosen (`mode` "now" or "queue") and its id asked for: no id says
+-- the song cannot be shared; otherwise the pick's callback is called and the
+-- sentence says how that went. Nothing happens outside pick mode.
+function Browser.Choose(id, title, artist, mode)
+    if not id then
+        return Browser.PickOutcome(mode, nil, nil, true)
+    end
+    if not pick then
+        return nil
+    end
+    local ok, why = pick.onPicked(id, title, artist, mode)
+    return Browser.PickOutcome(mode, ok, why)
+end
+
 -- Asks the session for the song of a pick row. The song's id is not in the row,
 -- so it is asked for first; the session decides whether the request is allowed.
 local function ChooseSong(button, data)
@@ -652,12 +689,7 @@ local function ChooseSong(button, data)
         if pick ~= current or current.seq ~= mine then
             return
         end
-        if not id then
-            SetPickStatus(Browser.PickOutcome(mode, nil, nil, true))
-            return
-        end
-        local ok, why = current.onPicked(id, title, artist, mode)
-        SetPickStatus(Browser.PickOutcome(mode, ok, why))
+        SetPickStatus(Browser.Choose(id, title, artist, mode))
     end)
 end
 
@@ -993,7 +1025,7 @@ local function RenderRowFor(button, data, picking)
         SetColor(bottom, theme.textMuted)
         bottom:SetText(texts.bottom)
         bottom:Show()
-        if picking and type(data) == "table" and data.type == "track" then
+        if picking and Browser.IsPickSong(data) then
             -- Picking: the song's length gives way to the two buttons.
             right:Hide()
             reserve = ShowPickChips(button, theme) + ROW_TEXT_GAP
@@ -1053,11 +1085,12 @@ local function RenderRow(button, data)
     RenderRowFor(button, data, pick ~= nil)
 end
 
--- Browser.RenderRow(button, data): draws one display row (index rows with a
+-- Browser.RenderRow(button, data, picking): draws one display row (index rows with a
 -- cover, tracks, headings, status rows) the way the Playlists window does, for
--- another window built on the list pane. Never in pick mode.
-function Browser.RenderRow(button, data)
-    RenderRowFor(button, data, false)
+-- another window built on the list pane. `picking` true draws a song row with
+-- the two pick buttons (Browser.PickZoneFor places a click on them).
+function Browser.RenderRow(button, data, picking)
+    RenderRowFor(button, data, picking == true)
 end
 
 -- Sizes other windows built like this one share, in UI units.
@@ -1251,6 +1284,10 @@ local function ApplyPick()
     pickStatus = nil
     ApplyBanner()
     list:Refresh(true)
+    -- The Search window draws pick buttons on its song rows too.
+    if ns.Search and ns.Search.Refresh then
+        ns.Search.Refresh()
+    end
 end
 
 -- Says `text` on the banner for a few seconds, whether or not a song is being picked.

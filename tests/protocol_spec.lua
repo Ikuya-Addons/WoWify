@@ -732,7 +732,40 @@ test("golden listen: DecodeList rejects broken track id answers", function()
     assertEqual(P.DecodeList(with(bytes, function(b) b[10] = 2 end)), nil, "two rows")
     assertEqual(P.DecodeList(with(bytes, function(b) b[#b] = 0x2d end)), nil, "bad character")
     assertEqual(P.DecodeList(with(bytes, function(b) b[12] = 21; b[#b] = nil end)), nil, "short id")
-    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 8 end)), nil, "kind 8")
+    assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 9 end)), nil, "kind 9")
+end)
+
+test("golden listen: the search song id request and answers", function()
+    local P = FreshProtocol()
+    local g = golden.listen
+    assertEqual(P.LIST_SEARCH_TRACK_ID, 8, "search track id list kind")
+    local r = g.searchRequest
+    assertEqual(r.kind, P.LIST_SEARCH_TRACK_ID, "request kind")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_SEARCH_TRACK_ID, r.rev, r.item, r.offset)), r.hex:sub(9), "tail")
+    local a = g.searchAnswer
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_TRACK_ID, "kind")
+    assertEqual(l.status, 0, "status")
+    assertEqual(l.rev, a.rev, "rev")
+    assertEqual(l.item, a.item, "item")
+    assertEqual(l.offset, a.offset, "offset")
+    assertEqual(#l.rows, 1, "one row")
+    assertEqual(l.rows[1], a.trackId, "the id")
+    l, err = P.DecodeList(g.searchAnswerNone.bytes)
+    assert(l, err)
+    assertEqual(#l.rows, 0, "no rows")
+    -- The same breakages are refused as for a library song id.
+    for n = 0, #a.bytes - 1 do
+        assertEqual(P.DecodeList(Slice(a.bytes, 1, n)), nil, "length " .. n .. " rejected")
+    end
+    local bad = {}
+    for i, v in ipairs(a.bytes) do bad[i] = v end
+    bad[#bad] = 0x2d
+    assertEqual(P.DecodeList(bad), nil, "bad character")
+    bad[#bad] = a.bytes[#a.bytes]
+    bad[10] = 2
+    assertEqual(P.DecodeList(bad), nil, "two rows")
 end)
 
 test("golden listen: the state vector with both tags applies", function()
@@ -1001,7 +1034,7 @@ test("DecodeList rejects broken search answers", function()
         end
         assertEqual(P.DecodeList(with(bytes, function(b) b[#b + 1] = 0 end)), nil, "trailing byte")
         assertEqual(P.DecodeList(with(bytes, function(b) b[2] = 1 end)), nil, "rows with a loading status")
-        assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 8 end)), nil, "kind 8")
+        assertEqual(P.DecodeList(with(bytes, function(b) b[1] = 9 end)), nil, "kind 9")
     end
     local idx = golden.search.indexAnswer.bytes
     assertEqual(P.DecodeList(with(idx, function(b) b[11] = 10 end)), nil, "search row kind 10")
@@ -1181,7 +1214,7 @@ test("DecodeList rejects every truncation and the faults of a lyrics body", func
     assertEqual(P.DecodeList(with(function(b) b[2] = 1 end)), nil, "rows with a loading status")
     assertEqual(P.DecodeList(with(function(b) b[10] = 25 end)), nil, "twenty-five rows")
     assertEqual(P.DecodeList(with(function(b) b[#b] = 0x2d end)), nil, "bad character")
-    assertEqual(P.DecodeList(with(function(b) b[1] = 8 end)), nil, "kind 8")
+    assertEqual(P.DecodeList(with(function(b) b[1] = 9 end)), nil, "kind 9")
     local many = { 7, 0, 9, 0, 0, 0, 0, 0, 24, 24 }
     for _ = 1, 24 do
         for _, v in ipairs({ 0, 0, 0, 1, 0, 0 }) do many[#many + 1] = v end

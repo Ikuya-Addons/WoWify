@@ -62,6 +62,7 @@ local COVER_MAX_ASKS = 12       -- per result set, so a companion that never ans
 local WAIT_SECONDS = 4
 local NONE_GRACE_SECONDS = 8
 local NONE_RETRY_SECONDS = 1
+local TRACK_ID_SECONDS = 20 -- a song id not answered by then is given up, as the library's
 
 -- Search as I type: from this many characters, this long after the last change.
 Search.AUTO_MIN_CHARS = 2
@@ -79,6 +80,7 @@ local lastVisible = 0
 local pending        -- commands waiting for their revisions: see Search.NewPending
 local heldSet        -- { query, title, depth } of the settled set before the commands, to fall back to
 local noticeCount = 0
+local trackReq       -- the song id wanted: { rev, item, offset, callback, at }
 
 local function Protocol() return ns.Link.Protocol end
 
@@ -87,8 +89,16 @@ local function Poke()
     if session and session.Poke then session.Poke() end
 end
 
+-- Ends the wanted song id: forgets it and tells the one waiting, once.
+local function FinishTrackID(id)
+    local req = trackReq
+    trackReq = nil
+    if req then req.callback(id) end
+end
+
 -- Forgets what has been asked and fetched, keeping nothing of the old set.
 local function ForgetRequests()
+    FinishTrackID(nil)
     asked, retryAt, noneSince = nil, nil, nil
     coverAskedAt, coverAsks, lastWasCover = nil, 0, false
     shownAt, lastVisible = nil, 0
@@ -273,6 +283,40 @@ function Search.Back()
     return false, "nothing to go back from"
 end
 
+-- Asks for the Spotify id of the song of result row `item` (0-based; `track` is
+-- the song's 0-based index in the row when it is an album or playlist, nil when
+-- the row is itself the song) and calls `callback(id or nil)` once: at once with
+-- nil when the row is not loaded, later with the id, or with nil when the
+-- companion has none, the result set changed meanwhile or nothing came within
+-- TRACK_ID_SECONDS. A second ask replaces the first, whose callback gets nil.
+function Search.TrackID(item, track, callback)
+    if type(callback) ~= "function" then return end
+    local state = ns.State.Get()
+    local s = state.search
+    track = track or 0
+    if type(item) ~= "number" or item < 0 or item % 1 ~= 0 or type(track) ~= "number"
+        or track < 0 or track % 1 ~= 0 or not s or (s.rev or 0) == 0 or s.rev ~= state.searchRev
+        or not s.rows[item + 1] then
+        callback(nil)
+        return
+    end
+    FinishTrackID(nil)
+    trackReq = { rev = s.rev, item = item, offset = track, callback = callback, at = GetTime() }
+    retryAt = nil
+    Poke()
+end
+
+-- The song id request that is due, or nil. It goes ahead of every other search
+-- request; one made for a set that is gone is ended here.
+local function TrackIDRequest(now, state)
+    local req = trackReq
+    if now - req.at >= TRACK_ID_SECONDS or pending ~= nil or (state.searchRev or 0) ~= req.rev then
+        FinishTrackID(nil)
+        return nil
+    end
+    return { kind = Protocol().LIST_SEARCH_TRACK_ID, rev = req.rev, item = req.item, offset = req.offset }
+end
+
 -- Plays or queues (Protocol.SEARCH_ACT_*) result row `item`, or song `track` of
 -- the row's opened list, from the result set the rows on screen came from.
 function Search.Play(item, track, action)
@@ -354,6 +398,13 @@ end
 -- What to ask for next, or nil. `windowVisible` is whether the Search window is
 -- on screen; `busy` is true while another request is queued or being read.
 function Search.NextRequest(now, state, windowVisible, busy)
+    if trackReq then
+        local want = TrackIDRequest(now, state)
+        if want then
+            if busy or (retryAt and now < retryAt) then return nil end
+            return want
+        end
+    end
     if not windowVisible then
         shownAt = nil
         return nil
@@ -472,6 +523,31 @@ local function WithoutUnknownArt(held, rows)
     end
 end
 
+-- A song id answer: given to the one waiting for it, or ignored when nobody
+-- waits for that song any more.
+local function ApplyTrackID(list)
+    local P = Protocol()
+    local req = trackReq
+    if not req or req.item ~= list.item or req.offset ~= list.offset then
+        return false, "no song id wanted"
+    end
+    local state = ns.State.Get()
+    if list.status == P.LIST_LOADING then
+        retryAt = GetTime() + RETRY_SECONDS
+        return true
+    end
+    if list.status == P.LIST_STALE and list.rev ~= 0 and list.rev ~= state.searchRev then
+        -- The answer names the revision to ask with next.
+        ns.State.Set({ searchRev = list.rev })
+    end
+    if list.status == P.LIST_OK and list.rev == req.rev and list.rev == state.searchRev then
+        FinishTrackID(list.rows[1])
+    else
+        FinishTrackID(nil)
+    end
+    return true
+end
+
 -- Folds a decoded, display-safe MSG_LIST of a search kind into State. Returns
 -- true when the answer was used, false and a reason when it was ignored.
 function Search.Apply(list)
@@ -481,6 +557,7 @@ function Search.Apply(list)
         return false, "not the list asked for"
     end
     asked = nil
+    if list.kind == P.LIST_SEARCH_TRACK_ID then return ApplyTrackID(list) end
     local isCovers = list.kind == P.LIST_SEARCH_COVERS
     -- A covers answer that carries no covers changes nothing: the same rows are
     -- asked about again at the covers pace.

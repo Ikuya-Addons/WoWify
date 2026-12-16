@@ -776,14 +776,19 @@ local function SendChat()
     end
 end
 
+-- Opens the Playlists window in pick mode, and the Search window beside it: a
+-- song can be picked from either.
 local function OpenPicker()
-    ns.Browser.Pick(function(trackId, title, artist, mode)
+    local picking = ns.Browser.Pick(function(trackId, title, artist, mode)
         local session = Session()
         if not session then
             return false, "notInSession"
         end
         return session:Request(trackId, title, artist, mode)
     end)
+    if picking and ns.Search and ns.Search.Show then
+        ns.Search.Show()
+    end
 end
 
 local function InvitesEnabled()

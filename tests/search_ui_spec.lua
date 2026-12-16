@@ -202,3 +202,50 @@ test("the no results text escapes a typed pipe once", function()
     local text = S.EmptyText({ mode = "results", rows = {}, empty = true, query = "a|cff0000b" })
     assertEqual(text, "Nothing found for a||cff0000b")
 end)
+
+test("a click on a row: songs play, or are chosen while picking; lists and artists open as ever", function()
+    local S = Fresh()
+    local song = { type = "index", search = true, kind = P.ROW_SONG, item = 0 }
+    local inList = { type = "track", track = 3, title = "T", artist = "A" }
+    assertEqual(S.RowAction(song, false), "play", "a song row plays")
+    assertEqual(S.RowAction(song, true), "choose", "a song row is chosen while picking")
+    assertEqual(S.RowAction(inList, false), "play", "a song of an opened list plays")
+    assertEqual(S.RowAction(inList, true), "choose", "a song of an opened list is chosen while picking")
+    for _, picking in ipairs({ false, true }) do
+        assertEqual(S.RowAction({ type = "index", kind = P.ROW_ALBUM }, picking), "open", "album")
+        assertEqual(S.RowAction({ type = "index", kind = P.ROW_PLAYLIST }, picking), "open", "playlist")
+        assertEqual(S.RowAction({ type = "index", kind = P.ROW_ARTIST }, picking), "artist", "artist")
+        assertEqual(S.RowAction({ type = "header", text = "Songs" }, picking), nil, "heading")
+        assertEqual(S.RowAction({ type = "loading" }, picking), nil, "loading row")
+        assertEqual(S.RowAction(nil, picking), nil, "no row")
+    end
+end)
+
+test("a right click on a song offers the menu, but never while picking", function()
+    local S = Fresh()
+    local song = { type = "index", search = true, kind = P.ROW_SONG, item = 0 }
+    assertEqual(S.MenuOffered(song, false), true, "a song row")
+    assertEqual(S.MenuOffered({ type = "track", track = 0 }, false), true, "a song of a list")
+    assertEqual(S.MenuOffered(song, true), false, "not while picking")
+    assertEqual(S.MenuOffered({ type = "track", track = 0 }, true), false, "not while picking")
+    assertEqual(S.MenuOffered({ type = "index", kind = P.ROW_ALBUM }, false), false, "an album")
+    assertEqual(S.MenuOffered({ type = "header" }, false), false, "a heading")
+end)
+
+test("the pick buttons go on every song row of the Playlists window and the Search window", function()
+    local _, ns = Fresh()
+    local B = ns.Browser
+    assertEqual(B.IsPickSong({ type = "track" }), true, "song of an opened list")
+    assertEqual(B.IsPickSong({ type = "index", search = true, kind = P.ROW_SONG }), true, "search result song")
+    assertEqual(B.IsPickSong({ type = "index", search = true, kind = P.ROW_ALBUM }), false, "search album")
+    assertEqual(B.IsPickSong({ type = "index", kind = P.ROW_SONG }), false, "a library row")
+    assertEqual(B.IsPickSong({ type = "header" }), false, "heading")
+    assertEqual(B.IsPickSong(nil), false, "nothing")
+end)
+
+test("choosing a song with no id says it cannot be shared; outside pick mode nothing happens", function()
+    local _, ns = Fresh()
+    local B = ns.Browser
+    assertEqual(B.Choose(nil, "T", "A", "now"), ns.L.WOWIFY_PICK_CANT_SHARE, "no id")
+    assertEqual(B.Choose("4uLU6hMCjMI75M1A2tKUQC", "T", "A", "queue"), nil, "pick mode is off")
+end)

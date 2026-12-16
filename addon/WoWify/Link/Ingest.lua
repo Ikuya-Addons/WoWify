@@ -313,7 +313,7 @@ function Ingest.ApplyList(bytes)
     local P = ns.Link.Protocol
     -- A covers answer is plain file numbers and a song id answer a validated id:
     -- nothing to make display-safe in either.
-    local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID
+    local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID or list.kind == P.LIST_SEARCH_TRACK_ID
         or list.kind == P.LIST_SEARCH_COVERS
     for i, row in ipairs(plain and {} or list.rows) do
         if list.kind == P.LIST_INDEX or list.kind == P.LIST_SEARCH then

@@ -14,7 +14,9 @@
 -- Clicking: a song plays now; an album or playlist opens its songs in the same
 -- window (header strip: Back, the name, Play); an artist opens the artist's page
 -- as a new result set (Back returns). Right click on a song offers Play now and
--- Add to queue.
+-- Add to queue. While a song is picked for a Listen Along session (the Playlists
+-- window in pick mode) a song row shows the two pick buttons of that window
+-- instead, a click on one chooses the song, and there is no menu.
 --
 -- CONTROLLER: typing uses the game's own edit box, which a gamepad cannot drive
 -- except through the game's own text entry; the right-click menu is mouse only
@@ -94,6 +96,31 @@ function Search.BuildRows(view)
         end
     end
     return out
+end
+
+-- Search.RowAction(data, picking) -> "choose" | "play" | "artist" | "open" | nil
+--
+-- What a left click on a display row does. A song plays, or while a song is
+-- being picked for a Listen Along session is chosen from through the pick buttons
+-- on its row; an artist's page, an album or a playlist opens as ever.
+function Search.RowAction(data, picking)
+    if type(data) ~= "table" then return nil end
+    local P = ns.Link.Protocol
+    if data.type == "track" or (data.type == "index" and data.kind == P.ROW_SONG) then
+        return picking and "choose" or "play"
+    end
+    if data.type == "index" then
+        return data.kind == P.ROW_ARTIST and "artist" or "open"
+    end
+    return nil
+end
+
+-- Search.MenuOffered(data, picking) -> whether a right click on a row opens the
+-- Play now / Add to queue menu: on a song, never while picking.
+function Search.MenuOffered(data, picking)
+    if picking then return false end
+    local action = Search.RowAction(data, false)
+    return action == "play"
 end
 
 -- Search.EmptyText(view) -> what the list says while it has no rows. Pipes in
@@ -350,14 +377,14 @@ local function PlayRow(item, track, action, isSong)
     WatchAction(action, isSong)
 end
 
-local function IsSong(data)
-    local P = ns.Link.Protocol
-    return type(data) == "table" and (data.type == "track"
-        or (data.type == "index" and data.kind == P.ROW_SONG))
+local function Picking()
+    return ns.Browser.IsPicking()
 end
 
 -- The row's own address in a play command: result row `item`, and a song of an
 -- opened list as `track`; a song row of the results is itself.
+local chooseSeq = 0 -- the pick button last clicked; an older answer is dropped
+
 local function Address(data)
     if data.type == "track" then
         local open = ns.State.Get().search and ns.State.Get().search.open
@@ -366,25 +393,45 @@ local function Address(data)
     return data.item, nil
 end
 
-local function OnRowClick(data)
-    if type(data) ~= "table" then return end
-    local P = ns.Link.Protocol
-    if IsSong(data) then
+-- Picking a song for a Listen Along session: the pick button under the pointer
+-- says play now or add to queue, the song's id is asked for, and the Playlists
+-- window's pick takes it from there. KNOWN LIMIT: the buttons are reached by the
+-- mouse only, as in the Playlists window.
+local function ChooseSong(data, row)
+    local zone = ns.Browser.PickZoneFor(row)
+    if not zone then return end
+    local mode = zone == "play" and "now" or "queue"
+    local item, track = Address(data)
+    chooseSeq = chooseSeq + 1
+    local mine = chooseSeq
+    -- Titles come with the escape character doubled; the session doubles it again.
+    local title = (data.title or data.name or ""):gsub("||", "|")
+    local artist = (data.artist or data.sub or ""):gsub("||", "|")
+    Link().TrackID(item, track, function(id)
+        if chooseSeq ~= mine or not Picking() then return end
+        local sentence = ns.Browser.Choose(id, title, artist, mode)
+        if sentence then ShowNotice(sentence) end
+    end)
+end
+
+local function OnRowClick(data, _, row)
+    local action = Search.RowAction(data, Picking())
+    if action == "choose" then
+        ChooseSong(data, row)
+    elseif action == "play" then
         local item, track = Address(data)
-        PlayRow(item, track, P.SEARCH_ACT_PLAY, true)
-    elseif data.type == "index" then
-        if data.kind == P.ROW_ARTIST then
-            Link().OpenArtist(data.item)
-        else
-            Link().Open(data.item)
-        end
+        PlayRow(item, track, ns.Link.Protocol.SEARCH_ACT_PLAY, true)
+    elseif action == "artist" then
+        Link().OpenArtist(data.item)
+    elseif action == "open" then
+        Link().Open(data.item)
     end
 end
 
 -- Right click on a song: the game's context menu (the API the Queue tab's menu
 -- uses). Mouse only. UNVERIFIED: nothing beyond what UI/Player.lua's menu uses.
 local function OnRowRightClick(data, _, row)
-    if not IsSong(data) then return end
+    if not Search.MenuOffered(data, Picking()) then return end
     if not (MenuUtil and MenuUtil.CreateContextMenu and MenuUtil.CreateButton) then return end
     local P = ns.Link.Protocol
     local item, track = Address(data)
@@ -676,7 +723,7 @@ local function EnsureBuilt()
     list = ns.Panes.List.Create(body, {
         rowHeight = m.rowHeight,
         getData = GetData,
-        renderRow = ns.Browser.RenderRow,
+        renderRow = function(button, data) ns.Browser.RenderRow(button, data, Picking()) end,
         onClick = OnRowClick,
         onRightClick = OnRowRightClick,
         isClickable = IsRowClickable,
@@ -729,6 +776,11 @@ local function EnsureBuilt()
         end
     end)
     return true
+end
+
+-- Repaints the rows, as when pick mode turns on or off (their buttons change).
+function Search.Refresh()
+    if list then list:Refresh(true) end
 end
 
 -- Opens the window; false when it cannot be opened (the player is not built).

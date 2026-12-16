@@ -665,3 +665,145 @@ test("RestoreOpen refuses another set, a missing row or a row that is not the sa
         false, "name changed")
     assertEqual(ns.State.Get().search.open, nil, "nothing changed")
 end)
+
+-- The id of a song of the results, asked for by a caller outside the window.
+local function IdAnswer(rev, req, status, id)
+    return { kind = P.LIST_SEARCH_TRACK_ID, status = status or P.LIST_OK, rev = rev, item = req.item,
+        offset = req.offset, total = 0, rows = id and { id } or {} }
+end
+
+test("TrackID asks at once, ahead of other requests, and hands over the id", function()
+    local ns, S = Searched(2, 3)
+    local got, calls = "unset", 0
+    local before = pokes
+    S.TrackID(1, nil, function(id) got, calls = id, calls + 1 end)
+    assertEqual(pokes > before, true, "poked")
+    local req = Next(ns, S)
+    assertEqual(req.kind, P.LIST_SEARCH_TRACK_ID, "kind")
+    assertEqual(req.rev, 2, "rev")
+    assertEqual(req.item, 1, "item")
+    assertEqual(req.offset, 0, "a row that is the song sends offset 0")
+    assertEqual(Next(ns, S, false) ~= nil, true, "asked with the window hidden too")
+    assertEqual(Next(ns, S, true, true), nil, "not while another request is busy")
+    S.MarkAsked(GetTime(), req)
+    assertEqual(S.Apply(IdAnswer(2, req, P.LIST_OK, "4uLU6hMCjMI75M1A2tKUQC")), true, "applied")
+    assertEqual(got, "4uLU6hMCjMI75M1A2tKUQC", "the id")
+    assertEqual(calls, 1, "once")
+    assertEqual(Next(ns, S) == nil or Next(ns, S).kind ~= P.LIST_SEARCH_TRACK_ID, true, "not asked again")
+end)
+
+test("TrackID of a song of an opened list sends the song index", function()
+    local ns, S = Searched(2, 3, P.ROW_ALBUM)
+    local got = "unset"
+    S.TrackID(2, 7, function(id) got = id end)
+    local req = Next(ns, S)
+    assertEqual(req.item, 2, "item")
+    assertEqual(req.offset, 7, "offset")
+    S.MarkAsked(GetTime(), req)
+    S.Apply(IdAnswer(2, req, P.LIST_OK, "4uLU6hMCjMI75M1A2tKUQC"))
+    assertEqual(got, "4uLU6hMCjMI75M1A2tKUQC", "the id")
+end)
+
+test("TrackID gives nil at once without results or for a row that is not loaded", function()
+    local _, S = Fresh(0)
+    local got = "unset"
+    S.TrackID(0, nil, function(id) got = id end)
+    assertEqual(got, nil, "no search")
+    local ns
+    ns, S = Searched(2, 3)
+    got = "unset"
+    S.TrackID(5, nil, function(id) got = id end)
+    assertEqual(got, nil, "row 5 is not loaded")
+    got = "unset"
+    S.TrackID(-1, nil, function(id) got = id end)
+    assertEqual(got, nil, "negative row")
+    assertEqual(Next(ns, S) == nil or Next(ns, S).kind ~= P.LIST_SEARCH_TRACK_ID, true, "nothing to ask")
+end)
+
+test("TrackID gives nil when the companion has no id, a failure or no set", function()
+    for _, status in ipairs({ P.LIST_OK, P.LIST_FAILED, P.LIST_NONE }) do
+        local ns, S = Searched(2, 3)
+        local got = "unset"
+        S.TrackID(0, nil, function(id) got = id end)
+        local req = Next(ns, S)
+        S.MarkAsked(GetTime(), req)
+        S.Apply(IdAnswer(2, req, status, nil))
+        assertEqual(got, nil, "status " .. status)
+    end
+end)
+
+test("TrackID waits out a loading answer and asks again", function()
+    local ns, S = Searched(2, 3)
+    local got = "unset"
+    S.TrackID(0, nil, function(id) got = id end)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    S.Apply(IdAnswer(2, req, P.LIST_LOADING, nil))
+    assertEqual(got, "unset", "still waiting")
+    assertEqual(Next(ns, S), nil, "not before the retry delay")
+    WowStub.SetTime(GetTime() + 1)
+    req = Next(ns, S)
+    assertEqual(req.kind, P.LIST_SEARCH_TRACK_ID, "asked again")
+end)
+
+test("TrackID gives nil after the time limit", function()
+    local ns, S = Searched(2, 3)
+    local got, calls = "unset", 0
+    S.TrackID(0, nil, function(id) got, calls = id, calls + 1 end)
+    WowStub.SetTime(GetTime() + 19)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_TRACK_ID, "still asked at 19 s")
+    WowStub.SetTime(GetTime() + 2)
+    local req = Next(ns, S)
+    assertEqual(req == nil or req.kind ~= P.LIST_SEARCH_TRACK_ID, true, "given up")
+    assertEqual(got, nil, "nil")
+    assertEqual(calls, 1, "once")
+end)
+
+test("a second TrackID replaces the first, whose callback gets nil", function()
+    local ns, S = Searched(2, 3)
+    local first, second = "unset", "unset"
+    S.TrackID(0, nil, function(id) first = id end)
+    S.TrackID(1, nil, function(id) second = id end)
+    assertEqual(first, nil, "the first was told")
+    assertEqual(second, "unset", "the second waits")
+    local req = Next(ns, S)
+    assertEqual(req.item, 1, "the second is asked")
+    S.MarkAsked(GetTime(), req)
+    S.Apply(IdAnswer(2, req, P.LIST_OK, "4uLU6hMCjMI75M1A2tKUQC"))
+    assertEqual(second, "4uLU6hMCjMI75M1A2tKUQC", "the second got the id")
+end)
+
+test("TrackID gives nil when the result set changes meanwhile", function()
+    local ns, S = Searched(2, 3)
+    local got = "unset"
+    S.TrackID(0, nil, function(id) got = id end)
+    ns.State.Set({ searchRev = 3 })
+    Next(ns, S)
+    assertEqual(got, nil, "the announced revision moved")
+    -- An answer that names another revision is not taken for the id either.
+    ns, S = Searched(2, 3)
+    got = "unset"
+    S.TrackID(0, nil, function(id) got = id end)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    S.Apply(IdAnswer(3, req, P.LIST_STALE, nil))
+    assertEqual(got, nil, "stale answer")
+    assertEqual(ns.State.Get().searchRev, 3, "the new revision is kept")
+    -- A new query ends it.
+    local _, S2 = Searched(2, 3)
+    got = "unset"
+    S2.TrackID(0, nil, function(id) got = id end)
+    S2.Submit("other")
+    assertEqual(got, nil, "a new search")
+end)
+
+test("a song id answer nobody waits for is ignored", function()
+    local ns, S = Searched(2, 3)
+    S.TrackID(0, nil, function() end)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    S.Reset()
+    assertEqual(ns.State.Get().search, nil, "the search is gone")
+    local ok = S.Apply(IdAnswer(2, req, P.LIST_OK, "4uLU6hMCjMI75M1A2tKUQC"))
+    assertEqual(ok, false, "ignored")
+end)
