@@ -46,6 +46,7 @@ local TEXT_LEFT = NUM_PAD + NUM_WIDTH + 8
 local LENGTH_WIDTH = 56
 local LINE_GAP = 2
 local PLAY_ICON_ROW = 16
+local DOUBLE_CLICK_SECONDS = 0.3 -- the second click of a double click on a tile lands here
 local EMPTY = {}
 local BODY_TOP = BAND_HEIGHT + PLAY_ROW
 
@@ -105,6 +106,8 @@ local columnsRow, numHead, titleHead, lengthHead, rule
 local list
 local colours, headerGradient, iconTint
 local built = false
+local shown = false -- on show: a hidden page paints and reports nothing
+local shownAt = 0 -- GetTime() of the last show
 local fontEpoch = 0 -- changes with the theme: rows set their fonts again
 local model = EMPTY -- the display rows
 local current = { kind = nil, item = nil } -- the address on show
@@ -161,10 +164,8 @@ local SOURCES = {
         Play = function(item, track) return Api().Link.Controls.PlayList(item, track) end,
         Ready = function(state) return (state.libraryRev or 0) ~= 0 end,
         SetLastVisible = function(count) Api().Link.Library.SetLastVisible(count) end,
-        SetViewRows = function(count)
-            local Library = Api().Link.Library
-            if Library.SetViewRows then Library.SetViewRows(count) end
-        end,
+        -- Through the host: the sidebar says how many rows it shows too, and the larger one wins.
+        SetViewRows = function(count) ns.Page.ReportViewRows("list", count) end,
         ViewKey = function(state, address) return PageList.ViewKey(state.openList, address) end,
     },
     searchList = {
@@ -207,16 +208,29 @@ function PageList.Play(item, track)
     return source.Play(item, track)
 end
 
+local function ShowPlayTip(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(BlockedReason() or Api().L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP, 1, 1, 1, 1, true)
+    GameTooltip:Show()
+end
+
+-- Paints the play button for what the player may do now; an open tooltip says why too.
 local function PaintPlayButton()
     if not (play and colours) then return end
     local blocked = BlockedReason() ~= nil
     ns.Skin.ApplyRound(play, blocked and colours.raised or colours.accent)
     local icon = blocked and colours.muted or colours.base
     playIcon:SetVertexColor(icon.r, icon.g, icon.b, icon.a)
+    if play.blocked ~= blocked and GameTooltip and GameTooltip:GetOwner() == play then ShowPlayTip(play) end
     play.blocked = blocked
 end
 
 local function OnPlayClick()
+    -- The second click of a double click on a tile of the library page opens this page under the
+    -- pointer; it must not start the list.
+    local now = _G.GetTime and GetTime()
+    if type(now) == "number" and now - shownAt < DOUBLE_CLICK_SECONDS then return end
     PaintPlayButton()
     if play.blocked then return end
     PageList.Play(current.item, 0)
@@ -224,10 +238,7 @@ end
 
 local function OnPlayEnter(self)
     PaintPlayButton()
-    if not GameTooltip then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(BlockedReason() or Api().L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP, 1, 1, 1, 1, true)
-    GameTooltip:Show()
+    ShowPlayTip(self)
 end
 
 local function OnLeaveTip(self)
@@ -287,6 +298,7 @@ local function EnsureFields(button)
     button:HookScript("OnEnter", OnRowEnter)
     button:HookScript("OnLeave", OnRowLeave)
     -- Not set by the list: a song plays on a double click only.
+    -- UNVERIFIED: the OnDoubleClick script of a Button on this client (wiki: fires on a double click).
     button:SetScript("OnDoubleClick", OnRowDoubleClick)
 end
 
@@ -377,7 +389,7 @@ local function IsClickable(data)
 end
 
 local function OnLastVisible(position, data)
-    if not source.Ready(Api().State.Get()) or lastStatus ~= "rows" then return end
+    if not shown or not source.Ready(Api().State.Get()) or lastStatus ~= "rows" then return end
     local box = list and list.ScrollBox
     local height = box and box:GetHeight() or 0
     if type(height) == "number" and height >= ROW_HEIGHT and source.SetViewRows then
@@ -451,6 +463,12 @@ end
 
 local function PaintGradient()
     if not (bandBg and headerGradient) then return end
+    local published = Api().Widgets.PaintGradient
+    if published then
+        published(bandBg, headerGradient)
+        return
+    end
+    -- The same two calls as PaintGradient in addon/WoWify/UI/Widgets.lua, which that file does not publish.
     bandBg:SetColorTexture(1, 1, 1, 1)
     bandBg:SetGradient("VERTICAL", headerGradient.to, headerGradient.from)
 end
@@ -473,7 +491,7 @@ end
 -- Page
 -- ============================================================================
 
-local List = { Keys = { "title", "artist", "libraryFailed" } }
+local List = { Keys = { "title", "artist" } }
 
 function List.Body() return BODY_TOP end
 
@@ -483,6 +501,7 @@ function List.View(state, address)
 end
 
 function List.Build(parent)
+    built, shown = false, false
     model, shownStatus, lastStatus = EMPTY, nil, nil
     shownHeader = {}
     colours, headerGradient, iconTint = nil, nil, nil
@@ -597,7 +616,8 @@ function List.Theme(theme)
     ns.Skin.Font(lengthHead, "small")
     PaintColours()
     shownHeader = {} -- the cover takes the new tint
-    if shownStatus then
+    -- A hidden page is painted when it is shown, not now: a refresh reports visible rows.
+    if shown and shownStatus then
         PaintHeader()
         list:Refresh(true)
     end
@@ -607,6 +627,8 @@ function List.Layout() end -- the band and the table follow the panel's anchors
 
 function List.Show(address)
     if not built then return end
+    shown = true
+    shownAt = _G.GetTime and GetTime() or 0
     current.kind, current.item = address and address.kind, address and address.item
     source = SOURCES[current.kind] or SOURCES.list
     shownStatus = nil -- the first paint after this builds the rows and reports what is visible
@@ -614,7 +636,9 @@ function List.Show(address)
 end
 
 function List.Hide()
+    shown = false
     if not built then return end
+    ns.Page.ReportViewRows("list", 0)
     if GameTooltip then
         local owner = GameTooltip:GetOwner()
         if owner == play or owner == nameHit then GameTooltip:Hide() end

@@ -76,6 +76,7 @@ local model = EMPTY -- the display rows
 local loaded = 0 -- index rows held
 local shownTitle
 local built = false
+local shown = false -- on show: a hidden page paints and reports nothing
 local lastStatus, lastSource -- what the host last said, for a repaint on a layout change
 local shownStatus -- the status the rows were built for
 
@@ -98,9 +99,11 @@ end
 local tiles = ns.Tiles.New({
     colours = Colours,
     iconTint = function() return iconTint end,
+    pad = PAD,
     onClick = function(tile)
         ns.Window.Go({ kind = "list", item = tile.item })
-        Api().Link.Session.Poke() -- ask for its songs now, not on the link's next tick
+        local session = Api().Link.Session
+        if session and session.Poke then session.Poke() end -- ask for its songs now, not on the link's next tick
     end,
 })
 
@@ -140,6 +143,7 @@ local function OnRowClick(data, _, button)
 end
 
 local function OnLastVisible(position, data)
+    if not shown then return end
     local state = Api().State.Get()
     if (state.libraryRev or 0) == 0 then return end
     ns.Page.ReportIndexVisible("grid", PageLibrary.IndexRowAt(data, position, loaded))
@@ -154,21 +158,25 @@ local function NotClickable() return false end -- the tile under the pointer is 
 -- Page
 -- ============================================================================
 
-local Library = { Keys = { "libraryFailed" } }
+local Library = {}
+local pending = { rows = EMPTY, loading = true, failed = false }
 
 function Library.Body() return TITLE_HEIGHT end
 
 function Library.View(state)
-    return Api().Link.Library.IndexView(state)
+    local view = Api().Link.Library.IndexView(state)
+    -- No library announced yet is not an empty library: the rows are still to come.
+    if (state.libraryRev or 0) == 0 and not view.failed and #(view.rows or EMPTY) == 0 then return pending end
+    return view
 end
 
 function Library.Build(parent)
-    tiles:Stop()
+    built, shown = false, false
+    tiles:SetActive(false)
     model, loaded, shownTitle, shownStatus = EMPTY, 0, nil, nil
     colours, iconTint = nil, nil
     fontEpoch = fontEpoch + 1
     columns = ns.Window.GetLayout().columns
-    tiles:SetColumns(columns)
 
     title = parent:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(title, "display")
@@ -192,6 +200,7 @@ function Library.Build(parent)
     list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, PAD)
 
     tiles:Attach(list)
+    tiles:SetGeometry(columns, tiles:Measure(ns.Window.GetLayout()))
     built = true
 end
 
@@ -204,31 +213,37 @@ function Library.Theme(theme)
     SetColour(title, colours.text)
     ns.Tiles.ThemeChanged()
     tiles:Theme(colours)
-    list:Refresh(true)
+    -- A hidden page is painted when it is shown, not now: a refresh reports visible rows.
+    if shown then list:Refresh(true) end
+end
+
+local function SetLayout(layout)
+    columns = layout.columns
+    tiles:SetGeometry(columns, tiles:Measure(layout))
 end
 
 function Library.Show(_, layout)
     if not built then return end
-    tiles:Stop()
+    shown = true
+    tiles:SetActive(true)
     epoch = epoch + 1
-    if layout then
-        columns = layout.columns
-        tiles:SetColumns(columns)
-    end
+    shownStatus = nil -- the first paint after this builds the strips again
+    if layout then SetLayout(layout) end
 end
 
 function Library.Hide()
-    tiles:Stop()
+    shown = false
+    tiles:SetActive(false)
     if built then ns.Page.ReportIndexVisible("grid", 0) end
 end
 
+-- A resize ended: the strips are made and drawn again at the new columns and width, also when
+-- only the width changed (the tiles are as wide as the list is).
 function Library.Layout(layout)
-    if not built or layout.columns == columns then return end
-    columns = layout.columns
-    tiles:SetColumns(columns)
+    if not (built and shown) then return end
+    SetLayout(layout)
     tiles:Stop()
-    -- The strips hold `columns` tiles: they are made again now.
-    Library.Paint(nil, nil, nil, lastStatus, lastSource)
+    if lastStatus then Library.Paint(nil, nil, nil, lastStatus, lastSource) end
 end
 
 function Library.Paint(changed, _, _, status, source)

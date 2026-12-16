@@ -15,7 +15,10 @@ local _, ns = ...
 --     Paint(changed, snapshot, address, status, source)
 --                                          status: "rows" | "held" | "problem" | "loading" | "empty";
 --                                          source: the view to draw (the held rows for "held")
---     Theme(theme), Layout(layout)
+--     Theme(theme), Layout(layout)         the host passes them to the page on show only; a page
+--                                          that was hidden is given the current theme just before
+--                                          Show, and the current layout in Show itself
+--     EmptyText(address) -> string|nil, optional   the text of the empty state, when not the generic one
 --     Body() -> number, optional           where the body (under any header) starts, units from the top
 --     Keys, optional                       array of extra State keys that make Paint worth calling
 --   }
@@ -78,6 +81,7 @@ end
 -- largest, so a source that shows fewer rows never lowers what another one asked for.
 -- A source that hides reports 0. Returns the number passed on.
 local reported = {}
+local reportedRows = {}
 
 function Page.ReportIndexVisible(source, index)
     reported[source] = tonumber(index) or 0
@@ -86,6 +90,19 @@ function Page.ReportIndexVisible(source, index)
         if value > best then best = value end
     end
     ns.api.Link.Library.SetIndexLastVisible(best)
+    return best
+end
+
+-- How many list rows each source (the sidebar, the open list) shows at once; the library is
+-- told the largest, which sets how far ahead it fetches covers. A hidden source reports 0.
+function Page.ReportViewRows(source, rows)
+    reportedRows[source] = tonumber(rows) or 0
+    local best = 0
+    for _, value in pairs(reportedRows) do
+        if value > best then best = value end
+    end
+    local Library = ns.api.Link.Library
+    if Library.SetViewRows then Library.SetViewRows(best) end
     return best
 end
 
@@ -99,6 +116,8 @@ local function Api() return ns.api end
 -- throws a failed frame away and builds again on new regions.
 local panel, overlay, stateText, retry, retryLabel
 local holders = {} -- page -> the frame a built page lives in
+local themedAt = {} -- page -> the theme generation it was last styled for
+local themeGen = 0 -- counts theme changes
 local colours, theme
 local layout
 local shownPage -- the page on show (nil: none, or an unregistered kind)
@@ -130,9 +149,11 @@ local function RememberAddress(address)
 end
 
 -- The text the shared states say; a failure's own reason is the page logic's.
-local function StateText(status, problem, address)
+local function StateText(status, problem, address, page)
     if status == "problem" then return problem or ns.L.FULLPLAYER_FAILED end
     if status == "empty" then
+        local own = page and page.EmptyText and page.EmptyText(address)
+        if own then return own end
         if address and address.kind == "library" then return ns.L.FULLPLAYER_PAGE_EMPTY_LIBRARY end
         return ns.L.FULLPLAYER_PAGE_EMPTY_LIST
     end
@@ -201,14 +222,28 @@ local function EnsureBuilt(page)
     holder = CreateFrame("Frame", nil, panel)
     holder:SetAllPoints(panel)
     holder:Hide()
+    local ok, err = pcall(page.Build, holder)
+    if not ok then
+        -- Nothing of the failed build is kept: the next show builds again.
+        holders[page] = nil
+        themedAt[page] = nil
+        error(err, 0)
+    end
     holders[page] = holder
-    page.Build(holder)
-    if theme then page.Theme(theme) end
     return holder
+end
+
+-- Styles a page that missed a theme change while it was not on show.
+local function SyncTheme(page)
+    if theme and themedAt[page] ~= themeGen then
+        themedAt[page] = themeGen
+        page.Theme(theme)
+    end
 end
 
 local function ShowPage(kind, page, address)
     local holder = EnsureBuilt(page)
+    SyncTheme(page)
     shownPage = page
     holder:Show()
     page.Show(address, layout)
@@ -229,10 +264,10 @@ end
 
 function Page.Build(regions, newLayout)
     layout = newLayout
-    holders = {}
+    holders, themedAt = {}, {}
     shownPage, shownText, overlayShown = nil, nil, false
     active = false
-    reported = {}
+    reported, reportedRows = {}, {}
     shownAddress = {}
     colours, theme = nil, nil
 
@@ -271,6 +306,7 @@ end
 function Page.Theme(newTheme)
     if not panel then return end
     theme = newTheme
+    themeGen = themeGen + 1
     colours = ns.Skin.Colours(newTheme)
     ns.Skin.ApplyRound(panel, colours.panelTop or colours.base)
     ns.Skin.Font(stateText, "body")
@@ -280,13 +316,18 @@ function Page.Theme(newTheme)
     ns.Skin.Font(retryLabel, "body")
     local t = colours.text
     retryLabel:SetTextColor(t.r, t.g, t.b, t.a)
-    for page in pairs(holders) do page.Theme(newTheme) end
+    -- Only the page on show: the others are styled when they are shown (SyncTheme).
+    if shownPage then
+        themedAt[shownPage] = themeGen
+        shownPage.Theme(newTheme)
+    end
 end
 
 function Page.Layout(newLayout)
     layout = newLayout
     if not panel then return end
-    for page in pairs(holders) do page.Layout(newLayout) end
+    -- Only the page on show; a page shown later gets the layout in Show.
+    if shownPage then shownPage.Layout(newLayout) end
 end
 
 -- Repaints what changed. `changed == nil` means everything.
@@ -309,13 +350,13 @@ function Page.Paint(changed, snapshot)
         RememberAddress(address)
     end
     if not page then
-        PaintOverlay("loading", StateText("loading", nil, address), nil)
+        PaintOverlay("loading", StateText("loading", nil, address, nil), nil)
         return
     end
     local state = snapshot or Api().State.Get()
     local view = page.View(state, address)
     local status, source, problem = Page.Resolve(view)
-    PaintOverlay(status, StateText(status, problem, address), page)
+    PaintOverlay(status, StateText(status, problem, address, page), page)
     page.Paint(changed, state, address, status, source)
 end
 

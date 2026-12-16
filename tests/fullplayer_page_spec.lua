@@ -46,7 +46,8 @@ end
 
 local function Rig()
     local saved = { CreateFrame = rawget(_G, "CreateFrame") }
-    local rig = { gos = {}, builders = {}, painters = {}, log = {}, indexLast = {}, current = { kind = "library" } }
+    local rig = { gos = {}, builders = {}, painters = {}, log = {}, indexLast = {}, viewRows = {},
+        current = { kind = "library" } }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rig.state = { libraryRev = 1 }
     rig.view = { rows = { { name = "a" } }, loading = false, failed = false }
@@ -67,7 +68,10 @@ local function Rig()
         },
         api = {
             State = { Get = function() return rig.state end },
-            Link = { Library = { SetIndexLastVisible = function(n) rig.indexLast[#rig.indexLast + 1] = n end } },
+            Link = { Library = {
+                SetIndexLastVisible = function(n) rig.indexLast[#rig.indexLast + 1] = n end,
+                SetViewRows = function(n) rig.viewRows[#rig.viewRows + 1] = n end,
+            } },
         },
         Window = {
             GAP = 8,
@@ -87,15 +91,17 @@ local function Rig()
         local page = { name = kind, built = 0, shows = 0, hides = 0, paints = 0, keys = keys }
         page.Keys = keys
         function page.Build(parent) page.built = page.built + 1; page.parent = parent end
-        function page.Show(address) page.shows = page.shows + 1; page.address = address end
+        function page.Show(address, layout)
+            page.shows = page.shows + 1; page.address = address; page.layout = layout
+        end
         function page.Hide() page.hides = page.hides + 1 end
         function page.View() return rig.view end
         function page.Paint(changed, _, _, status, source)
             page.paints = page.paints + 1
             page.status, page.source, page.changed = status, source, changed
         end
-        function page.Theme() page.themed = true end
-        function page.Layout() page.laid = true end
+        function page.Theme() page.themed = true; page.themes = (page.themes or 0) + 1 end
+        function page.Layout() page.laid = true; page.lays = (page.lays or 0) + 1 end
         function page.Body() return 40 end
         ns.Page.Register(kind, page)
         return page
@@ -329,19 +335,79 @@ test("hiding the window lets the page go; showing it again shows the page again"
     end)
 end)
 
-test("theme and layout reach only the pages that were built", function()
+test("theme and layout reach only the page on show; a page shown later is styled then", function()
     With(nil, function(rig)
         local library, list = rig.register("library"), rig.register("list")
         rig.build(); rig.paint(nil)
         rig.painters.theme({ name = "t" })
         rig.painters.layout({ columns = 4 })
-        assertEqual(library.themed, true)
-        assertEqual(library.laid, true)
+        assertEqual(library.themes, 1, "styled on the theme change")
+        assertEqual(library.lays, 1)
         assertEqual(list.themed, nil, "not built yet")
-        assertEqual(list.laid, nil)
         rig.current = { kind = "list", item = 1 }
         rig.paint(nil)
-        assertEqual(list.themed, true, "styled when first built")
+        assertEqual(list.themes, 1, "styled when first built")
+        assertEqual(list.layout.columns, 4, "shown with the layout of now")
+        -- Both change while the library page is hidden: it is left alone, then catches up on show.
+        rig.painters.theme({ name = "u" })
+        rig.painters.layout({ columns = 5 })
+        assertEqual(library.themes, 1)
+        assertEqual(library.lays, 1)
+        assertEqual(list.themes, 2)
+        assertEqual(list.lays, 1)
+        rig.current = { kind = "library" }
+        rig.paint(nil)
+        assertEqual(library.themes, 2, "the stale page is styled before it shows")
+        assertEqual(library.layout.columns, 5)
+        rig.current = { kind = "list", item = 1 }
+        rig.paint(nil)
+        rig.current = { kind = "library" }
+        rig.paint(nil)
+        assertEqual(library.themes, 2, "not styled again when nothing changed")
+    end)
+end)
+
+test("a page whose build fails leaves nothing behind: the next show builds again", function()
+    With(nil, function(rig)
+        local library = rig.register("library")
+        local builds = 0
+        function library.Build(parent)
+            builds = builds + 1; library.parent = parent
+            if builds == 1 then error("boom") end
+        end
+        rig.build()
+        local ok = pcall(rig.paint, nil)
+        assertEqual(ok, false, "the failure is not swallowed")
+        rig.paint(nil)
+        assertEqual(builds, 2, "built again")
+        assertEqual(library.shows, 1)
+    end)
+end)
+
+test("the view rows report passes on the largest any source shows, and a hidden source reports 0", function()
+    With(nil, function(rig)
+        local R = rig.Page.ReportViewRows
+        assertEqual(R("sidebar", 12), 12)
+        assertEqual(R("list", 9), 12, "the open list does not lower the sidebar's")
+        assertEqual(R("list", 16), 16)
+        assertEqual(R("list", 0), 12)
+        assertEqual(rig.viewRows[#rig.viewRows], 12)
+        assertEqual(R("sidebar", 0), 0)
+        assertEqual(rig.viewRows[#rig.viewRows], 0, "0 lets the library use its default")
+    end)
+end)
+
+test("a page may give its own empty text", function()
+    With(nil, function(rig)
+        local list = rig.register("list")
+        list.EmptyText = function(address) return "none for " .. tostring(address.item) end
+        rig.current = { kind = "list", item = 7 }
+        rig.view = { rows = {}, loading = false, failed = false }
+        rig.build(); rig.paint(nil)
+        assertEqual(rig.stateText.text, "none for 7")
+        list.EmptyText = function() return nil end
+        rig.paint(nil)
+        assertEqual(rig.stateText.text, "FULLPLAYER_PAGE_EMPTY_LIST", "no text of its own: the generic one")
     end)
 end)
 

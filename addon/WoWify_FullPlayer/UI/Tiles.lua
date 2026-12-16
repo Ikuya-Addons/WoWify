@@ -24,7 +24,7 @@ local Tiles = {}
 ns.Tiles = Tiles
 
 local TILE_PAD = 8 -- tile edge to its content
-local COVER_MAX = 168 -- the largest cover; tiles are 150 to 200 wide
+local COVER_MAX = 168 -- the largest cover; tiles are about 135 to 200 wide
 local TEXT_GAP = 6 -- cover to name
 local LINE_GAP = 2 -- name to sub
 local NAME_HEIGHT = 18
@@ -88,13 +88,16 @@ local function ElementData(button)
 end
 
 -- Tiles.New(opts) -> instance. opts.colours() -> the page's colour table, opts.iconTint() ->
--- the theme's icon tint or nil, opts.onClick(tileData, button) called for a click on a tile.
+-- the theme's icon tint or nil, opts.onClick(tileData, button) called for a click on a tile,
+-- opts.pad: the page's edge to its list, one side, in units (for a list not laid out yet).
 function Tiles.New(opts)
     return setmetatable({
         colours = opts.colours,
         iconTint = opts.iconTint,
         onClick = opts.onClick,
+        pad = opts.pad or 0,
         columns = 3,
+        active = false,
     }, Instance)
 end
 
@@ -102,14 +105,38 @@ end
 function Instance:Attach(list)
     self:Stop()
     self.list = list
+    self.width = nil
+    -- The lit tile is a sibling of the list's scroll box: the list's frame clips it, so a strip
+    -- scrolled partly out of view does not light outside the list.
+    if list.SetClipsChildren then list:SetClipsChildren(true) end
     -- Under the rows, over the panel: the lit tile shows through the transparent rows.
     self.hover = CreateFrame("Frame", nil, list)
     self.hover:SetFrameLevel(list:GetFrameLevel())
     self.hover:Hide()
 end
 
-function Instance:SetColumns(columns)
+-- Whether the page is on show: no ticker starts while it is not.
+function Instance:SetActive(active)
+    self.active = active and true or false
+    if not self.active then self:Stop() end
+end
+
+-- The width of the list's scroll area for `layout`: measured, or worked out from the layout
+-- (the page minus the panel's gap, the page's two edges and the list's scroll bar gutter)
+-- while the list has no size yet.
+function Instance:Measure(layout)
+    local box = self.list and self.list.ScrollBox
+    local width = box and box:GetWidth()
+    if type(width) == "number" and width > 0 then return width end
+    local gutter = Api().Panes.List.SCROLLBAR_GUTTER or 0
+    return layout.tile * layout.columns - ns.Window.GAP - 2 * self.pad - gutter
+end
+
+-- The columns and the width the strips are drawn and hit-tested at. Called at every show and
+-- every settled layout: drawing and hit test read the same two numbers.
+function Instance:SetGeometry(columns, width)
     self.columns = columns
+    self.width = width
 end
 
 function Instance:Theme(colours)
@@ -127,11 +154,11 @@ function Instance:Stop()
     if GameTooltip and hover and GameTooltip:GetOwner() == hover then GameTooltip:Hide() end
 end
 
-function Instance:RowWidth(button)
-    local width = button:GetWidth()
+function Instance:RowWidth()
+    -- Not the button's own width: a pooled button can still be as wide as another list's row.
+    local width = self.width
     if type(width) ~= "number" or width <= 0 then
-        local owner = button.ownerList
-        width = owner and owner.ScrollBox and owner.ScrollBox:GetWidth()
+        width = self.list and self.list.ScrollBox and self.list.ScrollBox:GetWidth()
     end
     if type(width) ~= "number" or width <= 0 then
         local layout = ns.Window.GetLayout()
@@ -229,7 +256,7 @@ function Instance:Column(button)
         return nil
     end
     local x = cursor()
-    return Tiles.TileColumn(x / scale - left, self:RowWidth(button), self.columns, #data.tiles), data
+    return Tiles.TileColumn(x / scale - left, self:RowWidth(), self.columns, #data.tiles), data
 end
 
 function Instance:ShowTooltip(button, column)
@@ -238,7 +265,7 @@ function Instance:ShowTooltip(button, column)
     local data = ElementData(button)
     local item = data and data.tiles[column]
     if not (tile and item) then return end
-    local box = self:RowWidth(button) / self.columns - 2 * TILE_PAD
+    local box = self:RowWidth() / self.columns - 2 * TILE_PAD
     local text = Api().Browser.CutTooltip({ layout = "two", top = item.name or "", bottom = item.sub or "" },
         StringWidth(tile.name), StringWidth(tile.sub), box)
     if text then
@@ -248,9 +275,17 @@ function Instance:ShowTooltip(button, column)
     end
 end
 
+local function PointerOver(frame)
+    local probe = frame.IsMouseOver
+    if type(probe) ~= "function" then return true end
+    local ok, over = pcall(probe, frame)
+    return not ok or over == true
+end
+
 function Instance:Follow()
     local button, hover = self.hoverButton, self.hover
-    if not (button and button.ownerList == self.list and button:IsShown()) then
+    -- A row rebound in place sends no leave: the pointer is checked on every tick.
+    if not (button and button.ownerList == self.list and button:IsShown() and PointerOver(button)) then
         self:Stop()
         return
     end
@@ -262,7 +297,7 @@ function Instance:Follow()
         hover:Hide()
         return
     end
-    local width = self:RowWidth(button) / self.columns
+    local width = self:RowWidth() / self.columns
     hover:ClearAllPoints()
     hover:SetPoint("TOPLEFT", button, "TOPLEFT", (column - 1) * width + HOVER_INSET, -HOVER_INSET)
     hover:SetSize(width - 2 * HOVER_INSET, Tiles.ROW_HEIGHT - 2 * HOVER_INSET)
@@ -271,11 +306,11 @@ function Instance:Follow()
 end
 
 function Instance:OnEnter(button)
-    if button.ownerList ~= self.list then return end
+    if not self.active or button.ownerList ~= self.list then return end
     self:Stop()
     self.hoverButton = button
     self:Follow()
-    if self.hoverButton then
+    if self.hoverButton and C_Timer and C_Timer.NewTicker then
         self.ticker = C_Timer.NewTicker(HOVER_TICK_SECONDS, function() self:Follow() end)
     end
 end
@@ -308,7 +343,7 @@ function Instance:Render(button, data)
         button:HookScript("OnLeave", function(row) self:OnLeave(row) end)
     end
     local columns = self.columns
-    local width = self:RowWidth(button) / columns
+    local width = self:RowWidth() / columns
     local side = Tiles.CoverSide(width)
     local textWidth = width - 2 * TILE_PAD
     for i = 1, #data.tiles do

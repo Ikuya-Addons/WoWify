@@ -61,9 +61,11 @@ end
 
 local function Rig(opts)
     opts = opts or {}
-    local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip") }
+    local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip"),
+        GetTime = rawget(_G, "GetTime") }
     local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked,
-        libraryCalls = 0, searchPlays = {}, searchVisible = {} }
+        libraryCalls = 0, searchPlays = {}, searchVisible = {}, now = 100 }
+    rawset(_G, "GetTime", function() return rig.now end)
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rawset(_G, "GameTooltip", {
         SetOwner = function(_, owner) rig.tipOwner = owner end,
@@ -87,13 +89,17 @@ local function Rig(opts)
             end,
         },
         pages = { Header = function() return rig.header end },
-        Page = { Register = function(kind, page) rig.registered[kind] = page end },
+        Page = {
+            Register = function(kind, page) rig.registered[kind] = page end,
+            ReportViewRows = function(source, n) rig.viewRows[#rig.viewRows + 1] = n; rig.viewSource = source end,
+        },
         Window = { Go = function() end },
         api = {
             L = setmetatable({}, { __index = function(_, k) return k end }),
             State = { Get = function() return rig.state end },
             Themes = { Current = function() return {} end },
-            Widgets = { SetHairline = function() end },
+            Widgets = { SetHairline = function() end,
+                PaintGradient = opts.publishedGradient and function() rig.gradientPainted = true end or nil },
             Player = { FormatTime = function(s) return ("%d:%02d"):format(s / 60, s % 60) end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
@@ -115,10 +121,6 @@ local function Rig(opts)
                         rig.libraryCalls = rig.libraryCalls + 1
                         rig.lastVisible[#rig.lastVisible + 1] = n
                     end,
-                    SetViewRows = function(n)
-                        rig.libraryCalls = rig.libraryCalls + 1
-                        rig.viewRows[#rig.viewRows + 1] = n
-                    end,
                 },
                 Search = {
                     View = function() return rig.searchView end,
@@ -138,6 +140,7 @@ local function Rig(opts)
                     return n
                 end,
                 Create = function(parent, o)
+                    if rig.failCreate then error("no list") end
                     local f = NewFrame("Frame", parent)
                     f.opts = o
                     f.ScrollBox = NewFrame("Frame", f)
@@ -174,6 +177,7 @@ local function Rig(opts)
     function rig.restore()
         rawset(_G, "CreateFrame", saved.CreateFrame)
         rawset(_G, "GameTooltip", saved.GameTooltip)
+        rawset(_G, "GetTime", saved.GetTime)
     end
     return rig
 end
@@ -277,6 +281,7 @@ end)
 test("the play button plays the list from the top", function()
     With(nil, function(rig)
         rig.build(); rig.paint(nil)
+        rig.now = rig.now + 1
         local play = rig.parent.children[2]
         play.scripts.OnClick(play)
         assertEqual(#rig.plays, 1)
@@ -290,6 +295,7 @@ end)
 test("the play button is greyed and inert with a reason while this player follows a host", function()
     With({ blocked = { host = "x" } }, function(rig)
         rig.build(); rig.paint(nil)
+        rig.now = rig.now + 1
         local play = rig.parent.children[2]
         assertEqual(play.roundColour.r, 3, "the raised grey, not the accent")
         play.scripts.OnClick(play)
@@ -451,6 +457,7 @@ test("a search list reads the Search model and never calls a Library function", 
         local view = rig.page.View(rig.state, rig.address)
         assertEqual(view, rig.searchView)
         rig.build()
+        rig.now = rig.now + 1
         rig.page.Paint(nil, rig.state, rig.address, "rows", view)
         local o = rig.list.opts
         local data = o.getData()
@@ -524,5 +531,89 @@ test("going from a library list to a search list and back switches the source", 
         rig.address = { kind = "list", item = 3 }
         rig.page.Show(rig.address, { columns = 3 })
         assertEqual(rig.list.opts.getViewKey(), libraryKey)
+    end)
+end)
+
+-- ---- hidden, blocked, double click ---------------------------------------------------
+
+test("a hidden page does nothing for a theme, a layout or a visible-row report", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        rig.page.Hide()
+        local refreshes, visible, viewRows = rig.refreshes, #rig.lastVisible, #rig.viewRows
+        rig.page.Theme({ name = "other", headerBg = { from = { r = 1 }, to = { r = 2 } } })
+        rig.page.Layout({ columns = 5 })
+        rig.list.opts.onLastVisible(3, rig.list.opts.getData())
+        assertEqual(rig.refreshes, refreshes, "no list refresh")
+        assertEqual(#rig.lastVisible, visible, "no visible-row report")
+        assertEqual(#rig.viewRows, viewRows)
+        rig.page.Show(rig.address, { columns = 3 })
+        rig.paint(nil)
+        assertEqual(rig.refreshes, refreshes + 1, "painted when shown again")
+    end)
+end)
+
+test("hiding the page reports no view rows, so the sidebar's count stands", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        rig.page.Hide()
+        assertEqual(rig.viewRows[#rig.viewRows], 0)
+        assertEqual(rig.viewSource, "list")
+    end)
+end)
+
+test("the play button follows the Listen Along role on a full repaint, tooltip included", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local play = rig.parent.children[2]
+        play.scripts.OnEnter(play)
+        assertEqual(play.roundColour.r, 6)
+        assertEqual(rig.tips[#rig.tips], "WOWIFY_PANE_PLAYLISTS_PLAY_TIP")
+        rig.blocked = { host = "x" } -- the role changed; the shell repaints everything
+        rig.paint(nil)
+        assertEqual(play.roundColour.r, 3, "greyed without a hover or a click")
+        assertEqual(rig.tips[#rig.tips], "locked by host", "the open tooltip says why")
+        rig.blocked = nil
+        rig.paint(nil)
+        assertEqual(play.roundColour.r, 6)
+        assertEqual(rig.tips[#rig.tips], "WOWIFY_PANE_PLAYLISTS_PLAY_TIP")
+    end)
+end)
+
+test("a click on the play button right after the page was shown is the second click of a double click", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local play = rig.parent.children[2]
+        rig.now = rig.now + 0.2
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 0, "ignored")
+        rig.now = rig.now + 0.2
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 1)
+        rig.page.Show({ kind = "list", item = 4 }, { columns = 3 })
+        rig.now = rig.now + 0.1
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 1, "also after a new list was shown in the page")
+    end)
+end)
+
+test("a theme painted gradient goes through the published painter when there is one", function()
+    With({ publishedGradient = true }, function(rig)
+        rig.build()
+        assertEqual(rig.gradientPainted, true)
+    end)
+end)
+
+test("a failed build leaves the page unbuilt: handlers do nothing", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        rig.failCreate = true
+        assertEqual(pcall(rig.page.Build, NewFrame("Frame")), false)
+        local refreshes = rig.refreshes
+        rig.page.Theme({ name = "t" })
+        rig.page.Show(rig.address, { columns = 3 })
+        rig.paint(nil)
+        rig.page.Hide()
+        assertEqual(rig.refreshes, refreshes)
     end)
 end)

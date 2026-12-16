@@ -42,12 +42,15 @@ local function NewFrame(kind, parent)
     function f:CreateTexture() return NewFrame("Texture", self) end
     function f:CreateFontString() return NewFrame("FontString", self) end
     function f:GetFrameLevel() return 3 end
+    function f:IsMouseOver() return self.over ~= false end
+    function f:SetClipsChildren(v) self.clips = v end
     function f:SetTexture(t) self.texture = t end
     function f:SetTexCoord(...) self.coords = { ... } end
     function f:SetColorTexture() end
     function f:SetTextColor() end
     setmetatable(f, { __index = function(_, key)
-        if key == "ownerList" or key == "width" or key == "height" or key == "FGHooked" or key == "FGTiles"
+        if key == "ownerList" or key == "over" or key == "clips" or key == "width" or key == "height"
+            or key == "FGHooked" or key == "FGTiles"
             or key == "FGStatus" or key == "tooltipText" or key == "fontEpoch"
             or key == "GetUnboundedStringWidth" then return nil end
         return function(obj) return obj end
@@ -61,8 +64,9 @@ local function Rig(opts)
         GetCursorPosition = rawget(_G, "GetCursorPosition") }
     local rig = { gos = {}, reports = {}, pokes = 0, registered = {}, tickers = 0, cursor = 0 }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
-    rawset(_G, "C_Timer", { NewTicker = function()
+    rawset(_G, "C_Timer", { NewTicker = function(_, fn)
         rig.tickers = rig.tickers + 1
+        rig.tickFn = fn
         return { Cancel = function() rig.tickers = rig.tickers - 1 end }
     end })
     rawset(_G, "GetCursorPosition", function() return rig.cursor, 0 end)
@@ -101,7 +105,8 @@ local function Rig(opts)
                 Session = { Poke = function() rig.pokes = rig.pokes + 1 end },
                 Library = { IndexView = function() return rig.index end },
             },
-            Panes = { List = { Create = function(parent, o)
+            Panes = { List = { SCROLLBAR_GUTTER = 18, Create = function(parent, o)
+                if rig.failCreate then error("no list") end
                 local f = NewFrame("Frame", parent)
                 f.opts = o
                 f.ScrollBox = NewFrame("Frame", f)
@@ -312,15 +317,131 @@ test("the pointer over a strip runs one ticker, released when it leaves or the p
     end)
 end)
 
-test("a layout with another column count makes the strips again; the same count does nothing", function()
+test("a layout with another column count makes the strips again", function()
     With(nil, function(rig)
         rig.build(); rig.paint(nil)
-        local before = rig.refreshes
-        rig.page.Layout({ columns = 3 })
-        assertEqual(rig.refreshes, before)
-        rig.page.Layout({ columns = 5 })
+        rig.page.Layout({ columns = 5, tile = 120 })
         assertEqual(#rig.list.opts.getData(), 2)
         assertEqual(#rig.list.opts.getData()[1].tiles, 5)
+    end)
+end)
+
+test("a layout with the same columns and a new width draws tiles at that width, in step with the hit test", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local strips = o.getData()
+        local button = rig.button(strips[1])
+        o.renderRow(button, strips[1], 1)
+        assertEqual(button.FGTiles[1].name.width, 600 / 3 - 16, "drawn at the first width")
+        local before = rig.refreshes
+        rig.list.ScrollBox.width = 900
+        rig.page.Layout({ columns = 3, tile = 300 })
+        assertEqual(rig.refreshes, before + 1, "the visible strips are bound again")
+        o.renderRow(button, strips[1], 1)
+        assertEqual(button.FGTiles[1].name.width, 900 / 3 - 16, "drawn at the new width")
+        rig.cursor = 250 -- inside the first tile at 300 wide, inside the second at 200
+        o.onClick(strips[1], 1, button)
+        assertEqual(rig.gos[#rig.gos].item, 0, "the hit test uses the same width")
+    end)
+end)
+
+test("a recycled button's own width does not decide the tile width: the list's does", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local strips = o.getData()
+        local button = rig.button(strips[1])
+        button.width = 250 -- left over from a sidebar row
+        o.renderRow(button, strips[1], 1)
+        assertEqual(button.FGTiles[1].name.width, 600 / 3 - 16)
+    end)
+end)
+
+test("a hidden page does nothing for a theme, a layout or a visible-row report; showing it catches up", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        rig.page.Hide()
+        local refreshes, reports = rig.refreshes, #rig.reports
+        rig.page.Theme({ name = "other" })
+        rig.page.Layout({ columns = 5, tile = 120 })
+        rig.list.opts.onLastVisible(2, rig.list.opts.getData())
+        assertEqual(rig.refreshes, refreshes, "no list refresh")
+        assertEqual(#rig.reports, reports, "no report")
+        assertEqual(#rig.list.opts.getData()[1].tiles, 3, "the model is left as it was")
+        rig.page.Show({ kind = "library" }, { columns = 5, tile = 120 })
+        rig.paint(nil)
+        assertEqual(#rig.list.opts.getData()[1].tiles, 5, "the layout of the show")
+        assertEqual(rig.refreshes, refreshes + 1)
+    end)
+end)
+
+test("the pointer leaving while the strip is rebound stops the ticker", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local strips = rig.list.opts.getData()
+        local button = rig.button(strips[1])
+        rig.list.opts.renderRow(button, strips[1], 1)
+        rig.cursor = 100
+        button.hooks.OnEnter(button)
+        assertEqual(rig.tickers, 1)
+        button.over = false -- the pointer left; the row was rebound in place and no leave came
+        rig.tickFn()
+        assertEqual(rig.tickers, 0)
+    end)
+end)
+
+test("no ticker starts while the page is hidden", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local strips = rig.list.opts.getData()
+        local button = rig.button(strips[1])
+        rig.list.opts.renderRow(button, strips[1], 1)
+        rig.page.Hide()
+        button.hooks.OnEnter(button)
+        assertEqual(rig.tickers, 0)
+    end)
+end)
+
+test("the lit tile is clipped to the list", function()
+    With(nil, function(rig)
+        rig.build()
+        assertEqual(rig.list.clips, true)
+    end)
+end)
+
+test("a library not announced yet is loading, not empty", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.index = { rows = {}, total = 0, loading = false, failed = false }
+        local view = rig.page.View({ libraryRev = 0 })
+        assertEqual(view.loading, true)
+        assertEqual(#view.rows, 0)
+        rig.state.libraryRev = 1
+        assertEqual(rig.page.View({ libraryRev = 1 }), rig.index, "announced: what the model says")
+        assertEqual(rig.page.View({}).loading, true, "no revision at all")
+    end)
+end)
+
+test("a failed build leaves the page unbuilt: handlers do nothing", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.failCreate = true
+        local ok = pcall(rig.page.Build, NewFrame("Frame"))
+        assertEqual(ok, false)
+        local refreshes = rig.refreshes
+        rig.page.Theme({ name = "t" })
+        rig.page.Show({ kind = "library" }, rig.layout)
+        rig.page.Layout(rig.layout)
+        rig.paint(nil)
+        rig.page.Hide()
+        assertEqual(rig.refreshes, refreshes, "nothing painted")
+    end)
+end)
+
+test("the page names no host key of its own", function()
+    With(nil, function(rig)
+        assertEqual(rig.page.Keys, nil)
     end)
 end)
 

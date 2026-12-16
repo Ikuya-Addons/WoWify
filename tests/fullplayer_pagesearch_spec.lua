@@ -42,7 +42,8 @@ local function NewFrame(kind, parent)
     function f:SetTexCoord() end
     function f:SetColorTexture() end
     function f:SetTextColor() calls = calls + 1 end
-    function f:IsMouseOver() return self.over == true end
+    function f:IsMouseOver() return self.over ~= false end
+    function f:SetClipsChildren() end
     setmetatable(f, { __index = function(_, key)
         if key == "ownerList" or key == "width" or key == "height" or key == "over" or key == "heading"
             or key == "GetUnboundedStringWidth" or key == "GetView" or key:sub(1, 2) == "FG"
@@ -107,7 +108,8 @@ local function Rig(opts)
             L = { WOWIFY_SEARCH_FAILED = "Search failed", WOWIFY_SEARCH_SONGS = "Songs",
                 WOWIFY_SEARCH_TOP_SONGS = "Top songs", WOWIFY_SEARCH_ARTISTS = "Artists",
                 WOWIFY_SEARCH_RELATED_ARTISTS = "Related", WOWIFY_SEARCH_ALBUMS = "Albums",
-                WOWIFY_SEARCH_PLAYLISTS = "Playlists", WOWIFY_SEARCH_SEND_FAILED = "Could not send" },
+                WOWIFY_SEARCH_PLAYLISTS = "Playlists", WOWIFY_SEARCH_SEND_FAILED = "Could not send",
+                WOWIFY_SEARCH_NONE = "Nothing found for %s" },
             Player = { FormatTime = function(n) return tostring(n) end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
@@ -129,13 +131,10 @@ local function Rig(opts)
                     SetLastVisible = function(n) rig.visible[#rig.visible + 1] = n end,
                 },
             },
-            Panes = { List = { Create = function(parent, o)
+            Panes = { List = { SCROLLBAR_GUTTER = 18, Create = function(parent, o)
                 local f = NewFrame("Frame", parent)
                 f.opts = o
                 f.ScrollBox = NewFrame("Frame", f)
-                function f.ScrollBox.GetView()
-                    return { SetElementExtentCalculator = function(_, fn) rig.calculator = fn end }
-                end
                 function f:Refresh() rig.refreshes = rig.refreshes + 1 end
                 rig.list = f
                 return f
@@ -264,12 +263,22 @@ test("an artist page words its headings for an artist's page", function()
     end)
 end)
 
-test("the heights calculator is given to the list's own view", function()
+test("the list is told each row's height from the row's data", function()
     With(nil, function(rig)
         rig.build()
-        assertEqual(type(rig.calculator), "function")
-        assertEqual(rig.calculator(1, { data = { type = "song" } }), 52)
-        assertEqual(rig.calculator(2, { data = { type = "tiles" } }), rig.ns.Tiles.ROW_HEIGHT)
+        local o = rig.list.opts
+        assertEqual(o.rowHeight, rig.ns.Tiles.ROW_HEIGHT, "the fixed height is a strip's")
+        assertEqual(o.rowHeightFor({ type = "song" }), 52)
+        assertEqual(o.rowHeightFor({ type = "tiles" }), rig.ns.Tiles.ROW_HEIGHT)
+        assertEqual(o.rowHeightFor({ type = "header" }), 44)
+    end)
+end)
+
+test("an empty result says nothing was found for the query, pipes doubled", function()
+    With(nil, function(rig)
+        assertEqual(rig.page.EmptyText({ kind = "search", query = "ab|c" }), "Nothing found for ab||c")
+        assertEqual(rig.page.EmptyText({ kind = "artist", query = "q", name = "Na|me" }), "Nothing found for Na||me")
+        assertEqual(rig.page.EmptyText(nil), "Nothing found for ")
     end)
 end)
 
@@ -481,12 +490,45 @@ end)
 test("a layout with another column count makes the strips again", function()
     With(nil, function(rig)
         rig.build(); rig.paint(nil)
-        local before = rig.refreshes
-        rig.page.Layout({ columns = 3 })
-        assertEqual(rig.refreshes, before)
-        rig.page.Layout({ columns = 5 })
-        assertEqual(rig.refreshes > before, true)
+        rig.page.Layout({ columns = 5, tile = 120 })
         assertEqual(#rig.list.opts.getData()[7].tiles, 1)
+    end)
+end)
+
+test("a layout with the same columns and a new width draws the strips again at the new width", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local button = rig.button(data[5])
+        o.renderRow(button, data[5], 5)
+        assertEqual(button.FGTiles[1].name.width, 600 / 3 - 16)
+        local before = rig.refreshes
+        rig.list.ScrollBox.width = 900
+        rig.page.Layout({ columns = 3, tile = 300 })
+        assertEqual(rig.refreshes, before + 1, "the visible rows are bound again")
+        o.renderRow(button, data[5], 5)
+        assertEqual(button.FGTiles[1].name.width, 900 / 3 - 16)
+        rig.cursor = 250
+        o.onClick(data[5], 5, button)
+        assertEqual(rig.gos[#rig.gos].name, "Artist A", "the hit test uses the same width: tile 1")
+    end)
+end)
+
+test("a hidden page does nothing for a theme, a layout or a visible-row report; showing it catches up", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        rig.page.Hide()
+        local refreshes, visible = rig.refreshes, #rig.visible
+        rig.page.Theme({ name = "other" })
+        rig.page.Layout({ columns = 5, tile = 120 })
+        rig.list.opts.onLastVisible(3, rig.list.opts.getData())
+        assertEqual(rig.refreshes, refreshes)
+        assertEqual(#rig.visible, visible)
+        rig.page.Show(rig.current, { columns = 5, tile = 120 })
+        rig.paint(nil)
+        assertEqual(rig.refreshes, refreshes + 1)
+        assertEqual(#rig.list.opts.getData()[7].tiles, 1, "the layout of the show")
     end)
 end)
 

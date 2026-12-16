@@ -6,10 +6,9 @@ local _, ns = ...
 -- addon's virtual list (ns.api.Panes.List) fed by ns.Rows.Results: section headings, songs
 -- as rows and every other kind as strips of cover tiles (UI/Tiles.lua).
 --
--- Rows have three heights (a heading, a song, a strip of tiles). The list the main addon
--- publishes sets one height for all rows, so the page gives the list's own view a height
--- calculator after creating it; where the view has none, every row takes the height of a
--- strip (see SetupHeights).
+-- Rows have three heights (a heading, a song, a strip of tiles): the page gives the list a
+-- rowHeightFor. On a client whose list view has no per-element height calculator, every
+-- row takes the fixed height, a strip's.
 --
 -- A row's widgets are regions of the list's pooled row button, never child frames: the pool
 -- is shared with the sidebar. A song plays on a double click (HookScript, so it never
@@ -22,8 +21,7 @@ local _, ns = ...
 -- Widget calls (checked against the calls the main addon already makes for the same
 -- purpose; not run in game): Button:HookScript, the OnDoubleClick script of a Button
 -- (wiki: "Fires when double-clicking a Button"; UNVERIFIED for this client),
--- ScrollBox:GetView and the view's SetElementExtentCalculator (UNVERIFIED for this
--- client: guarded with pcall), C_Timer.After, Frame:IsMouseOver (guarded).
+-- C_Timer.After, Frame:IsMouseOver (guarded).
 
 local PageSearch = {}
 ns.PageSearch = PageSearch
@@ -108,6 +106,7 @@ local function Api() return ns.api end
 local title, noticeText, list
 local colours, iconTint
 local built = false
+local shown = false -- on show: a hidden page paints and reports nothing
 local columns = 3
 local fontEpoch = 0 -- changes with the theme: rows set their fonts again
 local model = EMPTY -- the display rows
@@ -145,10 +144,12 @@ end
 local tiles = ns.Tiles.New({
     colours = Colours,
     iconTint = function() return iconTint end,
+    pad = PAD,
     onClick = function(tile)
         local address = PageSearch.TileAddress(tile, current, Api().Link.Protocol)
         ns.Window.Go(address)
-        Api().Link.Session.Poke() -- ask for the songs now, not on the link's next tick
+        local session = Api().Link.Session
+        if session and session.Poke then session.Poke() end -- ask for the songs now, not on the link's next tick
     end,
 })
 
@@ -226,6 +227,7 @@ local function EnsureFields(button)
     button:HookScript("OnEnter", OnRowEnter)
     button:HookScript("OnLeave", OnRowLeave)
     -- A hook, not SetScript: the list page sets its own on the same pooled buttons.
+    -- UNVERIFIED: the OnDoubleClick script of a Button on this client (wiki: fires on a double click).
     button:HookScript("OnDoubleClick", OnRowDoubleClick)
 end
 
@@ -344,7 +346,7 @@ local function IsClickable(data)
 end
 
 local function OnLastVisible(position, data)
-    if lastStatus ~= "rows" then return end
+    if not shown or lastStatus ~= "rows" then return end
     Api().Link.Search.SetLastVisible(PageSearch.LoadedUpTo(data, position))
 end
 
@@ -354,18 +356,8 @@ local function GetViewKey()
     return tostring(current.kind) .. "\1" .. tostring(current.query) .. "\1" .. tostring(current.item)
 end
 
--- Gives the list's own view a height per row type. UNVERIFIED: ScrollBox:GetView and
--- SetElementExtentCalculator (Blizzard's ScrollBoxListLinearViewMixin); without them the
--- list keeps the one height it was made with, which is the height of a strip.
-local function SetupHeights()
-    local box = list.ScrollBox
-    local getView = box and box.GetView
-    if type(getView) ~= "function" then return end
-    local ok, view = pcall(getView, box)
-    if not (ok and type(view) == "table" and type(view.SetElementExtentCalculator) == "function") then return end
-    pcall(view.SetElementExtentCalculator, view, function(_, elementData)
-        return PageSearch.RowHeight(elementData and elementData.data, ns.Tiles.ROW_HEIGHT)
-    end)
+local function RowHeightFor(data)
+    return PageSearch.RowHeight(data, ns.Tiles.ROW_HEIGHT)
 end
 
 -- ============================================================================
@@ -373,6 +365,13 @@ end
 -- ============================================================================
 
 local Search = { Keys = { "search", "searchNotice" } }
+
+-- What an empty result says: nothing was found for the query (or the artist), in the main
+-- addon's words. What the user typed is raw text: pipes are doubled so the client prints them.
+function Search.EmptyText(address)
+    local what = address and (address.kind == "artist" and address.name or address.query) or ""
+    return Api().L.WOWIFY_SEARCH_NONE:format((tostring(what):gsub("|", "||")))
+end
 
 function Search.Body() return TITLE_HEIGHT end
 
@@ -385,12 +384,12 @@ function Search.View(state, address)
 end
 
 function Search.Build(parent)
-    tiles:Stop()
+    built, shown = false, false
+    tiles:SetActive(false)
     model, shownStatus, shownRows, shownTitle, preloaded = EMPTY, nil, nil, nil, nil
     colours, iconTint = nil, nil
     fontEpoch = fontEpoch + 1
     columns = ns.Window.GetLayout().columns
-    tiles:SetColumns(columns)
 
     title = parent:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(title, "display")
@@ -410,6 +409,7 @@ function Search.Build(parent)
 
     list = Api().Panes.List.Create(parent, {
         rowHeight = ns.Tiles.ROW_HEIGHT,
+        rowHeightFor = RowHeightFor,
         getData = GetData,
         getEmptyText = GetEmptyText,
         emptyText = "",
@@ -421,8 +421,8 @@ function Search.Build(parent)
     })
     list:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -TITLE_HEIGHT)
     list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, PAD)
-    SetupHeights()
     tiles:Attach(list)
+    tiles:SetGeometry(columns, tiles:Measure(ns.Window.GetLayout()))
     built = true
 end
 
@@ -437,11 +437,19 @@ function Search.Theme(theme)
     SetColour(title, colours.text)
     SetColour(noticeText, colours.muted)
     tiles:Theme(colours)
-    list:Refresh(true)
+    -- A hidden page is painted when it is shown, not now: a refresh reports visible rows.
+    if shown then list:Refresh(true) end
+end
+
+local function SetLayout(layout)
+    columns = layout.columns
+    tiles:SetGeometry(columns, tiles:Measure(layout))
 end
 
 function Search.Show(address, layout)
     if not built then return end
+    shown = true
+    tiles:SetActive(true)
     tiles:Stop()
     ClearNotice()
     seenNotice = Api().State.Get().searchNotice or 0
@@ -450,23 +458,21 @@ function Search.Show(address, layout)
     current.item = address and address.item
     current.name = address and address.name
     shownStatus, shownTitle = nil, nil -- the first paint after this builds the rows again
-    if layout then
-        columns = layout.columns
-        tiles:SetColumns(columns)
-    end
+    if layout then SetLayout(layout) end
 end
 
 function Search.Hide()
-    tiles:Stop()
+    shown = false
+    tiles:SetActive(false)
     ClearNotice()
 end
 
+-- A resize ended: the strips are made and drawn again at the new columns and width, also when
+-- only the width changed (the tiles are as wide as the list is).
 function Search.Layout(layout)
-    if not built or layout.columns == columns then return end
-    columns = layout.columns
-    tiles:SetColumns(columns)
+    if not (built and shown) then return end
+    SetLayout(layout)
     tiles:Stop()
-    -- The strips hold `columns` tiles: they are made again now.
     shownStatus = nil
     if lastStatus then Search.Paint(nil, nil, nil, lastStatus, lastSource) end
 end
