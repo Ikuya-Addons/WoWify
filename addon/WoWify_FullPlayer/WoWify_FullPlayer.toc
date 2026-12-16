@@ -31,5 +31,6 @@ UI\Pages\Search.lua
 UI\RightPanel.lua
 UI\Panel\Now.lua
 UI\Panel\Queue.lua
+UI\Panel\Lyrics.lua
 UI\BottomBar.lua
 Core.lua
