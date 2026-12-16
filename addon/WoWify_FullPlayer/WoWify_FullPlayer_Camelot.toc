@@ -13,6 +13,7 @@ Locales\enUS.lua
 Logic\Nav.lua
 Logic\PageCache.lua
 Logic\Layout.lua
+Logic\Panel.lua
 Logic\Transition.lua
 Logic\Rows.lua
 Logic\Pages.lua
