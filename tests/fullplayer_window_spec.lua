@@ -688,6 +688,16 @@ T("hiding the whole UI during the opening does not leave it half way", function(
     assertEqual(rig.impl.IsOpen(), false, "closes afterwards")
 end)
 
+T("a display or scale change re-zones the layout callbacks", function()
+    local rig = Loaded()
+    local seen = 0
+    rig.ns.Window.OnLayout(function() seen = seen + 1 end)
+    rig.impl.Open(true)
+    local before = seen
+    rig.Frame().scripts.OnEvent(rig.Frame(), "UI_SCALE_CHANGED")
+    assertEqual(seen, before + 1, "layout callbacks ran again")
+end)
+
 T("the resize maximum is never below the minimum", function()
     local rig = Loaded({ screenW = 500, screenH = 300 })
     rig.impl.Open(true)

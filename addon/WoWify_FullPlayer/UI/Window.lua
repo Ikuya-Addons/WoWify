@@ -470,7 +470,8 @@ end
 
 local function OnEvent(_, event)
     if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
-        RestorePlace(false)
+        -- Always: a changed size must re-zone the bars even when no breakpoint is crossed.
+        RestorePlace(true)
         RefreshHairlines()
     end
 end
