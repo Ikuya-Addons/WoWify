@@ -70,10 +70,15 @@ local function Rig(opts)
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer"),
         GetCursorPosition = rawget(_G, "GetCursorPosition") }
     local rig = { gos = {}, plays = {}, visible = {}, preloads = 0, pokes = 0, registered = {}, timers = {},
-        cursor = 0, refreshes = 0 }
+        cursor = 0, refreshes = 0, tickers = {}, creates = 0 }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rawset(_G, "C_Timer", {
-        NewTicker = function() return { Cancel = function() end } end,
+        NewTicker = function()
+            local ticker = { cancelled = false }
+            function ticker:Cancel() self.cancelled = true end
+            rig.tickers[#rig.tickers + 1] = ticker
+            return ticker
+        end,
         After = function(_, fn) rig.timers[#rig.timers + 1] = fn end,
     })
     rawset(_G, "GetCursorPosition", function() return rig.cursor, 0 end)
@@ -81,7 +86,8 @@ local function Rig(opts)
     rig.view = { mode = "results", rows = Results(), total = 7, loading = false, failed = false,
         query = "abba", depth = 0, name = nil }
     rig.layout = { columns = opts.columns or 3, tile = 190 }
-    rig.current = { kind = opts.kind or "search", query = "abba", item = opts.item, name = opts.name }
+    rig.current = { kind = opts.kind or "search", query = "abba", item = opts.item, name = opts.name,
+        fromArtist = opts.fromArtist, fromArtistItem = opts.fromArtistItem }
     local ns = {
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Skin = {
@@ -109,7 +115,7 @@ local function Rig(opts)
                 WOWIFY_SEARCH_TOP_SONGS = "Top songs", WOWIFY_SEARCH_ARTISTS = "Artists",
                 WOWIFY_SEARCH_RELATED_ARTISTS = "Related", WOWIFY_SEARCH_ALBUMS = "Albums",
                 WOWIFY_SEARCH_PLAYLISTS = "Playlists", WOWIFY_SEARCH_SEND_FAILED = "Could not send",
-                WOWIFY_SEARCH_NONE = "Nothing found for %s" },
+                WOWIFY_SEARCH_NONE = "Nothing found for %s", WOWIFY_SEARCH_ARTIST = "Artist" },
             Player = { FormatTime = function(n) return tostring(n) end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
@@ -133,6 +139,7 @@ local function Rig(opts)
             },
             Panes = { List = { SCROLLBAR_GUTTER = 18, Create = function(parent, o)
                 local f = NewFrame("Frame", parent)
+                rig.creates = rig.creates + 1
                 f.opts = o
                 f.ScrollBox = NewFrame("Frame", f)
                 function f:Refresh() rig.refreshes = rig.refreshes + 1 end
@@ -249,7 +256,7 @@ test("the rows come from the real Rows.Results: headings, songs and strips", fun
         assertEqual(d[6].text, "Albums")
         assertEqual(d[8].text, "Playlists")
         assertEqual(rig.list.opts.getEmptyText(), "")
-        assertEqual(rig.preloads, 1, "the covers' files are loaded ahead")
+        assertEqual(rig.preloads, 0, "the main addon's own subscription loads the covers' files ahead")
         rig.paint(nil, "loading")
         assertEqual(#rig.list.opts.getData(), 0)
     end)
@@ -274,10 +281,11 @@ test("the list is told each row's height from the row's data", function()
     end)
 end)
 
-test("an empty result says nothing was found for the query, pipes doubled", function()
+test("an empty result names the query (raw, pipes doubled) or the artist (already escaped)", function()
     With(nil, function(rig)
         assertEqual(rig.page.EmptyText({ kind = "search", query = "ab|c" }), "Nothing found for ab||c")
-        assertEqual(rig.page.EmptyText({ kind = "artist", query = "q", name = "Na|me" }), "Nothing found for Na||me")
+        -- a name from the model is already escaped: it is said as it is
+        assertEqual(rig.page.EmptyText({ kind = "artist", query = "q", name = "Na||me" }), "Nothing found for Na||me")
         assertEqual(rig.page.EmptyText(nil), "Nothing found for ")
     end)
 end)
@@ -550,5 +558,135 @@ test("building twice parents the page to the new region", function()
         rig.build()
         assertEqual(rig.list.parent, rig.parent)
         assertEqual(rig.list.parent ~= first, true)
+    end)
+end)
+
+test("the page names no host key", function()
+    With(nil, function(rig)
+        local keys = rig.page.Keys
+        for _, host in ipairs({ "search", "searchNotice" }) do
+            for _, key in ipairs(keys or {}) do assertEqual(key == host, false, host .. " is the host's") end
+        end
+    end)
+end)
+
+test("an artist tile carries the Artist caption the small window shows", function()
+    With(nil, function(rig)
+        for _, row in ipairs(rig.view.rows) do
+            if row.kind == P.ROW_ARTIST then row.sub = "" end
+        end
+        rig.build(); rig.paint(nil)
+        local strip = rig.list.opts.getData()[5]
+        assertEqual(strip.tiles[1].sub, "Artist")
+        assertEqual(strip.tiles[3].sub, "Artist")
+        assertEqual(rig.list.opts.getData()[7].tiles[1].sub, "2020 - Artist A", "an album keeps its own line")
+    end)
+end)
+
+test("a related artist tile on an artist page names the artist it was opened from", function()
+    With({ kind = "artist", item = 2, name = "Artist A" }, function(rig)
+        rig.view.depth, rig.view.name = 1, "Artist A"
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local button = rig.button(data[5])
+        o.renderRow(button, data[5], 5)
+        rig.cursor = 250 -- the second tile
+        o.onClick(data[5], 5, button)
+        local a = rig.gos[1]
+        assertEqual(a.kind, "artist")
+        assertEqual(a.query, "abba")
+        assertEqual(a.item, 3, "its row in the artist's own set")
+        assertEqual(a.name, "Artist B")
+        assertEqual(a.fromArtist, "Artist A")
+        assertEqual(a.fromArtistItem, 2, "the parent's row in the query's results")
+    end)
+end)
+
+test("an artist page reached from another artist offers no related artists", function()
+    With({ kind = "artist", item = 3, name = "Artist B", fromArtist = "Artist A", fromArtistItem = 2 }, function(rig)
+        rig.view.depth, rig.view.name = 1, "Artist B"
+        rig.build(); rig.paint(nil)
+        local data = rig.list.opts.getData()
+        -- songs, albums and playlists stay; the artists' heading and strip go
+        for i = 1, #data do
+            assertEqual(data[i].text == "Related", false, "no heading")
+            if data[i].type == "tiles" then assertEqual(data[i].tiles[1].kind ~= P.ROW_ARTIST, true) end
+        end
+        assertEqual(#data, 7)
+        -- an album of this page still names both artists above it
+        local last = data[#data - 2]
+        local button = rig.button(last)
+        rig.list.opts.renderRow(button, last, 1)
+        rig.cursor = 10
+        rig.list.opts.onClick(last, 1, button)
+        local a = rig.gos[1]
+        assertEqual(a.kind, "searchList")
+        assertEqual(a.artist, "Artist B")
+        assertEqual(a.artistItem, 3)
+        assertEqual(a.fromArtist, "Artist A")
+        assertEqual(a.fromArtistItem, 2)
+    end)
+end)
+
+test("a double click on a song of held rows plays nothing", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.page.Paint(nil, rig.state, rig.current, "held", rig.view)
+        local o = rig.list.opts
+        local data = o.getData()
+        assertEqual(data[2].type, "song")
+        local button = rig.button(data[2])
+        o.renderRow(button, data[2], 2)
+        button.hooks.OnDoubleClick(button)
+        assertEqual(#rig.plays, 0, "the live model is not there yet")
+        rig.paint(nil, "rows")
+        button.hooks.OnDoubleClick(button)
+        assertEqual(#rig.plays, 1)
+    end)
+end)
+
+test("typing three searches in a row reuses one list, starts each at the top and leaves no ticker", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local list = rig.list
+        local keys = { list.opts.getViewKey() }
+        local o = list.opts
+        local data = o.getData()
+        for _, query in ipairs({ "abb", "abba", "abbas" }) do
+            -- the pointer rests on a strip: a ticker follows it
+            local button = rig.button(data[5])
+            o.renderRow(button, data[5], 5)
+            button.hooks.OnEnter(button)
+            rig.current = { kind = "search", query = query }
+            rig.view.query = query
+            rig.page.Show(rig.current, rig.layout)
+            rig.paint(nil, "loading")
+            keys[#keys + 1] = o.getViewKey()
+            rig.paint(nil, "rows")
+            assertEqual(o.getViewKey(), keys[#keys], "the rows arrive under the loading key")
+            data = o.getData()
+        end
+        assertEqual(rig.creates, 1, "one list object")
+        assertEqual(rig.list, list)
+        for i = 2, #keys do
+            assertEqual(keys[i] ~= keys[i - 1], true, "a new query is a new key: the list starts at the top")
+        end
+        assertEqual(#rig.tickers >= 1, true)
+        for _, ticker in ipairs(rig.tickers) do assertEqual(ticker.cancelled, true, "no ticker left running") end
+    end)
+end)
+
+test("hiding the page cancels a running ticker", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local data = rig.list.opts.getData()
+        local button = rig.button(data[5])
+        rig.list.opts.renderRow(button, data[5], 5)
+        button.hooks.OnEnter(button)
+        assertEqual(#rig.tickers, 1)
+        assertEqual(rig.tickers[1].cancelled, false)
+        rig.page.Hide()
+        assertEqual(rig.tickers[1].cancelled, true)
     end)
 end)

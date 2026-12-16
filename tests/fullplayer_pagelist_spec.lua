@@ -437,7 +437,7 @@ end)
 local function SearchRig(rig)
     rig.address = { kind = "searchList", query = "abba", item = 5, name = "Album A", sub = "2020",
         kindRow = P.ROW_ALBUM, art = 2 }
-    rig.state.search = { query = "abba", rev = 4, open = { item = 5 } }
+    rig.state.search = { query = "abba", rev = 4, open = { item = 5, name = "Album A", kind = P.ROW_ALBUM } }
     rig.searchView = { mode = "detail", rows = Songs(3), loading = false, failed = false, query = "abba" }
     rig.header = { title = "Album A", sub = "2020", kind = P.ROW_ALBUM, art = 2, artItem = 5, meta = 3 }
 end
@@ -498,6 +498,58 @@ test("a search list waits for the songs of its own row and query", function()
         rig.state.search = nil
         assertEqual(rig.page.View(rig.state, rig.address).loading, true)
         assertEqual(rig.libraryCalls, 0)
+    end)
+end)
+
+test("a search list waits for a list of its own name and kind, not just its row number", function()
+    With(nil, function(rig)
+        SearchRig(rig)
+        assertEqual(rig.page.View(rig.state, rig.address), rig.searchView)
+        rig.state.search.open.name = "Another album"
+        assertEqual(rig.page.View(rig.state, rig.address).loading, true, "another list at the same row")
+        rig.state.search.open.name = "Album A"
+        rig.state.search.open.kind = P.ROW_PLAYLIST
+        assertEqual(rig.page.View(rig.state, rig.address).loading, true, "another kind")
+        rig.state.search.open.kind = P.ROW_ALBUM
+        assertEqual(rig.page.View(rig.state, rig.address), rig.searchView)
+        rig.address.kindRow = nil
+        rig.state.search.open.kind = P.ROW_PLAYLIST
+        assertEqual(rig.page.View(rig.state, rig.address), rig.searchView, "no kind named: the name decides")
+    end)
+end)
+
+test("held rows are not playable: neither the play button nor a song, in either source", function()
+    With(nil, function(rig)
+        rig.build()
+        rig.now = rig.now + 1
+        rig.paint(nil, "held")
+        local o = rig.list.opts
+        local rows = o.getData()
+        assertEqual(#rows, 4, "the held songs are drawn")
+        local button = rig.button(rows[2])
+        o.renderRow(button, rows[2], 2)
+        button.scripts.OnDoubleClick(button)
+        local play = rig.parent.children[2]
+        play.scripts.OnClick(play)
+        assertEqual(#rig.plays, 0)
+        rig.paint(nil, "rows")
+        button.scripts.OnDoubleClick(button)
+        assertEqual(#rig.plays, 1, "playable once the live rows are there")
+    end)
+    With(nil, function(rig)
+        SearchRig(rig)
+        rig.build()
+        rig.now = rig.now + 1
+        rig.page.Paint(nil, rig.state, rig.address, "held", rig.searchView)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[2])
+        o.renderRow(button, rows[2], 2)
+        button.scripts.OnDoubleClick(button)
+        for _, child in ipairs(rig.parent.children) do
+            if child.scripts.OnClick then child.scripts.OnClick(child) end
+        end
+        assertEqual(#rig.searchPlays, 0)
     end)
 end)
 

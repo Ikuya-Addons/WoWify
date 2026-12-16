@@ -84,16 +84,50 @@ end
 
 -- The address a tile opens, from the page's own address: an artist's page, or the songs of
 -- an album, a single, a compilation or a playlist. `protocol` is the main addon's Link.Protocol.
+-- On an artist's page a related artist is opened from that page (`fromArtist`, and its row in
+-- the query's results), and an album names the artist page, and its parent, it sits under.
 function PageSearch.TileAddress(tile, current, protocol)
     if tile.kind == protocol.ROW_ARTIST then
-        return { kind = "artist", query = current.query, item = tile.item, name = tile.name }
+        local address = { kind = "artist", query = current.query, item = tile.item, name = tile.name }
+        if current.kind == "artist" then
+            address.fromArtist, address.fromArtistItem = current.name, current.item
+        end
+        return address
     end
     local address = { kind = "searchList", query = current.query, item = tile.item, name = tile.name,
         sub = tile.sub, kindRow = tile.kind, art = tile.art }
     if current.kind == "artist" then
         address.artist, address.artistItem = current.name, current.item
+        address.fromArtist, address.fromArtistItem = current.fromArtist, current.fromArtistItem
     end
     return address
+end
+
+-- The display rows as this page shows them. Artist tiles say "Artist" under the name, as the
+-- small window's rows do. On an artist page that was itself reached from an artist's page
+-- (`nested`) the related artists are left out: the model can open an artist from the first
+-- artist page only through its results, so a tile there would open nothing.
+function PageSearch.Shape(display, protocol, caption, nested)
+    local out = display
+    if nested then
+        out = {}
+        for i = 1, #display do
+            local row, after = display[i], display[i + 1]
+            local strip = row.type == "tiles" and row
+                or (row.type == "header" and after and after.type == "tiles" and after) or nil
+            local first = strip and strip.tiles[1]
+            if not (first and first.kind == protocol.ROW_ARTIST) then out[#out + 1] = row end
+        end
+    end
+    for i = 1, #out do
+        local row = out[i]
+        if row.type == "tiles" then
+            for t = 1, #row.tiles do
+                if row.tiles[t].kind == protocol.ROW_ARTIST then row.tiles[t].sub = caption end
+            end
+        end
+    end
+    return out
 end
 
 -- ============================================================================
@@ -110,11 +144,10 @@ local shown = false -- on show: a hidden page paints and reports nothing
 local columns = 3
 local fontEpoch = 0 -- changes with the theme: rows set their fonts again
 local model = EMPTY -- the display rows
-local current = { kind = nil, query = nil, item = nil, name = nil } -- the address on show
+local current = { kind = nil, query = nil, item = nil, name = nil } -- the address on show (and its parent artist)
 local lastStatus, lastSource
 local shownStatus, shownRows, shownLoading, shownFailed, shownTitle
 local seenNotice, noticeSeq = 0, 0
-local preloaded
 
 local function Colours()
     if not colours then colours = ns.Skin.Colours(Api().Themes.Current()) end
@@ -174,7 +207,9 @@ end
 -- ---- playing a song --------------------------------------------------------------
 
 local function PlaySong(item)
-    if type(item) ~= "number" then return end
+    -- Held rows stand in for rows the live model has not sent yet: the command would name a row of
+    -- another revision.
+    if type(item) ~= "number" or lastStatus ~= "rows" then return end
     local browser = Api().Browser
     local blocked = browser.PlayBlocked()
     if blocked then
@@ -354,6 +389,7 @@ local function GetData() return model end
 local function GetEmptyText() return "" end -- the host says it
 local function GetViewKey()
     return tostring(current.kind) .. "\1" .. tostring(current.query) .. "\1" .. tostring(current.item)
+        .. "\1" .. tostring(current.fromArtist)
 end
 
 local function RowHeightFor(data)
@@ -364,13 +400,19 @@ end
 -- Page
 -- ============================================================================
 
-local Search = { Keys = { "search", "searchNotice" } }
+local Search = {}
 
 -- What an empty result says: nothing was found for the query (or the artist), in the main
--- addon's words. What the user typed is raw text: pipes are doubled so the client prints them.
+-- addon's words. What the user typed is raw text, so its pipes are doubled for the client to
+-- print them; an artist's name comes from the model already escaped.
 function Search.EmptyText(address)
-    local what = address and (address.kind == "artist" and address.name or address.query) or ""
-    return Api().L.WOWIFY_SEARCH_NONE:format((tostring(what):gsub("|", "||")))
+    local what = ""
+    if address and address.kind == "artist" then
+        what = tostring(address.name or "")
+    elseif address then
+        what = (tostring(address.query or ""):gsub("|", "||"))
+    end
+    return Api().L.WOWIFY_SEARCH_NONE:format(what)
 end
 
 function Search.Body() return TITLE_HEIGHT end
@@ -386,7 +428,7 @@ end
 function Search.Build(parent)
     built, shown = false, false
     tiles:SetActive(false)
-    model, shownStatus, shownRows, shownTitle, preloaded = EMPTY, nil, nil, nil, nil
+    model, shownStatus, shownRows, shownTitle = EMPTY, nil, nil, nil
     colours, iconTint = nil, nil
     fontEpoch = fontEpoch + 1
     columns = ns.Window.GetLayout().columns
@@ -457,6 +499,8 @@ function Search.Show(address, layout)
     current.query = address and address.query
     current.item = address and address.item
     current.name = address and address.name
+    current.fromArtist = address and address.fromArtist
+    current.fromArtistItem = address and address.fromArtistItem
     shownStatus, shownTitle = nil, nil -- the first paint after this builds the rows again
     if layout then SetLayout(layout) end
 end
@@ -500,11 +544,10 @@ function Search.Paint(changed, state, _, status, source)
     shownStatus, shownRows = status, rows
     shownLoading, shownFailed = source and source.loading, source and source.failed
     if status == "rows" or status == "held" then
-        model = ns.Rows.Results(source, columns, current.kind == "artist", Api().Link.Protocol, Api().L)
-        if rows ~= preloaded and rows and #rows > 0 then
-            preloaded = rows
-            Api().Browser.PreloadArtFiles(rows)
-        end
+        -- The covers' files are loaded ahead by the main addon's own subscription to the results.
+        local protocol = Api().Link.Protocol
+        model = PageSearch.Shape(ns.Rows.Results(source, columns, current.kind == "artist", protocol, Api().L),
+            protocol, Api().L.WOWIFY_SEARCH_ARTIST, current.kind == "artist" and current.fromArtist ~= nil)
     else
         model = EMPTY
     end

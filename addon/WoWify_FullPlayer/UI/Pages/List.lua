@@ -172,7 +172,11 @@ local SOURCES = {
         View = function(state, address)
             local s = state.search
             local open = s and s.open
-            if open and address and open.item == address.item and s.query == address.query then
+            -- The list the model holds open must be the one the address names: while the page logic
+            -- converges, another list can sit at the same row.
+            if open and address and open.item == address.item and s.query == address.query
+                and open.name == address.name
+                and (address.kindRow == nil or open.kind == address.kindRow) then
                 return Api().Link.Search.View(state)
             end
             return pending
@@ -202,9 +206,10 @@ local function BlockedReason()
 end
 
 -- Starts the list on show (from song `track`, 0-based). Refused while this player follows
--- a Listen Along host.
+-- a Listen Along host, and while the page draws held rows: they stand in for songs the live
+-- model has not sent, and the command would name a song of another revision.
 function PageList.Play(item, track)
-    if type(item) ~= "number" or BlockedReason() then return false end
+    if type(item) ~= "number" or lastStatus == "held" or BlockedReason() then return false end
     return source.Play(item, track)
 end
 
