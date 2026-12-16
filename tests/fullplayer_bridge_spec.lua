@@ -185,7 +185,7 @@ test("Open returns false when the addon loads but never registers", function()
     assertEqual(ns.FullPlayer.Open(), false, "open result")
 
     restorePrint()
-    assertEqual(#lines, 1, "one printed line")
+    assertEqual(#lines, 0, "no second line: the addon that declined already said why")
     restore()
 end)
 
@@ -278,6 +278,7 @@ test("RestoreOnLogin un-suppresses the small player when the addon never registe
 
     restorePrint()
     assertEqual(suppressed, false, "small player released")
+    assertEqual(ns.db.fullPlayerOpen, nil, "not retried at the next login")
     restore()
 end)
 

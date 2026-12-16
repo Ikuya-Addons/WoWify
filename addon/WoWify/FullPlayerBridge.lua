@@ -113,7 +113,9 @@ end
 function FullPlayer.Open(instant)
     local ok, reason = EnsureLoaded()
     if ok and not impl then
-        ok = false -- loaded, but it never registered
+        -- Loaded, but it never registered: it declined (a version mismatch) and has
+        -- already said why, so this does not add a second line.
+        return false
     end
     if not ok then
         PrintLoadFailed(reason)
@@ -170,7 +172,9 @@ function FullPlayer.RestoreOnLogin()
         return
     end
     local called, opened = pcall(FullPlayer.Open, true)
-    if not (called and opened) and ns.Player and ns.Player.SetSuppressed then
-        ns.Player.SetSuppressed(false)
+    if not (called and opened) then
+        -- Not retried at every login: the next open is the player's own.
+        ns.db.fullPlayerOpen = nil
+        if ns.Player and ns.Player.SetSuppressed then ns.Player.SetSuppressed(false) end
     end
 end
