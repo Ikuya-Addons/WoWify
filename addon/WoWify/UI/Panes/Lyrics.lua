@@ -255,6 +255,11 @@ end
 local VISIBLE_SLOTS = 5 -- odd, so the current line has an equal number above/below it.
 local LINE_HEIGHT = 18 -- a one-row line; a wrapped line is taller
 local LINE_PADDING = 6 -- what a line's height adds to its text's
+local LARGE_SLOTS = 11 -- a large pane; odd for the same reason
+local LARGE_CURRENT_GROW = 3 -- added to the theme's title size for the current line
+local LARGE_OTHER_GROW = 2 -- added to the theme's body size for the other lines
+local LARGE_LINE_HEIGHT = 26
+local LARGE_LINE_PADDING = 12
 local FOLLOW_BUTTON_SIZE = 18
 local FOLLOW_BUTTON_GAP = 4 -- between the window's bottom edge and the button under it
 local FOLLOW_GLYPH_OFFSET = -3 -- "^" is drawn in the upper half of its line
@@ -285,11 +290,31 @@ function Lyrics.FollowAnchor(opts)
     return opts and opts.followAnchor or nil
 end
 
--- `opts` (optional): `followAnchor`, a frame the Follow button is placed
+-- ns.Panes.Lyrics.SlotCount(opts) -> how many lines a pane can show at once. Odd,
+-- so the current line has an equal number above and below it.
+function Lyrics.SlotCount(opts)
+    return opts and opts.large and LARGE_SLOTS or VISIBLE_SLOTS
+end
+
+-- ns.Panes.Lyrics.Sizes(opts, theme) -> currentSize, otherSize, lineHeight, linePadding
+-- The font size of the current line and of the others, the height of a
+-- one-row line and what a line's height adds to its text's. A large pane (a
+-- tall, roomy place such as a side panel) grows them from the same theme sizes.
+function Lyrics.Sizes(opts, theme)
+    if opts and opts.large then
+        return theme.fontSizeTitle + LARGE_CURRENT_GROW, theme.fontSizeBody + LARGE_OTHER_GROW,
+            LARGE_LINE_HEIGHT, LARGE_LINE_PADDING
+    end
+    return theme.fontSizeBody, theme.fontSizeSmall, LINE_HEIGHT, LINE_PADDING
+end
+
+-- `opts` (optional): `large`, true for more lines in bigger text;
+-- `followAnchor`, a frame the Follow button is placed
 -- inside; `onRightClick`, a function called for a right click on a line in
 -- place of the player window's menu, or false for no action.
 function Lyrics.Create(parent, opts)
     local frame = CreateFrame("Frame", nil, parent)
+    local slots = Lyrics.SlotCount(opts)
 
     local shownLines = {} -- the lines of the last render, for the click targets
     local scroll = 0 -- unsynced lyrics: lines scrolled past
@@ -313,7 +338,7 @@ function Lyrics.Create(parent, opts)
         end
         frame.Slots[slot]:SetTextColor(color.r, color.g, color.b, color.a)
     end
-    for i = 1, VISIBLE_SLOTS do
+    for i = 1, slots do
         local fs = frame:CreateFontString(nil, "OVERLAY")
         -- Placeholder font immediately on creation, before anything else
         -- touches it (UI/Widgets.lua's SetPlaceholderFont comment): a freshly
@@ -407,17 +432,18 @@ function Lyrics.Create(parent, opts)
         end
     end
 
-    -- Renders up to VISIBLE_SLOTS lines (see Lyrics.FirstVisible), fewer when
+    -- Renders up to `slots` lines (see Lyrics.FirstVisible), fewer when
     -- wrapped lines leave no room for all of them (see Lyrics.Fit).
     function Render()
         local theme = ns.Themes.Current()
+        local currentSize, otherSize, lineHeight, linePadding = Lyrics.Sizes(opts, theme)
         local state = ns.State.Get()
         local lines = NormalizeLines(state.lyrics)
         shownLines = lines
 
         local emptyKey = Lyrics.EmptyMessageKey(LyricsEnabled(), #lines > 0, state.lyricsStatus)
         if emptyKey then
-            for i = 1, VISIBLE_SLOTS do
+            for i = 1, slots do
                 frame.Slots[i]:Hide()
                 frame.Buttons[i]:Hide()
             end
@@ -455,34 +481,34 @@ function Lyrics.Create(parent, opts)
             local position = state.connected and ns.State.EffectivePosition() or nil
             currentIndex = Lyrics.LineAt(lines, position)
         end
-        -- The candidates: VISIBLE_SLOTS lines, slot k holding line first-1+k.
+        -- The candidates: `slots` lines, slot k holding line first-1+k.
         -- Unsynced lyrics near their end keep the slots full, so the lines
         -- above the scrolled-to one can fill the pane.
         local first
         if synced then
-            first = Lyrics.FirstVisible(#lines, browse or currentIndex, VISIBLE_SLOTS, scroll, synced)
+            first = Lyrics.FirstVisible(#lines, browse or currentIndex, slots, scroll, synced)
         else
-            first = math.max(1, math.min(scroll + 1, #lines - VISIBLE_SLOTS + 1))
+            first = math.max(1, math.min(scroll + 1, #lines - slots + 1))
         end
 
         local width = frame:GetWidth() or 0
         local available = frame:GetHeight() or 0
         if available <= 0 then
-            available = VISIBLE_SLOTS * LINE_HEIGHT
+            available = slots * lineHeight
         end
 
         -- Each candidate gets its text, font and width, then says how tall it is.
         local heights, textHeights = {}, {}
-        for slot = 1, VISIBLE_SLOTS do
+        for slot = 1, slots do
             local lineIndex = first - 1 + slot
             local fs = frame.Slots[slot]
             local line = lines[lineIndex]
             if line then
                 local isCurrent = currentIndex ~= nil and lineIndex == currentIndex
                 if isCurrent then
-                    ns.Themes.SetFont(fs, theme, theme.fontSizeBody, "")
+                    ns.Themes.SetFont(fs, theme, currentSize, "")
                 else
-                    ns.Themes.SetFont(fs, theme, theme.fontSizeSmall, "")
+                    ns.Themes.SetFont(fs, theme, otherSize, "")
                 end
                 frame.Buttons[slot].isCurrent = isCurrent
                 if width > 0 then
@@ -491,7 +517,7 @@ function Lyrics.Create(parent, opts)
                 fs:SetText(Lyrics.SlotText(line.text, isCurrent, ns.L.WOWIFY_PANE_LYRICS_PAUSE))
                 local textHeight = math.ceil(fs.GetStringHeight and fs:GetStringHeight() or 0)
                 textHeights[slot] = textHeight
-                heights[slot] = math.max(LINE_HEIGHT, textHeight + LINE_PADDING)
+                heights[slot] = math.max(lineHeight, textHeight + linePadding)
             end
         end
 
@@ -508,7 +534,7 @@ function Lyrics.Create(parent, opts)
 
         -- Synced lyrics sit in the middle of the pane, a list starts at its top.
         local y = synced and math.floor(math.max(0, available - total) / 2) or 0
-        for slot = 1, VISIBLE_SLOTS do
+        for slot = 1, slots do
             local fs = frame.Slots[slot]
             local button = frame.Buttons[slot]
             if slot < from or slot > to then

@@ -619,6 +619,7 @@ test("lyrics view: one pane, the host holds its follow button and a right click 
         assertEqual(#rig.lyricsMade, 1)
         assertEqual(rig.lyricsMade[1].opts.followAnchor, host)
         assertEqual(rig.lyricsMade[1].opts.onRightClick, false)
+        assertEqual(rig.lyricsMade[1].opts.large, true, "the panel is tall: more lines, bigger text")
         assertEqual(type(view.Paint), "function")
         view.Paint(nil, {})
         assertEqual(#rig.lyricsMade, 1, "a paint makes no second pane")

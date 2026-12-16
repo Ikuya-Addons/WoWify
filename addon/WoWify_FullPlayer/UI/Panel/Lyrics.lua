@@ -17,7 +17,7 @@ local _, ns = ...
 
 local function Build(host)
     local frame = CreateFrame("Frame", nil, host)
-    local pane = ns.api.Panes.Lyrics.Create(frame, { followAnchor = host, onRightClick = false })
+    local pane = ns.api.Panes.Lyrics.Create(frame, { large = true, followAnchor = host, onRightClick = false })
     pane:ClearAllPoints()
     pane:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     pane:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)

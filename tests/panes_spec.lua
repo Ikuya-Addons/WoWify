@@ -886,3 +886,18 @@ test("a lyrics pane takes its right click and Follow place from its options", fu
     assertEqual(Lyrics.FollowAnchor({}), nil, "empty options: under the window")
     assertEqual(Lyrics.FollowAnchor({ followAnchor = anchor }), anchor, "inside the given frame")
 end)
+
+test("a large lyrics pane shows more lines in bigger text from the same theme sizes", function()
+    local Lyrics = FreshLyrics()
+    local theme = { fontSizeTitle = 15, fontSizeBody = 12, fontSizeSmall = 10 }
+    assertEqual(Lyrics.SlotCount(nil), 5, "the player window's pane")
+    assertEqual(Lyrics.SlotCount({}), 5)
+    assertEqual(Lyrics.SlotCount({ large = true }), 11)
+    assertEqual(Lyrics.SlotCount({ large = true }) % 2, 1, "odd: as many lines above the current one as below")
+    local current, other, height, padding = Lyrics.Sizes(nil, theme)
+    assertEqual(current, 12); assertEqual(other, 10); assertEqual(height, 18); assertEqual(padding, 6)
+    current, other, height, padding = Lyrics.Sizes({ large = true }, theme)
+    assertEqual(current, 18); assertEqual(other, 14); assertEqual(height, 26); assertEqual(padding, 12)
+    current = Lyrics.Sizes({ large = true }, { fontSizeTitle = 20, fontSizeBody = 14, fontSizeSmall = 11 })
+    assertEqual(current, 23, "it follows the theme's sizes")
+end)
