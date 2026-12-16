@@ -556,6 +556,19 @@ local function EffectivePanelStyle(theme, isCompact)
     return theme.panelStyle
 end
 
+-- The compact bar is 42 units high: an inset sized for the wide gold dialog
+-- border (24 on each side) would leave its content no height at all. While
+-- compact the border is the thin one whatever the theme, so the inset is at most
+-- what that border needs.
+local COMPACT_INSET_MAX = 10
+
+-- Widgets.PanelInset(theme, isCompact) -> the distance from a panel's edge to its
+-- content. Pure.
+function Widgets.PanelInset(theme, isCompact)
+    if isCompact then return math.min(theme.panelInset, COMPACT_INSET_MAX) end
+    return theme.panelInset
+end
+
 function Widgets.CreatePanel(parent, opts)
     opts = opts or {}
 
@@ -645,8 +658,9 @@ function Widgets.CreatePanel(parent, opts)
         PaintGradient(frame.Bg, theme.panelBg)
 
         frame.Content:ClearAllPoints()
-        frame.Content:SetPoint("TOPLEFT", frame, "TOPLEFT", theme.panelInset, -theme.panelInset)
-        frame.Content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -theme.panelInset, theme.panelInset)
+        local inset = Widgets.PanelInset(theme, isCompact)
+        frame.Content:SetPoint("TOPLEFT", frame, "TOPLEFT", inset, -inset)
+        frame.Content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -inset, inset)
     end
 
     AttachThemeAutoRestyle(frame, ApplyStyle)

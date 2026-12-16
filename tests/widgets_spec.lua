@@ -436,3 +436,10 @@ test("a label cut short scrolls while the pointer is over it and is cut again wh
     assertEqual(label.hoverScroll, false)
     assertEqual(label.scripts.OnUpdate, nil)
 end)
+
+test("a compact panel's inset leaves its content room under a wide-border theme", function()
+    local Widgets = FreshWidgets()
+    assertEqual(Widgets.PanelInset({ panelInset = 24 }, false), 24)
+    assertEqual(Widgets.PanelInset({ panelInset = 24 }, true), 10, "the gold dialog theme while compact")
+    assertEqual(Widgets.PanelInset({ panelInset = 9 }, true), 9, "a thinner theme keeps its own")
+end)

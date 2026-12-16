@@ -841,7 +841,7 @@ local function ApplyLayout(layoutName)
         panel:SetSize(COMPACT_WIDTH, COMPACT_HEIGHT)
         header:Hide()
 
-        local contentWidth = COMPACT_WIDTH - 2 * theme.panelInset
+        local contentWidth = COMPACT_WIDTH - 2 * ns.Widgets.PanelInset(theme, true)
         local transportWidth = COMPACT_MAIN_BUTTON_SIZE + 2 * (COMPACT_SIDE_BUTTON_SIZE + theme.spacing)
         -- The column that holds the stacked title/artist line and the bar
         -- beneath it -- everything between the art and the transport
