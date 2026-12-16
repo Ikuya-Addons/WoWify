@@ -321,7 +321,13 @@ local function OnLastVisible(position, data)
         Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
     end
     local view = Library.IndexView(state)
-    Library.SetIndexLastVisible(Sidebar.IndexRowAt(data, position, #view.rows))
+    local row = Sidebar.IndexRowAt(data, position, #view.rows)
+    -- The library grid reports its own rows through the same helper; the larger one is asked for.
+    if ns.Page and ns.Page.ReportIndexVisible then
+        ns.Page.ReportIndexVisible("sidebar", row)
+    else
+        Library.SetIndexLastVisible(row)
+    end
 end
 
 -- The list the pointer rests on is fetched ahead, under the small player's preload setting.

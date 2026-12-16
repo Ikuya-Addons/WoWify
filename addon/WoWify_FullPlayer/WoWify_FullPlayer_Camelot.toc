@@ -20,4 +20,7 @@ UI\Skin.lua
 UI\Window.lua
 UI\TopBar.lua
 UI\Sidebar.lua
+UI\Page.lua
+UI\Pages\Library.lua
+UI\Pages\List.lua
 Core.lua
