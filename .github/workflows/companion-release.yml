@@ -147,6 +147,50 @@ jobs:
             }
           } finally { $za.Dispose() }
 
+      - name: Package the Full Player
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage-full'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item addon/WoWify_FullPlayer (Join-Path $stage 'WoWify_FullPlayer') -Recurse
+          $dir = Join-Path $stage 'WoWify_FullPlayer'
+          # No dev-only harness and no art sources in the package.
+          Remove-Item (Join-Path $dir 'UI/Harness.lua') -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir 'media/src') -Recurse -Force -ErrorAction SilentlyContinue
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          foreach ($name in 'WoWify_FullPlayer.toc', 'WoWify_FullPlayer_Camelot.toc') {
+            $path = Join-Path $dir $name
+            $text = [IO.File]::ReadAllText($path)
+            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:VERSION")
+            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:VERSION))\s*$") {
+              throw "$name has no '## Version:' line"
+            }
+            [IO.File]::WriteAllText($path, $new, $utf8)
+          }
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:VERSION.zip"
+          Push-Location $stage
+          try {
+            7z a -tzip $zip WoWify_FullPlayer | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          } finally { Pop-Location }
+
+      - name: Check the Full Player archive layout
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify_FullPlayer-$env:VERSION.zip"
+          $za = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $bad = @($za.Entries | Where-Object {
+              $_.FullName.Contains('\') -or -not $_.FullName.StartsWith('WoWify_FullPlayer/')
+            })
+            if ($bad.Count -gt 0) {
+              $bad | ForEach-Object { Write-Error "Bad entry: $($_.FullName)" }
+              throw 'The Full Player archive layout is wrong.'
+            }
+            if (-not ($za.Entries | Where-Object { $_.FullName -eq 'WoWify_FullPlayer/WoWify_FullPlayer.toc' })) {
+              throw 'WoWify_FullPlayer/WoWify_FullPlayer.toc is missing from the archive.'
+            }
+          } finally { $za.Dispose() }
+
       - name: Package the Spicetify extension
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "out/wowify-spicetify-$env:VERSION.zip"
@@ -159,7 +203,8 @@ jobs:
       - name: Write checksums
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'out'
-          $names = "wowify-companion.exe", "WoWify-$env:VERSION.zip", "wowify-spicetify-$env:VERSION.zip"
+          $names = "wowify-companion.exe", "WoWify-$env:VERSION.zip", "WoWify_FullPlayer-$env:VERSION.zip",
+            "wowify-spicetify-$env:VERSION.zip"
           $lines = foreach ($name in $names) {
             $h = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower()
             "$h  $name"
@@ -190,8 +235,8 @@ jobs:
           # missing assets; publish only after every upload succeeded.
           gh release create $tag --draft --title $tag --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-          $names = 'wowify-companion.exe', "WoWify-$env:VERSION.zip", "wowify-spicetify-$env:VERSION.zip",
-            'checksums.txt', 'checksums.txt.sig'
+          $names = 'wowify-companion.exe', "WoWify-$env:VERSION.zip", "WoWify_FullPlayer-$env:VERSION.zip",
+            "wowify-spicetify-$env:VERSION.zip", 'checksums.txt', 'checksums.txt.sig'
           foreach ($name in $names) {
             gh release upload $tag (Join-Path $out $name) --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $name" }

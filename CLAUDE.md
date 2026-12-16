@@ -45,6 +45,7 @@ test vectors in CI.
 
 ```
 addon/WoWify/        Lua/XML addon
+addon/WoWify_FullPlayer/  the optional, load-on-demand large window (its own addon; needs WoWify)
 companion/           Go module: cmd/{wowify-companion,linkcheck,signsums} + internal/{addon,app,applog,art,autostart,capture,config,engine,link,lyrics,media,protocol,secret,spicetify,spicetifycli,spotifyapi,spotifydirect,tray,ui,update,version,wow}
 spicetify/           the scripts that run inside Spotify (the extension and the direct adapter, plain JavaScript) and their tests
 tests/               headless Lua specs, run against a WoW API stub
@@ -52,8 +53,12 @@ tools/               test and lint runners
 .github/workflows/   CI and release builds
 ```
 
-The two `.toc` files (`WoWify.toc`, `WoWify_Camelot.toc`) must always list the same files in the
-same order.
+The two `.toc` files of each addon (`WoWify.toc` and `WoWify_Camelot.toc`; `WoWify_FullPlayer.toc`
+and `WoWify_FullPlayer_Camelot.toc`) must always list the same files in the same order.
+
+The Full Player reaches the main addon only through the one table the main addon publishes, the
+global `WoWify` (`Api.lua`), and checks its `apiVersion` when it loads. Raise that number when a
+published module changes in a way the Full Player would notice.
 
 Pure logic belongs in files the headless harness can test: `powershell -NoProfile -File
 tools/test.ps1` runs every `tests/*_spec.lua` under Lua 5.1 against a WoW API stub. Anything that
@@ -64,7 +69,9 @@ builds real frames has to be checked in a UI simulator or in game.
 Lua:
 - Every file starts `local addonName, ns = ...`, or `local _, ns = ...` when it never references
   `addonName` (an unused chunk local trips luacheck W211). No globals except the SavedVariables
-  (`WoWifyDB`, `WoWifyThemes`) and the `BINDING_*` strings.
+  (`WoWifyDB`, `WoWifyThemes`, `WoWifyFullPlayerDB`), the published table `WoWify`, the Full
+  Player's window frame `WoWifyFullPlayerFrame` (the game closes a window on Escape by its
+  global name) and the `BINDING_*` strings.
 - Event handlers live in a dispatch table, one named function per event.
 - All user-visible text goes through `ns.L[...]` with a complete enUS fallback.
 - UI is built from Blizzard templates and atlases first; custom textures only where stock has
@@ -77,7 +84,7 @@ Go:
   non-stdlib native calls are Win32 screen capture (`user32`/`gdi32`) and WinRT for the Windows
   media session, both loaded via `syscall`/`golang.org/x/sys/windows`.
 - The companion only ever reads pixels from the WoW window region and writes files under its own
-  AddOns folder and `%APPDATA%\WoWify`.
+  AddOns folders and `%APPDATA%\WoWify`.
 - The default log holds rare events only (start, stop, link, errors). Per-request diagnostic
   lines are opt-in (`-trace`).
 - The settings window is a WebView2 page served from embedded assets. It opens no local port and
@@ -110,7 +117,9 @@ Go:
   player's Spotify login stays inside Spotify's page: it is never given to the extension, the
   companion, a file or the log. Protocol traffic is logged only under `-trace`, and never
   message bodies.
-- Write locations are exactly: the game's `Interface\AddOns\WoWify`, `%APPDATA%\WoWify`, the
+- Write locations are exactly: the game's `Interface\AddOns\WoWify` (and, only while the player
+  has turned on Install Full Player, `Interface\AddOns\WoWify_FullPlayer`, which turning it off
+  removes), `%APPDATA%\WoWify`, the
   registry value `WoWify` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
   during an update the companion's own exe and a `.old` copy beside it. When the user installs
   the optional Spicetify extension, also the one file `wowify.js` in Spicetify's `Extensions`
@@ -144,6 +153,7 @@ Go:
   while another mode than Spotify Dev App is picked.
 - Release contract: tag `vX.Y.Z` (three numbers); assets `wowify-companion.exe`,
   `WoWify-X.Y.Z.zip` (one top-level `WoWify/` folder, no `linkdata` or `art`),
+  `WoWify_FullPlayer-X.Y.Z.zip` (one top-level `WoWify_FullPlayer/` folder, same version),
   `wowify-spicetify-X.Y.Z.zip`, `checksums.txt` (`<sha256>  <name>` lines) and `checksums.txt.sig`
   (its Ed25519 signature; the companion installs nothing from a release without a valid one). The
   release build sets `version.Version`, `update.Repo` and `update.SigningKey` with `-X`.
@@ -162,8 +172,8 @@ cd companion && go build -ldflags "-s -w -H=windowsgui" -o dist/wowify-companion
 ## Testing
 
 Changes to `## SavedVariables`, `## Interface` or dependencies in the TOC need a full client
-restart, not `/reload`. New files added under `addon/WoWify` also need a restart before the
-client indexes them.
+restart, not `/reload`. New files added under `addon/WoWify` or
+`addon/WoWify_FullPlayer` also need a restart before the client indexes them.
 
 Never describe something as working in game unless it was actually run in game. State what was
 verified and at which level: static checks, headless tests, simulator, or in game.
@@ -179,7 +189,7 @@ regardless of what it enables:
   WoWify ever scripts is the player's own Spotify app, at their request (the Spicetify
   extension, or the direct connection's private pipes); that never touches the game.
 - Never read or write WoW process memory, hook game functions, or touch Blizzard DLLs or files
-  outside `Interface\AddOns\WoWify`.
+  outside WoWify's own two AddOns folders (`Interface\AddOns\WoWify`, `Interface\AddOns\WoWify_FullPlayer`).
 - Never send keyboard or mouse input to the game, and never type into chat.
 - Do not add a virtual input device of any kind. Users should never need a driver.
 - Never use captured pixels for anything but decoding the addon's own strip (no OCR of game
@@ -194,4 +204,5 @@ regardless of what it enables:
 ## What not to do
 
 - Do not pull Ace3 or other libraries without a written reason.
-- Do not create files in the game's AddOns folder directly; everything goes through `addon/WoWify`.
+- Do not create files in the game's AddOns folder directly; everything goes through `addon/WoWify` and
+  `addon/WoWify_FullPlayer`.
