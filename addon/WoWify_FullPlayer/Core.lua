@@ -8,9 +8,12 @@ local EXPECTED_API = 1
 
 local mismatchSaid = false
 local handlers = {}
+local frame
 
 function handlers.ADDON_LOADED(loaded)
     if loaded ~= addonName then return end
+    -- Our own load is handled below, once; later addon loads are not our business.
+    frame:UnregisterEvent("ADDON_LOADED")
     if WoWify == nil or WoWify.apiVersion ~= EXPECTED_API then
         if not mismatchSaid then
             mismatchSaid = true
@@ -24,7 +27,7 @@ function handlers.ADDON_LOADED(loaded)
     ns.Window.Init()
 end
 
-local frame = CreateFrame("Frame")
+frame = CreateFrame("Frame")
 frame:SetScript("OnEvent", function(_, event, ...)
     local handler = handlers[event]
     if handler then handler(...) end

@@ -35,6 +35,10 @@ local regions
 local layout
 local state = "closed"
 local layoutCallbacks, stateCallbacks = {}, {}
+local buildCallbacks, themeCallbacks = {}, {}
+local built = false -- the frame is complete (Build ran to its end)
+local specialListed = false -- the name is in UISpecialFrames (once a session, whatever the frame)
+local runToken = 0 -- changes with every Play and every Stop; a finish of another one is stale
 local unsubscribeState, unregisterView
 local groups -- { open = {group, alpha, scale}, close = {...} }
 local running, runFrom, runTo, runStart, runSeconds
@@ -76,7 +80,10 @@ end
 
 local function SetResizeLimits(screenW, screenH)
     if frame.SetResizeBounds then
-        frame:SetResizeBounds(ns.Layout.MIN_WIDTH, ns.Layout.MIN_HEIGHT, screenW, screenH)
+        -- A screen smaller than the minimum (an extreme UI scale) leaves the minimum as the maximum.
+        local maxW = screenW and math.max(ns.Layout.MIN_WIDTH, screenW) or nil
+        local maxH = screenH and math.max(ns.Layout.MIN_HEIGHT, screenH) or nil
+        frame:SetResizeBounds(ns.Layout.MIN_WIDTH, ns.Layout.MIN_HEIGHT, maxW, maxH)
     end
 end
 
@@ -106,6 +113,8 @@ end
 -- Saves size and place from the frame's rectangle, never from GetPoint: after a
 -- drag the client may have changed the anchor.
 local function SavePlace()
+    -- While an animation runs the rectangle is scaled; the next drag or resize saves it.
+    if state == "opening" or state == "closing" then return end
     local db = ns.db
     local left, bottom, right, top = frame:GetLeft(), frame:GetBottom(), frame:GetRight(), frame:GetTop()
     local screenW, screenH = ScreenSize()
@@ -129,12 +138,33 @@ function Window.GetLayout()
     return layout or ns.Layout.Compute(ns.Layout.DEFAULT_WIDTH, ns.Layout.DEFAULT_HEIGHT)
 end
 
+-- fn(layout) runs when a breakpoint is crossed or a resize ended. Registered after the
+-- frame exists, it is also called once at once with the current layout.
 function Window.OnLayout(fn)
     layoutCallbacks[#layoutCallbacks + 1] = fn
+    if built and layout then fn(layout) end
 end
 
+-- fn(changed, snapshot) paints from the state. `changed` is the set of State keys that
+-- changed; `changed == nil` means "repaint everything" (every show, every navigation
+-- through Window.Go/Back/Forward). Never called while the window is hidden.
 function Window.OnState(fn)
     stateCallbacks[#stateCallbacks + 1] = fn
+end
+
+-- fn(regions, layout) runs once per built frame, inside Build, after the four regions
+-- exist and before the frame is first shown, in registration order. regions =
+-- { top, sidebar, page, bottom }. A builder registered after the frame exists runs at
+-- once. An error in a builder fails the build (the next Open builds again).
+function Window.OnBuild(fn)
+    buildCallbacks[#buildCallbacks + 1] = fn
+    if built then fn(regions, Window.GetLayout()) end
+end
+
+-- fn(theme) runs after the shell restyled itself: on every show and on a theme change
+-- while shown. This is the one Themes subscription; modules do not subscribe themselves.
+function Window.OnTheme(fn)
+    themeCallbacks[#themeCallbacks + 1] = fn
 end
 
 -- Runs the painters. Called by the one state subscription, never while hidden.
@@ -158,6 +188,7 @@ end
 local function StopRunning()
     local group = running
     running = nil
+    runToken = runToken + 1
     if group then group:Stop() end
     if frame then ResetVisual() end
 end
@@ -187,18 +218,21 @@ local function MakeGroup()
     local group = frame:CreateAnimationGroup()
     -- UNVERIFIED: not in the generated Forever documentation; the wiki lists it.
     if group.SetToFinalAlpha then group:SetToFinalAlpha(true) end
+    -- No smoothing: Progress() is linear in time and reverses a run from where it stands.
     local alpha = group:CreateAnimation("Alpha")
-    alpha:SetSmoothing("OUT")
     local scale = group:CreateAnimation("Scale")
-    scale:SetSmoothing("OUT")
-    -- Nothing but the state machine runs from here. A group we stopped ourselves is no
-    -- longer `running` and is ignored.
-    group:SetScript("OnFinished", function(self)
-        if running ~= self then return end
+    local set = { group = group, alpha = alpha, scale = scale, token = 0 }
+    -- Nothing but the state machine runs from here. A group we stopped ourselves (it
+    -- reports `requested`), one no longer `running`, and a finish of an earlier Play
+    -- (another token) are ignored.
+    group:SetScript("OnFinished", function(self, requested)
+        if requested or running ~= self or set.token ~= runToken then return end
         running = nil
+        -- The Alpha animation's end state may not hold on a client without SetToFinalAlpha.
+        if frame then ResetVisual() end
         Window.Event("finished")
     end)
-    return { group = group, alpha = alpha, scale = scale }
+    return set
 end
 
 -- Plays the opening ("open") or the closing ("close") from where the picture is now.
@@ -221,6 +255,11 @@ local function PlayFrom(direction, progress)
     set.scale:SetDuration(seconds)
     set.scale:SetOrigin(OriginPoint(), 0, 0)
     running, runFrom, runTo, runStart, runSeconds = set.group, progress, target, GetTime(), seconds
+    runToken = runToken + 1
+    set.token = runToken
+    -- The animation applies its start state on its first update; until then the frame
+    -- must not be drawn at full alpha.
+    frame:SetAlpha(progress)
     set.group:Play()
 end
 
@@ -234,15 +273,13 @@ end
 
 local Build
 
-local function EnsureFirstPage()
-    if ns.nav:Current() == nil then
-        ns.pages:Open({ kind = "library" })
-    end
-end
+local EnsureFirstPage
 
 function Actions.playOpen()
     Build()
     StopRunning()
+    -- Faded out before it is shown, so no frame is drawn whole before the fade-in.
+    if groups then frame:SetAlpha(0) end
     frame:Show()
     EnsureFirstPage()
     Api().Player.SetSuppressed(true, ns.Transition.SECONDS)
@@ -319,6 +356,43 @@ function Window.Close(instant)
 end
 
 -- ============================================================================
+-- Navigation: always through the shell, so every painter redraws afterwards
+-- ============================================================================
+
+-- A refused command's reason. The main addon shows none of its own for a refused
+-- Library or Search command and publishes no notice function, so the shell prints it.
+local function SayRefusal(reason)
+    local text = "WoWify: " .. tostring(reason)
+    local chat = rawget(_G, "DEFAULT_CHAT_FRAME")
+    if chat and chat.AddMessage then
+        chat:AddMessage(text)
+    else
+        print(text)
+    end
+end
+
+local function Navigate(method, ...)
+    local pages = ns.pages
+    local ok, reason = pages[method](pages, ...)
+    if frame and frame:IsShown() then
+        Window.Changed(nil, Api().State.Get())
+    end
+    if not ok and reason ~= "empty query" then SayRefusal(reason) end
+    return ok, reason
+end
+
+-- -> ok, reason (the page controller's own return)
+function Window.Go(address, opts) return Navigate("Open", address, opts) end
+function Window.Back() return Navigate("Back") end
+function Window.Forward() return Navigate("Forward") end
+
+function EnsureFirstPage()
+    if ns.nav:Current() == nil then
+        Window.Go({ kind = "library" })
+    end
+end
+
+-- ============================================================================
 -- Frame
 -- ============================================================================
 
@@ -329,6 +403,9 @@ local function ApplyStyle(theme)
         edge:SetColorTexture(border.r, border.g, border.b, border.a)
     end
     gripTexture:SetVertexColor(border.r, border.g, border.b, border.a)
+    for _, fn in ipairs(themeCallbacks) do
+        fn(theme)
+    end
 end
 
 local function OnState(changed, snapshot)
@@ -345,22 +422,32 @@ local VIEW = {
     ShowsSearch = function() return ns.pages:ShowsSearch() end,
 }
 
+local function RefreshHairlines()
+    local widgets = Api().Widgets
+    if widgets.RefreshHairlines then widgets.RefreshHairlines() end
+end
+
 local function OnEvent(_, event)
     if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
         RestorePlace(false)
-        local widgets = Api().Widgets
-        if widgets.RefreshHairlines then widgets.RefreshHairlines() end
+        RefreshHairlines()
     end
 end
 
 local function OnShowed()
+    -- A second show with no hide between (a parent's show and hide) would leak a subscription.
+    if unsubscribeState then return end
     local api = Api()
     RestorePlace(false)
+    -- A UI scale changed while hidden leaves the border at the old thickness.
+    RefreshHairlines()
     api.Link.Library.SetSplit(true)
     unregisterView = api.Views.Register("fullplayer", VIEW)
     unsubscribeState = api.State.Subscribe("*", OnState)
     pcall(frame.RegisterEvent, frame, "DISPLAY_SIZE_CHANGED")
     pcall(frame.RegisterEvent, frame, "UI_SCALE_CHANGED")
+    -- The first frame the player sees is current.
+    Window.Changed(nil, api.State.Get())
 end
 
 local function OnHidden()
@@ -412,9 +499,7 @@ local function EndSizing()
     RestorePlace(true)
 end
 
--- Builds the frame once, on first use.
-function Build()
-    if frame then return end
+local function BuildFrame()
     local api = Api()
     frame = CreateFrame("Frame", FRAME_NAME, UIParent)
     frame:Hide()
@@ -471,7 +556,8 @@ function Build()
     frame:SetScript("OnEvent", OnEvent)
     api.Widgets.AttachThemeAutoRestyle(frame, ApplyStyle, OnShowed, OnHidden)
 
-    if type(UISpecialFrames) == "table" then
+    if not specialListed and type(UISpecialFrames) == "table" then
+        specialListed = true
         local listed = false
         for _, name in ipairs(UISpecialFrames) do
             if name == FRAME_NAME then listed = true end
@@ -480,7 +566,33 @@ function Build()
     end
 
     RestorePlace(false)
+    -- Content builders; the list may grow while it runs.
+    local i = 1
+    while buildCallbacks[i] do
+        buildCallbacks[i](regions, layout)
+        i = i + 1
+    end
     api.Widgets.StackWindow(frame)
+    built = true
+end
+
+-- Builds the frame once, on first use, all or nothing: a failure hides and orphans what
+-- was made and forgets it, so the next Open builds again from nothing (the new frame
+-- takes the global name over).
+function Build()
+    if frame then return end
+    local ok, err = pcall(BuildFrame)
+    if ok then return end
+    if frame then
+        pcall(frame.Hide, frame)
+        if frame.SetParent then pcall(frame.SetParent, frame, nil) end
+    end
+    frame, regions, groups, background, edges, grip, gripTexture, dragRegion, layout =
+        nil, nil, nil, nil, nil, nil, nil, nil, nil
+    built = false
+    running = nil
+    rawset(_G, FRAME_NAME, nil)
+    error(err, 0)
 end
 
 -- The four empty regions the other files fill: top bar, sidebar, page, bottom bar.

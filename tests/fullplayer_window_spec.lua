@@ -46,7 +46,13 @@ local function FakeGroup()
         return anim
     end
     function group:Play() self.plays = self.plays + 1; self.playing = true end
-    function group:Stop() self.stops = self.stops + 1; self.playing = false end
+    -- As the client does: stopping a playing group fires its OnFinished with requested = true.
+    function group:Stop()
+        self.stops = self.stops + 1
+        local was = self.playing
+        self.playing = false
+        if was and self.scripts.OnFinished then self.scripts.OnFinished(self, true) end
+    end
     function group:IsPlaying() return self.playing end
     function group:SetToFinalAlpha() end
     -- What the client does when the animation runs to its end.
@@ -61,7 +67,7 @@ local CurrentRig
 
 local function NewRig(options)
     options = options or {}
-    local rig = { frames = {}, named = {}, printed = {}, calls = {}, groups = {} }
+    local rig = { frames = {}, named = {}, printed = {}, chat = {}, calls = {}, groups = {} }
     CurrentRig = rig
     local realCreateFrame = CreateFrame
 
@@ -86,6 +92,11 @@ local function NewRig(options)
         local frame = realCreateFrame(frameType, name, parent, template)
         rig.frames[#rig.frames + 1] = frame
         if name then rig.named[name] = frame end
+        function frame:GetLeft() return rig.rect and rig.rect[1] end
+        function frame:GetBottom() return rig.rect and rig.rect[2] end
+        function frame:GetRight() return rig.rect and rig.rect[3] end
+        function frame:GetTop() return rig.rect and rig.rect[4] end
+        function frame:SetResizeBounds(...) rig.bounds = { ... } end
         function frame:CreateAnimationGroup()
             local group = FakeGroup()
             rig.groups[#rig.groups + 1] = group
@@ -95,8 +106,8 @@ local function NewRig(options)
     end
 
     local uiParent = realCreateFrame("Frame", nil, nil)
-    function uiParent:GetWidth() return 1920 end
-    function uiParent:GetHeight() return 1080 end
+    function uiParent:GetWidth() return options.screenW or 1920 end
+    function uiParent:GetHeight() return options.screenH or 1080 end
 
     local api
     api = {
@@ -130,8 +141,9 @@ local function NewRig(options)
                 WantIndexThrough = function() end,
             },
             Search = {
-                Submit = function() end, OpenArtist = function() end, Open = function() end,
-                Back = function() end, RestoreOpen = function() end,
+                Submit = function() return true end, OpenArtist = function() return true end,
+                Open = function() return true end, Back = function() return true end,
+                RestoreOpen = function() end,
             },
             Protocol = {
                 ROW_ARTIST = 3, ROW_PLAYLIST = 1,
@@ -189,6 +201,7 @@ local function NewRig(options)
         WoWifyFullPlayerDB = options.db,
         WoWifyFullPlayerFrame = false,
         print = function(text) rig.printed[#rig.printed + 1] = tostring(text) end,
+        DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) rig.chat[#rig.chat + 1] = tostring(text) end },
     })
     rawset(_G, "WoWifyFullPlayerFrame", nil)
 
@@ -498,4 +511,243 @@ T("a frame that cannot be built leaves the window closed", function()
     assertEqual(ok, false, "the error reaches the caller")
     assertEqual(rig.impl.IsOpen(), false, "closed")
     assertEqual(rig.Last("SetSuppressed")[2], false, "small player left alone")
+end)
+
+-- ---- Fix list: failure path, show, animation, navigation, hooks ---------------
+
+T("a builder that throws once fails the open and the next open builds from nothing", function()
+    local rig = Loaded()
+    local calls = 0
+    rig.ns.Window.OnBuild(function()
+        calls = calls + 1
+        if calls == 1 then error("boom") end
+    end)
+    assertEqual(pcall(rig.impl.Open, true), false, "the error reaches the caller")
+    assertEqual(rig.impl.IsOpen(), false, "closed")
+    assertEqual(rig.Last("SetSuppressed")[2], false, "small player back")
+    assertEqual(rig.Last("NoteOpen")[2], false, "NoteOpen(false)")
+    local failed = rig.Frame()
+    assertEqual(failed:IsShown(), false, "the failed frame is hidden")
+    rig.impl.Open(true)
+    assert(rig.Frame() ~= failed, "a new frame")
+    assertEqual(calls, 2, "the builder ran again")
+    assertEqual(rig.impl.IsOpen(), true, "open")
+    assertEqual(rig.Frame():IsShown(), true, "shown")
+    assert(rig.views.fullplayer, "view registered")
+    assertEqual(rig.split, true, "split on")
+    local found = 0
+    for _, name in ipairs(UISpecialFrames) do
+        if name == "WoWifyFullPlayerFrame" then found = found + 1 end
+    end
+    assertEqual(found, 1, "listed once")
+    rig.ns.Window.Regions()
+end)
+
+T("a failed build in the Stack step is also built again", function()
+    local rig = Loaded()
+    local fail = true
+    rig.api.Widgets.StackWindow = function() if fail then error("boom") end end
+    assertEqual(pcall(rig.impl.Open, true), false, "fails")
+    fail = false
+    rig.impl.Open(true)
+    assertEqual(rig.impl.IsOpen(), true, "open")
+    assert(rig.views.fullplayer, "view registered")
+end)
+
+T("builders get the regions and the layout once, before the first show, in order", function()
+    local rig = Loaded()
+    local order, shown = {}, nil
+    rig.ns.Window.OnBuild(function(regions, layout)
+        order[#order + 1] = "a"
+        shown = rig.Frame():IsShown()
+        assert(regions.top and regions.sidebar and regions.page and regions.bottom, "regions")
+        assertEqual(layout.sidebar, 250, "layout")
+    end)
+    rig.ns.Window.OnBuild(function() order[#order + 1] = "b" end)
+    assertEqual(#order, 0, "not before the build")
+    rig.impl.Open(true)
+    rig.impl.Close(true)
+    rig.impl.Open(true)
+    assertEqual(table.concat(order), "ab", "once, in order")
+    assertEqual(shown, false, "not shown yet")
+    rig.ns.Window.OnBuild(function() order[#order + 1] = "c" end)
+    assertEqual(table.concat(order), "abc", "runs at once when the frame exists")
+end)
+
+T("the theme callbacks run on show and on a theme change, only while shown", function()
+    local rig = Loaded()
+    local seen = 0
+    rig.ns.Window.OnTheme(function(theme)
+        assert(theme.baseBg, "theme")
+        seen = seen + 1
+    end)
+    rig.impl.Open(true)
+    assertEqual(seen, 1, "on show")
+    rig.themeFn(rig.api.Themes.Current())
+    assertEqual(seen, 2, "on a change")
+    rig.impl.Close(true)
+    assertEqual(rig.themeFn, nil, "no subscription while hidden")
+end)
+
+T("hairlines are refreshed on every show", function()
+    local rig = Loaded()
+    rig.impl.Open(true)
+    local first = rig.Count("Refresh")
+    rig.api.Widgets.RefreshHairlines = function() rig.Call("Refresh") end
+    rig.impl.Close(true)
+    rig.impl.Open(true)
+    assertEqual(rig.Count("Refresh") - first, 1, "refreshed on the second show")
+end)
+
+T("the frame is faded out before it is shown for an animated open", function()
+    local rig = Loaded()
+    local alpha, atShow = 1, nil
+    rig.api.Widgets.StackWindow = function(f)
+        function f:SetAlpha(a) alpha = a end
+        local show = f.Show
+        function f:Show() atShow = alpha; return show(self) end
+    end
+    rig.impl.Open()
+    assertEqual(atShow, 0, "alpha at show")
+    Playing(rig):Finish()
+    assertEqual(alpha, 1, "whole after the opening")
+end)
+
+T("the animations are linear, like the progress that reverses them", function()
+    local rig = Loaded()
+    rig.impl.Open()
+    for _, group in ipairs(rig.groups) do
+        for _, anim in ipairs(group.animations) do
+            for _, call in ipairs(anim.calls) do
+                assert(call[1] ~= "SetSmoothing", "no smoothing")
+            end
+        end
+    end
+end)
+
+T("a finish that arrives after the group was stopped changes nothing", function()
+    local rig = Loaded()
+    rig.impl.Open()
+    local opening = Playing(rig)
+    rig.impl.Close()
+    local closing = Playing(rig)
+    assert(opening.stops >= 1, "stopped")
+    opening.scripts.OnFinished(opening, false)
+    opening.scripts.OnFinished(opening, true)
+    assertEqual(closing.playing, true, "the closing still runs")
+    assertEqual(rig.Frame():IsShown(), true, "still shown")
+    closing:Finish()
+    assertEqual(rig.Frame():IsShown(), false, "hidden by its own finish")
+    -- And a late finish of the closing group cannot hide a window opened since.
+    rig.impl.Open(true)
+    closing.scripts.OnFinished(closing, false)
+    assertEqual(rig.impl.IsOpen(), true, "still open")
+    assertEqual(rig.Frame():IsShown(), true, "still shown")
+end)
+
+T("a second show without a hide subscribes once", function()
+    local rig = Loaded()
+    rig.impl.Open(true)
+    rig.Frame().scripts.OnShow(rig.Frame())
+    assertEqual(rig.Count("StateSubscribe"), 1, "one subscription")
+    assertEqual(rig.Count("ViewRegister"), 1, "one view")
+end)
+
+T("the resize maximum is never below the minimum", function()
+    local rig = Loaded({ screenW = 500, screenH = 300 })
+    rig.impl.Open(true)
+    local layout = rig.ns.Layout
+    assert(rig.bounds[3] >= layout.MIN_WIDTH, "max width")
+    assert(rig.bounds[4] >= layout.MIN_HEIGHT, "max height")
+end)
+
+T("the place is not saved while the opening runs", function()
+    local db = { width = 1200, height = 720 }
+    local rig = Loaded({ db = db })
+    rig.impl.Open()
+    local drag
+    for _, f in ipairs(rig.frames) do
+        if f.scripts and f.scripts.OnDragStop then drag = f end
+    end
+    rig.rect = { 100, 100, 500, 400 }
+    drag.scripts.OnDragStop(drag)
+    assertEqual(db.width, 1200, "unchanged during the animation")
+    Playing(rig):Finish()
+    drag.scripts.OnDragStop(drag)
+    assertEqual(db.width, 400, "saved once it ran")
+end)
+
+T("core stops listening for ADDON_LOADED after its own load", function()
+    local rig = Loaded()
+    assertEqual(not rig.coreFrame.events.ADDON_LOADED, true, "unregistered")
+end)
+
+T("core stops listening after a version mismatch too", function()
+    local rig = NewRig({ apiVersion = 2 })
+    rig.Load()
+    assertEqual(not rig.coreFrame.events.ADDON_LOADED, true, "unregistered")
+end)
+
+T("a layout callback registered late hears the current layout at once", function()
+    local rig = Loaded()
+    local seen = {}
+    rig.ns.Window.OnLayout(function(layout) seen[#seen + 1] = layout end)
+    assertEqual(#seen, 0, "no frame yet, nothing to say")
+    rig.impl.Open(true)
+    local late = {}
+    rig.ns.Window.OnLayout(function(layout) late[#late + 1] = layout end)
+    assertEqual(#late, 1, "called once")
+    assertEqual(late[1], rig.ns.Window.GetLayout(), "the current layout")
+end)
+
+T("painters run once on every show with everything changed", function()
+    local rig = Loaded()
+    local seen = {}
+    rig.ns.Window.OnState(function(changed, state) seen[#seen + 1] = { changed, state } end)
+    rig.impl.Open(true)
+    assertEqual(#seen >= 1, true, "painted on show")
+    assertEqual(seen[#seen][1], nil, "nil means everything")
+    assertEqual(type(seen[#seen][2]), "table", "a snapshot")
+    local before = #seen
+    rig.impl.Close(true)
+    rig.impl.Open(true)
+    assertEqual(#seen > before, true, "again on the second show")
+end)
+
+T("Go, Back and Forward paint after navigating and never while hidden", function()
+    local rig = Loaded()
+    local paints = 0
+    rig.ns.Window.OnState(function(changed) if changed == nil then paints = paints + 1 end end)
+    local ok = rig.ns.Window.Go({ kind = "search", query = "abc" })
+    assertEqual(ok, true, "navigates while hidden")
+    assertEqual(paints, 0, "no painting while hidden")
+    assertEqual(rig.ns.nav:Current().kind, "search", "went")
+    rig.impl.Open(true)
+    paints = 0
+    rig.ns.Window.Go({ kind = "library" })
+    assertEqual(paints, 1, "Go paints")
+    assertEqual(rig.ns.nav:Current().kind, "library", "at the library")
+    assertEqual(rig.ns.Window.Back(), true, "back")
+    assertEqual(paints, 2, "Back paints")
+    assertEqual(rig.ns.nav:Current().kind, "search", "at the search")
+    assertEqual(rig.ns.Window.Forward(), true, "forward")
+    assertEqual(paints, 3, "Forward paints")
+end)
+
+T("a refused navigation paints, says its reason, and an empty query stays quiet", function()
+    local rig = Loaded()
+    rig.impl.Open(true)
+    local paints = 0
+    rig.ns.Window.OnState(function(changed) if changed == nil then paints = paints + 1 end end)
+    local ok, reason = rig.ns.Window.Back()
+    assertEqual(ok, false, "refused")
+    assertEqual(paints, 1, "painted anyway")
+    assertEqual(#rig.chat, 1, "said once")
+    assert(rig.chat[1]:find(reason, 1, true), "the reason is in the line")
+    assert(rig.chat[1]:find("WoWify", 1, true), "with the prefix")
+    ok, reason = rig.ns.Window.Go({ kind = "search", query = "" })
+    assertEqual(ok, false, "empty query refused")
+    assertEqual(reason, "empty query", "reason")
+    assertEqual(#rig.chat, 1, "nothing said")
+    assertEqual(paints, 2, "still painted")
 end)
