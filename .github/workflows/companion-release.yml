@@ -180,7 +180,9 @@ jobs:
           $za = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $bad = @($za.Entries | Where-Object {
-              $_.FullName.Contains('\') -or -not $_.FullName.StartsWith('WoWify_FullPlayer/')
+              $_.FullName.Contains('\') -or -not $_.FullName.StartsWith('WoWify_FullPlayer/') -or
+                $_.FullName -eq 'WoWify_FullPlayer/UI/Harness.lua' -or
+                $_.FullName.StartsWith('WoWify_FullPlayer/media/src/')
             })
             if ($bad.Count -gt 0) {
               $bad | ForEach-Object { Write-Error "Bad entry: $($_.FullName)" }
