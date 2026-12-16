@@ -1719,3 +1719,20 @@ test("together: leaving, being removed and the end all withdraw the session's pe
     assertEqual(c.withdrawn, 1, "ended")
     assertEqual(h.withdrawn, nil, "the host follows nobody")
 end)
+
+test("together: a queue changed by a song request goes out at once, inside the 3 s spacing", function()
+    Load()
+    local w, h, a = Party()
+    w:Advance(6)
+    local function queues() return w:Count("queue", { from_name = "Host-Realm", chatType = "RAID" }) end
+    h.queue = { { title = "First", artist = "Band" } }
+    w:Advance(0.5)
+    local n = queues()
+    assertTrue(n >= 1)
+    assertTrue(h.s:Request(Id(5), "Asked For", "Band", "queue"))
+    h.queue = { { title = "First", artist = "Band" }, { title = "Asked For", artist = "Band" } }
+    w:Advance(0.5)
+    assertTrue(queues() > n, "sent without waiting out the spacing")
+    assertEqual(a.s:View().queue[2].title, "Asked For")
+    assertEqual(a.s:View().queue[2].by, "Host-Realm")
+end)

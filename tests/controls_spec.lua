@@ -392,6 +392,16 @@ test("QueueTrack sends the golden payload and patches nothing", function()
     assertEqual(Snapshot(ns), before)
 end)
 
+test("QueueTrack hurries the queue, so the new song shows without the usual wait", function()
+    local ns, C = Fresh()
+    local hurried = 0
+    ns.Link.Session.HurryQueue = function() hurried = hurried + 1 end
+    assertEqual(C.QueueTrack("4uLU6hMCjMI75M1A2tKUQC"), true)
+    assertEqual(hurried, 1)
+    assertEqual(C.QueueTrack("not an id"), false)
+    assertEqual(hurried, 1, "nothing sent, nothing hurried")
+end)
+
 test("PlayTrack and QueueTrack refuse bad ids, bad positions, no link and a refused send", function()
     local ns, C = Fresh()
     assertEqual(C.PlayTrack("short", 1), false, "bad id")

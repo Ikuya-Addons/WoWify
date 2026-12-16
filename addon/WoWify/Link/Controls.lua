@@ -320,5 +320,7 @@ function Controls.QueueTrack(trackId)
     if reason then return false, reason end
     local ok, why = ns.Link.Session.Command(payload, {})
     if not ok then return false, why or "command refused" end
+    -- The queue is about to change: have it read again as soon as it has.
+    if ns.Link.Session.HurryQueue then ns.Link.Session.HurryQueue() end
     return true
 end

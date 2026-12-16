@@ -813,8 +813,14 @@ end
 
 -- The queue was just edited: the next tick asks for it again as soon as a state
 -- announces a new revision, without waiting out the usual spacing between asks.
+-- The new revision comes with a state, so one is asked for a second from now (the
+-- music app needs a moment to change its queue) instead of at the next heartbeat.
+local HURRY_STATE_SECONDS = 1
+
 function Session.HurryQueue()
     lastQueueAskAt = -math.huge
+    local soon = Now() + HURRY_STATE_SECONDS
+    if nextHeartbeatAt > soon then nextHeartbeatAt = soon end
 end
 
 -- One housekeeping pass, every TICK_SECONDS.

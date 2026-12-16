@@ -744,6 +744,9 @@ local function CarryOutRequest(self, trackId, title, artist, mode, by)
     if mode ~= "now" then
         self.requests[#self.requests + 1] = { title = title, artist = artist, by = by }
         if #self.requests > 20 then table.remove(self.requests, 1) end
+        -- Someone is waiting to see this in "Up next": the changed queue goes out as
+        -- soon as the player shows it, without the usual spacing between queue messages.
+        self.queueAt = nil
     end
     Announce(self, by, mode, title)
     return true
