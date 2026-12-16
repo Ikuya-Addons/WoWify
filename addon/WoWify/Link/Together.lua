@@ -1042,12 +1042,16 @@ end
 
 local function OnInvite(self, f, sender, chatType, sid)
     ExpirePending(self)
-    if self.role ~= "none" or self.pending then return end
+    -- Why the last invite was not shown, for the debug readout: one word, kept in memory only.
+    self.inviteDrop = nil
+    if self.role ~= "none" or self.pending then self.inviteDrop = "busy"; return end
     local d = self.deps
-    if (d.invitesEnabled and not d.invitesEnabled()) or d.isIgnored(sender) then return end
-    if not INVITE_CARRIERS[chatType] or not Same(f[1], sender) then return end
+    if d.invitesEnabled and not d.invitesEnabled() then self.inviteDrop = "invites off"; return end
+    if d.isIgnored(sender) then self.inviteDrop = "ignored"; return end
+    if not INVITE_CARRIERS[chatType] then self.inviteDrop = "channel " .. tostring(chatType); return end
+    if not Same(f[1], sender) then self.inviteDrop = "name " .. tostring(f[1]) .. " / " .. sender; return end
     local declined = self.declined[Key(sender)]
-    if declined and d.now() - declined < INVITE_COOLDOWN then return end
+    if declined and d.now() - declined < INVITE_COOLDOWN then self.inviteDrop = "declined lately"; return end
     self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX), at = d.now() }
     Mark(self)
 end

@@ -39,6 +39,9 @@ local promptFrame, promptText, promptShownFor
 
 local function Together() return ns.Link.Together end
 
+-- Counts for the debug command: what went out, what came in. Memory only.
+local diag = { sent = 0, refused = 0, refusal = nil, heard = 0, last = nil }
+
 -- ---------------------------------------------------------------------------
 -- Names.
 
@@ -100,7 +103,13 @@ local function Send(prefix, text, chatType, target)
         chatType = "INSTANCE_CHAT"
     end
     local ok, result = pcall(api, prefix, text, chatType, target)
-    return ok and TogetherWire.IsSendSuccess(result)
+    local sent = ok and TogetherWire.IsSendSuccess(result)
+    if sent then
+        diag.sent = diag.sent + 1
+    else
+        diag.refused, diag.refusal = diag.refused + 1, chatType .. " " .. tostring(result)
+    end
+    return sent
 end
 
 local function IsIgnored(name)
@@ -507,6 +516,7 @@ local handlers = {}
 function handlers.CHAT_MSG_ADDON(prefix, text, channel, sender)
     local T = Together()
     if (prefix ~= T.PREFIX_SYNC and prefix ~= T.PREFIX_CHAT) or not session then return end
+    diag.heard, diag.last = diag.heard + 1, tostring(channel) .. " " .. tostring(sender)
     session:OnMessage(prefix, text, channel, TogetherWire.NormalizeName(sender))
 end
 
@@ -552,6 +562,13 @@ function TogetherWire.Stop()
     if ticker then ticker:Cancel() end
     ticker, session, playerState, playerKey = nil, nil, nil, ""
     HidePrompt()
+end
+
+-- One line for the debug command: messages sent and refused, messages heard, and why
+-- the last invite was not shown.
+function TogetherWire.DebugLine()
+    return ns.L.WOWIFY_TOGETHER_DEBUG:format(tostring(Me()), tostring(session ~= nil), diag.sent, diag.refused,
+        diag.refusal or "-", diag.heard, diag.last or "-", session and session.inviteDrop or "-")
 end
 
 -- The one live session, or nil before Start.

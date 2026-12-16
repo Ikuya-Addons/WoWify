@@ -206,6 +206,9 @@ local function HandleSlashCommand(msg)
                 link.probes, link.generations,
                 link.decoded, link.noChange, link.abandoned, link.discarded, link.refused))
         end
+        if ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.DebugLine then
+            print(ns.Link.TogetherWire.DebugLine())
+        end
         local d = ns.Player.DebugState and ns.Player.DebugState()
         if not d then
             print("WoWify: the player has not been built this session.")

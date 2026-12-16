@@ -438,6 +438,8 @@ L.WOWIFY_QUICKMENU_UNAVAILABLE = "WoWify: the quick menu isn't available on this
 
 -- Link/Session.lua and /wowify debug. The nonce is 8 hex digits (a %s).
 L.WOWIFY_LINK_NONCE = "WoWify link: session nonce %s. To test without the companion, type /wowify linkcheck"
+L.WOWIFY_TOGETHER_DEBUG = "WoWify listen along: me=%s running=%s sent=%d refused=%d (last: %s) heard=%d (last: %s) "
+    .. "invite not shown: %s"
 L.WOWIFY_LINK_DEBUG = "WoWify link: nonce=%s connected=%s cadence=%s gen=%d lastPayload=%s requests=%d commands=%d "
     .. "repeats=%d stale=%d probes=%d generations=%d (decoded=%d nochange=%d abandoned=%d discarded=%d) "
     .. "refused=%d"
