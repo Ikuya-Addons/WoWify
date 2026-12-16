@@ -484,6 +484,7 @@ local function Refresh(view)
     if key ~= playerKey then
         playerKey = key
         if ns.Player and ns.Player.Refresh then ns.Player.Refresh() end
+        if ns.Views and ns.Views.Refresh then ns.Views.Refresh() end
     end
 
     if ns.Together and ns.Together.Refresh then ns.Together.Refresh(view) end

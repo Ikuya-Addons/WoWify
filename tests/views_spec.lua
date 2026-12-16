@@ -62,3 +62,13 @@ test("registering an id again replaces the view", function()
     assertEqual(Views.Any("IsVisible"), false, "the first is replaced")
     assertEqual(Views.Any("ShowsQueue"), true)
 end)
+
+test("Refresh calls every view that has a Refresh, and one error does not stop the rest", function()
+    local Views = Fresh()
+    local calls = 0
+    Views.Register("a", { Refresh = function() error("broken") end })
+    Views.Register("b", { Refresh = function() calls = calls + 1 end })
+    Views.Register("c", { IsVisible = function() return true end })
+    Views.Refresh()
+    assertEqual(calls, 1)
+end)

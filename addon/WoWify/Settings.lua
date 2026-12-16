@@ -778,6 +778,7 @@ local function RegisterGeneralSection(category)
         if ns.Player and ns.Player.Refresh then
             ns.Player.Refresh()
         end
+        if ns.Views and ns.Views.Refresh then ns.Views.Refresh() end
     end
     local scrollTitleSetting = Settings.RegisterProxySetting(
         category, "WOWIFY_COMPACT_SCROLL_TITLE", Settings.VarType.Boolean,

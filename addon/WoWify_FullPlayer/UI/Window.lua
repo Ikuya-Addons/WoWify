@@ -420,6 +420,8 @@ local VIEW = {
     IsVisible = ShowsLibrary,
     ShowsLibrary = ShowsLibrary,
     ShowsSearch = function() return ns.pages:ShowsSearch() end,
+    -- A change no State key announces (the Listen Along role, a setting): repaint everything.
+    Refresh = function() Window.Changed(nil, Api().State.Get()) end,
 }
 
 local function RefreshHairlines()
