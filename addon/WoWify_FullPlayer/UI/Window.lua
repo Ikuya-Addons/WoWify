@@ -370,6 +370,8 @@ function Window.Open(instant)
 end
 
 function Window.Close(instant)
+    -- Hidden with the whole UI: no fade could play, so it closes at once.
+    if frame and frame:IsShown() and not frame:IsVisible() then instant = true end
     Request(instant and "hidden" or "close")
 end
 
@@ -488,7 +490,9 @@ local function OnShowed()
     unsubscribeState = api.State.Subscribe("*", OnState)
     pcall(frame.RegisterEvent, frame, "DISPLAY_SIZE_CHANGED")
     pcall(frame.RegisterEvent, frame, "UI_SCALE_CHANGED")
-    -- The first frame the player sees is current.
+    -- A page waiting on the library takes its next step with what arrived while hidden,
+    -- and the first frame the player sees is current.
+    ns.pages:Advance()
     Window.Changed(nil, api.State.Get())
 end
 
