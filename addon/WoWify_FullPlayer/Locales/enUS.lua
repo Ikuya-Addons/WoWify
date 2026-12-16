@@ -21,4 +21,13 @@ L.FULLPLAYER_SEARCH_LOST = "Search did not answer"
 -- Core.lua.
 L.FULLPLAYER_VERSION_MISMATCH = "WoWify and WoWify - Full Player are different versions. Update both."
 
+-- UI/TopBar.lua.
+L.FULLPLAYER_BACK = "Back"
+L.FULLPLAYER_FORWARD = "Forward"
+L.FULLPLAYER_NO_BACK = "There is no earlier page"
+L.FULLPLAYER_NO_FORWARD = "There is no later page"
+L.FULLPLAYER_CLOSE = "Close"
+L.FULLPLAYER_SEARCH_PLACEHOLDER = "Search"
+L.FULLPLAYER_SEARCH_CLEAR = "Clear"
+
 ns.L = L
