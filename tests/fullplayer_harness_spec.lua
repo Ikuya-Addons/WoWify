@@ -90,7 +90,7 @@ local function NewRig(options)
     end
     local api
     api = {
-        apiVersion = options.apiVersion or 1,
+        apiVersion = options.apiVersion or 2,
         State = main.State, Link = main.Link, Themes = main.Themes, Player = main.Player,
         Browser = main.Browser, Views = main.Views, L = main.L, Panes = {},
         GetDB = function() return {} end,
@@ -510,7 +510,7 @@ T("no fixture string holds an unescaped pipe", function()
 end)
 
 T("a Full Player that never started makes Run print one line and stop", function()
-    local rig = Loaded({ apiVersion = 2 })
+    local rig = Loaded({ apiVersion = 1 })
     assertEqual(rig.ns.Window.IsOpen(), false, "closed")
     local before = #rig.printed
     local ok = rig.ns.Harness.Run("library")

@@ -266,7 +266,29 @@ local function LyricsEnabled()
     return (ns.db == nil) or (ns.db.lyricsEnabled ~= false)
 end
 
-function Lyrics.Create(parent)
+-- What a right click on a line does. `opts.onRightClick` set to a function
+-- replaces the default; `false` means nothing; unset means `default`.
+-- Returns the function to call, or nil for nothing.
+function Lyrics.RightClickAction(opts, default)
+    local custom = opts and opts.onRightClick
+    if custom == false then
+        return nil
+    elseif custom ~= nil then
+        return custom
+    end
+    return default
+end
+
+-- The frame the Follow button sits inside, or nil for the default place under
+-- the outermost window.
+function Lyrics.FollowAnchor(opts)
+    return opts and opts.followAnchor or nil
+end
+
+-- `opts` (optional): `followAnchor`, a frame the Follow button is placed
+-- inside; `onRightClick`, a function called for a right click on a line in
+-- place of the player window's menu, or false for no action.
+function Lyrics.Create(parent, opts)
     local frame = CreateFrame("Frame", nil, parent)
 
     local shownLines = {} -- the lines of the last render, for the click targets
@@ -318,9 +340,9 @@ function Lyrics.Create(parent)
         -- A line takes the mouse, so the player window's right-click menu is
         -- opened from here.
         button:SetScript("OnMouseUp", function(_, mouseButton)
-            if mouseButton == "RightButton" and ns.Player and ns.Player.ToggleQuickMenu then
-                ns.Player.ToggleQuickMenu()
-            end
+            if mouseButton ~= "RightButton" then return end
+            local action = Lyrics.RightClickAction(opts, ns.Player and ns.Player.ToggleQuickMenu)
+            if action then action() end
         end)
         button:SetScript("OnClick", function()
             local state = ns.State.Get()
@@ -359,6 +381,12 @@ function Lyrics.Create(parent)
     -- The button hangs under the window the pane is in, at its right end, so
     -- it covers no line. The window is the pane's outermost ancestor.
     local function PlaceFollow()
+        local anchor = Lyrics.FollowAnchor(opts)
+        if anchor then
+            frame.Follow:ClearAllPoints()
+            frame.Follow:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -FOLLOW_BUTTON_GAP, FOLLOW_BUTTON_GAP)
+            return
+        end
         local window = frame
         while window:GetParent() and window:GetParent() ~= UIParent do
             window = window:GetParent()

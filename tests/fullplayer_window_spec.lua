@@ -111,7 +111,7 @@ local function NewRig(options)
 
     local api
     api = {
-        apiVersion = options.apiVersion or 1,
+        apiVersion = options.apiVersion or 2,
         Player = {
             SetSuppressed = function(on, seconds) Call("SetSuppressed", on, seconds) end,
             GetRect = function() return nil end,
@@ -261,7 +261,7 @@ T("core registers for ADDON_LOADED and ignores other addons", function()
 end)
 
 T("a main addon of another api version registers nothing and says so once", function()
-    local rig = NewRig({ apiVersion = 2 })
+    local rig = NewRig({ apiVersion = 1 })
     rig.Load()
     rig.Load()
     assertEqual(rig.Count("Register"), 0, "registered")
@@ -728,7 +728,7 @@ T("core stops listening for ADDON_LOADED after its own load", function()
 end)
 
 T("core stops listening after a version mismatch too", function()
-    local rig = NewRig({ apiVersion = 2 })
+    local rig = NewRig({ apiVersion = 1 })
     rig.Load()
     assertEqual(not rig.coreFrame.events.ADDON_LOADED, true, "unregistered")
 end)

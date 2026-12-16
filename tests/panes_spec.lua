@@ -872,3 +872,17 @@ test("tabs share a narrow row, and never go below the least padding", function()
     assertEqual(190 + 5 * 2 * pad + 4 * 2 <= 272, true, "the tabs fit the row")
     assertEqual(Tabs.FitPadding(150, 190, 5), 2, "the least padding")
 end)
+
+test("a lyrics pane takes its right click and Follow place from its options", function()
+    local Lyrics = FreshLyrics()
+    local default = function() end
+    local custom = function() end
+    assertEqual(Lyrics.RightClickAction(nil, default), default, "no options: the default")
+    assertEqual(Lyrics.RightClickAction({}, default), default, "empty options: the default")
+    assertEqual(Lyrics.RightClickAction({ onRightClick = custom }, default), custom, "a function replaces it")
+    assertEqual(Lyrics.RightClickAction({ onRightClick = false }, default), nil, "false does nothing")
+    local anchor = {}
+    assertEqual(Lyrics.FollowAnchor(nil), nil, "no options: under the window")
+    assertEqual(Lyrics.FollowAnchor({}), nil, "empty options: under the window")
+    assertEqual(Lyrics.FollowAnchor({ followAnchor = anchor }), anchor, "inside the given frame")
+end)
