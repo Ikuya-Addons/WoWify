@@ -852,6 +852,19 @@ test("a list not found in a partly loaded index is waited for", function()
     assertEqual(env.lastArgs[1], 3)
 end)
 
+test("Try again on a failed index asks the library for it again, and only then", function()
+    local env = Env()
+    env.pages:Open({ kind = "library" })
+    env.indexFailed = true
+    env.pages:Open({ kind = "library" })
+    assertEqual(Count(env, "Library.Back"), 0, "plain navigation does not retry")
+    env.pages:Open({ kind = "library" }, { retry = true })
+    assertEqual(Count(env, "Library.Back"), 1, "the retry does")
+    env.indexFailed = false
+    env.pages:Open({ kind = "library" }, { retry = true })
+    assertEqual(Count(env, "Library.Back"), 1, "nothing to retry on a sound index")
+end)
+
 test("a failed index is a problem, not a wait", function()
     local env = Env()
     TwoLists(env)

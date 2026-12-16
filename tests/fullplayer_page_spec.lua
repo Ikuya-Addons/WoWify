@@ -83,7 +83,7 @@ local function Rig()
             OnState = function(fn) rig.painters.state = fn end,
             OnTheme = function(fn) rig.painters.theme = fn end,
             OnLayout = function(fn) rig.painters.layout = fn end,
-            Go = function(address) rig.gos[#rig.gos + 1] = address; return true end,
+            Go = function(address, o) rig.gos[#rig.gos + 1] = address; rig.goOpts = o; return true end,
         },
     }
     assert(loadfile(PATH))("WoWify_FullPlayer", ns)
@@ -300,6 +300,7 @@ test("a problem shows its text and a Try again that opens the current address ag
         rig.retry.scripts.OnClick(rig.retry)
         assertEqual(#rig.gos, 1)
         assertEqual(rig.gos[1], rig.current, "the current address")
+        assertEqual(rig.goOpts and rig.goOpts.retry, true, "as a retry")
         -- A failed model without a stated problem still says so and offers the retry.
         rig.problem = nil
         rig.view = { rows = {}, loading = false, failed = true }

@@ -702,6 +702,20 @@ T("a layout callback registered late hears the current layout at once", function
     assertEqual(late[1], rig.ns.Window.GetLayout(), "the current layout")
 end)
 
+T("an error in a painter stays out of the main addon's state change and is reported once", function()
+    local rig = Loaded()
+    local reports = 0
+    local old = _G.geterrorhandler
+    _G.geterrorhandler = function() return function() reports = reports + 1 end end
+    rig.impl.Open(true)
+    rig.ns.Window.OnState(function(changed) if changed ~= nil then error("painter") end end)
+    local ok = pcall(rig.stateFn, { position = true }, {})
+    local again = pcall(rig.stateFn, { position = true }, {})
+    _G.geterrorhandler = old
+    assertEqual(ok and again, true, "nothing reaches the caller")
+    assertEqual(reports, 1, "said once")
+end)
+
 T("painters run once on every show with everything changed", function()
     local rig = Loaded()
     local seen = {}

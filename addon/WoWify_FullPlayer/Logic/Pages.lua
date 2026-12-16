@@ -371,6 +371,10 @@ local function Enter(self, address, from, opts)
     local kind = address.kind
     local Library = self.api.Link.Library
     local pending
+    if opts and opts.retry and (kind == "library" or kind == "list")
+        and Library.IndexView(self.api.State.Get()).failed then
+        Library.Back() -- Try again on a failed library: this is what asks for it again
+    end
     if kind == "library" then
         if self.api.State.Get().openList ~= nil then Library.Back() end
     elseif kind == "list" or SEARCH_KINDS[kind] then

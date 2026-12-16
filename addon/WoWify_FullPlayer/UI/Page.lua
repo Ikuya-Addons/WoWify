@@ -264,7 +264,7 @@ end
 
 local function OnRetry()
     local current = ns.pages and ns.pages:Current()
-    if current then ns.Window.Go(current) end
+    if current then ns.Window.Go(current, { retry = true }) end
 end
 
 local function OnPanelHide()

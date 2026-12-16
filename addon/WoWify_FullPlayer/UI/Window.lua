@@ -434,10 +434,22 @@ local function ApplyStyle(theme)
     end
 end
 
-local function OnState(changed, snapshot)
+local function PaintState(changed, snapshot)
     ns.pages:Advance()
     ns.pages:Remember()
     Window.Changed(changed, snapshot)
+end
+
+-- This runs inside the main addon's state change: an error here must not stop the link
+-- or the small player. The first one goes to the client's error handler, once.
+local stateErrorSaid = false
+local function OnState(changed, snapshot)
+    local ok, err = pcall(PaintState, changed, snapshot)
+    if ok or stateErrorSaid then return end
+    stateErrorSaid = true
+    local get = _G.geterrorhandler -- UNVERIFIED: on this client; absent means no report
+    local handler = get and get()
+    if handler then pcall(handler, err) end
 end
 
 local function ShowsLibrary() return true end
