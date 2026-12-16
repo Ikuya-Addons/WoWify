@@ -562,3 +562,58 @@ test("queue view: a theme change redraws the rows of a shown list only", functio
         assertEqual(rig.refreshes, before + 1)
     end)
 end)
+
+-- ============================================================================
+-- Lyrics
+-- ============================================================================
+
+-- A fake lyrics pane that remembers how it was made.
+local function FakeLyrics(rig)
+    rig.lyricsMade = {}
+    rig.ns.api.Panes.Lyrics = {
+        Create = function(parent, opts)
+            local pane = NewFrame("Frame", parent, rig.calls)
+            rig.lyricsMade[#rig.lyricsMade + 1] = { parent = parent, opts = opts, pane = pane }
+            return pane
+        end,
+    }
+end
+
+test("lyrics view: registers, and makes no pane until its builder runs", function()
+    With(nil, function(rig)
+        FakeLyrics(rig)
+        rig.load("UI/Panel/Lyrics.lua")
+        assertEqual(type(rig.builders.lyrics), "function")
+        assertEqual(#rig.lyricsMade, 0, "nothing before the first show")
+    end)
+end)
+
+test("lyrics view: one pane, the host holds its follow button and a right click does nothing", function()
+    With(nil, function(rig)
+        FakeLyrics(rig)
+        rig.load("UI/Panel/Lyrics.lua")
+        local host = NewFrame("Frame", nil, rig.calls)
+        local view = rig.builders.lyrics(host)
+        assertEqual(#rig.lyricsMade, 1)
+        assertEqual(rig.lyricsMade[1].opts.followAnchor, host)
+        assertEqual(rig.lyricsMade[1].opts.onRightClick, false)
+        assertEqual(type(view.Paint), "function")
+        view.Paint(nil, {})
+        assertEqual(#rig.lyricsMade, 1, "a paint makes no second pane")
+    end)
+end)
+
+test("lyrics view: the pane is a child of the view's frame, which is a child of the host and fills it", function()
+    With(nil, function(rig)
+        FakeLyrics(rig)
+        rig.load("UI/Panel/Lyrics.lua")
+        local host = NewFrame("Frame", nil, rig.calls)
+        local view = rig.builders.lyrics(host)
+        assertEqual(view.frame.parent, host)
+        assertEqual(rig.lyricsMade[1].parent, view.frame, "hiding the view hides the pane")
+        local pane = rig.lyricsMade[1].pane
+        assertEqual(#pane.points, 2)
+        assertEqual(pane.points[1][2], view.frame)
+        assertEqual(pane.points[2][2], view.frame)
+    end)
+end)
