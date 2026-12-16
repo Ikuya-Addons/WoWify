@@ -19,6 +19,8 @@ such as a browser tab or another music player.
   <img src="screenshots/addon-lyrics.png" alt="The expanded player with lyrics that follow the song" width="334">
 </p>
 
+<p align="center"><em>The look is a work in progress: these pictures show WoWify as it is today, and the design will keep changing.</em></p>
+
 ## What you get
 
 - **A player in game** with the track title, artists, album, cover art, and a progress bar that
@@ -49,7 +51,9 @@ music app.
 
 ## Themes
 
-Every window comes in each theme, the Full Player too (last row; click a picture for the full size). Pick one in the addon settings, or set your own colours.
+Every window comes in each theme, the Full Player too (last row; click a picture for the full size).
+
+*The look is a work in progress: these pictures show WoWify as it is today, and the design will keep changing.* Pick one in the addon settings, or set your own colours.
 
 <table>
   <tr><th>Azeroth</th><th>Parchment</th><th>Minimal</th></tr>
