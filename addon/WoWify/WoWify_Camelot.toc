@@ -12,6 +12,7 @@
 Compat.lua
 Core.lua
 State.lua
+Views.lua
 Fixture.lua
 Link\Protocol.lua
 Link\Library.lua
