@@ -492,7 +492,7 @@ T("layout callbacks run when a breakpoint is crossed and not otherwise", functio
     rig.ns.Window.SetSize(900, 720)
     assertEqual(#seen, before + 1, "compact crossed")
     assertEqual(seen[#seen].sidebarCompact, true, "new layout")
-    assertEqual(rig.ns.Window.GetLayout().sidebar, 72, "sidebar width")
+    assertEqual(rig.ns.Window.GetLayout().sidebar, 80, "sidebar width")
 end)
 
 T("a saved size is kept inside the limits", function()

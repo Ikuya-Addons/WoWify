@@ -11,7 +11,7 @@ local Layout = {
     BOTTOM = 76,
     COMPACT_BELOW = 980,
     SIDEBAR = 250,
-    SIDEBAR_COMPACT = 72,
+    SIDEBAR_COMPACT = 80,
     TILE_MIN = 150,
 }
 ns.Layout = Layout

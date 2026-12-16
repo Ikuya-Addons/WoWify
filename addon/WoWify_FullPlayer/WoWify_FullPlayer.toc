@@ -16,6 +16,7 @@ Logic\Transition.lua
 Logic\Rows.lua
 Logic\Pages.lua
 Logic\Budget.lua
+Logic\Timing.lua
 UI\Skin.lua
 UI\Window.lua
 UI\TopBar.lua

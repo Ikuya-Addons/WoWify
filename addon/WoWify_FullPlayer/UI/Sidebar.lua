@@ -41,6 +41,7 @@ local HEAD_PAD = 8 -- the heading's and the chips' edge to their content
 local HEAD_HEIGHT = 36
 local HEAD_ICON = 20
 local CHIP_HEIGHT = 26
+local COMPACT_INSET = 4 -- the rail's edge to its rows: a cover and the scroll gutter leave no more
 local CHIP_PAD = 12 -- either side of a chip's label
 local CHIP_GAP = 6
 local SECTION_GAP = 6
@@ -407,7 +408,7 @@ end
 -- Places the heading, the chips and the list for the current layout.
 local function Arrange()
     if not panel then return end
-    local side = compact and 0 or INSET
+    local side = compact and COMPACT_INSET or INSET
     local top = INSET_Y + HEAD_HEIGHT + SECTION_GAP
     heading:ClearAllPoints()
     heading:SetPoint("TOPLEFT", panel, "TOPLEFT", INSET, -INSET_Y)
