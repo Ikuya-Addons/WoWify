@@ -1870,15 +1870,152 @@ local function EnsureBuilt()
 end
 
 -- ============================================================================
+-- Stepping aside (a larger window is open): the panel fades out and hides,
+-- and comes back afterwards. Nothing about it is reset: the panel keeps its
+-- position, layout and children, and the windows that are its children
+-- (Playlists, Search, Listen Along) go with it and return with it.
+-- ============================================================================
+
+local suppressed = false
+local wantedShown = false -- what Show/Hide last asked for while suppressed
+local fadeGroup, fadeAlpha
+local fadeDone -- what to do when the running fade ends; nil when none runs
+
+-- The pure record-keeping: what is wanted after `call` ("Show" or "Hide")
+-- arrives while suppressed. Any other call leaves it as it was.
+function Player.WantedAfter(wanted, call)
+    if call == "Show" then
+        return true
+    elseif call == "Hide" then
+        return false
+    end
+    return wanted == true
+end
+
+-- Stops a running fade and puts the panel back to full opacity, so no state
+-- is ever applied on top of a half-faded panel.
+local function StopFade()
+    fadeDone = nil
+    if fadeGroup then
+        fadeGroup:Stop()
+    end
+    if panel then
+        panel:SetAlpha(1)
+    end
+end
+
+-- Fades the panel from `from` to `to` over `seconds`, then runs `done`. With
+-- no duration, or no animation API, `done` runs at once.
+local function FadePanel(from, to, seconds, done)
+    StopFade()
+    if type(seconds) ~= "number" or seconds <= 0 or not panel.CreateAnimationGroup then
+        done()
+        return
+    end
+    if not fadeGroup then
+        -- UNVERIFIED: the animation calls follow the conventions of the fade in
+        -- UI/Widgets.lua; none has run in the client.
+        fadeGroup = panel:CreateAnimationGroup()
+        fadeAlpha = fadeGroup:CreateAnimation("Alpha")
+        fadeGroup:SetToFinalAlpha(true)
+        -- A Stop() also fires OnFinished (requested = true): only a fade that
+        -- ran to its end does what was waiting for it.
+        fadeGroup:SetScript("OnFinished", function(_, requested)
+            local waiting = fadeDone
+            fadeDone = nil
+            if not requested and waiting then
+                waiting()
+            end
+        end)
+    end
+    fadeAlpha:SetFromAlpha(from)
+    fadeAlpha:SetToAlpha(to)
+    fadeAlpha:SetDuration(seconds)
+    fadeDone = done
+    panel:SetAlpha(from)
+    fadeGroup:Play()
+end
+
+local function FadeOutAndHide(seconds)
+    FadePanel(1, 0, seconds, function()
+        panel:Hide()
+        panel:SetAlpha(1) -- never leave a hidden panel at 0: the next Show is drawn
+    end)
+end
+
+-- Steps the panel aside (on) or brings it back (off), fading over
+-- `fadeSeconds` (0 or nil: at once). On the way back the panel is shown only
+-- if a Show, rather than a Hide, was the last thing asked.
+function Player.SetSuppressed(on, fadeSeconds)
+    on = on == true
+    if on == suppressed then
+        return
+    end
+    suppressed = on
+    if on then
+        wantedShown = panel ~= nil and panel:IsShown()
+        if panel then
+            StopFade()
+            if wantedShown then
+                FadeOutAndHide(fadeSeconds)
+            end
+        end
+    elseif wantedShown then
+        EnsureBuilt()
+        StopFade()
+        panel:SetAlpha(0)
+        panel:Show()
+        FadePanel(0, 1, fadeSeconds, function() panel:SetAlpha(1) end)
+    elseif panel then
+        StopFade()
+        panel:Hide()
+    end
+end
+
+function Player.IsSuppressed()
+    return suppressed
+end
+
+-- What the player will be, once it is no longer suppressed: shown or not.
+function Player.WantedShown()
+    return wantedShown
+end
+
+-- The panel's rectangle in UIParent units: left, bottom, width, height. Nil
+-- when the panel was never built or has no layout yet; builds nothing.
+function Player.GetRect()
+    if not panel then
+        return nil
+    end
+    local left, bottom = panel:GetLeft(), panel:GetBottom()
+    local width, height = panel:GetWidth(), panel:GetHeight()
+    if not (left and bottom and width and height) then
+        return nil
+    end
+    -- The panel has its own scale: GetLeft and friends are in the panel's own
+    -- units, so convert them to UIParent's by the ratio of effective scales.
+    local ratio = (panel:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+    return left * ratio, bottom * ratio, width * ratio, height * ratio
+end
+
+-- ============================================================================
 -- Public API
 -- ============================================================================
 
 function Player.Show()
+    if suppressed then
+        wantedShown = Player.WantedAfter(wantedShown, "Show")
+        return
+    end
     EnsureBuilt()
     panel:Show()
 end
 
 function Player.Hide()
+    if suppressed then
+        wantedShown = Player.WantedAfter(wantedShown, "Hide")
+        return
+    end
     if panel then
         panel:Hide()
     end
@@ -1887,13 +2024,13 @@ end
 -- True while the panel is on screen. The link asks this to stay quiet while
 -- the player is hidden (nothing is transferred for a hidden player).
 function Player.IsShown()
-    return panel ~= nil and panel:IsShown()
+    return not suppressed and panel ~= nil and panel:IsShown()
 end
 
 -- True while the player is really drawn: shown, and so is everything it is in
 -- (the whole interface can be hidden with the player still "shown").
 function Player.IsVisible()
-    return panel ~= nil and panel:IsVisible()
+    return not suppressed and panel ~= nil and panel:IsVisible()
 end
 
 -- True while the Queue tab is on screen: the player shown, in the expanded
@@ -1966,6 +2103,13 @@ function Player.RefreshTabs()
 end
 
 function Player.Toggle()
+    if suppressed then
+        -- A larger window has the screen: a toggle closes it instead.
+        if ns.FullPlayer and ns.FullPlayer.Close then
+            ns.FullPlayer.Close()
+        end
+        return
+    end
     if panel and panel:IsShown() then
         Player.Hide()
     else

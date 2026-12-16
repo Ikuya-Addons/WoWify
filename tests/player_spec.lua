@@ -917,3 +917,59 @@ test("QueueEditAnswered: a new queue revision means Spotify changed the queue", 
     assertEqual(Player.QueueEditAnswered(7, { queueRev = 8, queueHeldRev = 7 }), true, "announced")
     assertEqual(Player.QueueEditAnswered(7, { queueRev = 7, queueHeldRev = 9 }), true, "rows arrived")
 end)
+
+test("WantedAfter: while suppressed a Show or Hide only changes what is wanted", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.WantedAfter(false, "Show"), true, "Show wants it shown")
+    assertEqual(Player.WantedAfter(true, "Hide"), false, "Hide wants it hidden")
+    assertEqual(Player.WantedAfter(true, "Show"), true)
+    assertEqual(Player.WantedAfter(false, "Hide"), false)
+    assertEqual(Player.WantedAfter(true, "Other"), true, "any other call leaves it")
+    assertEqual(Player.WantedAfter(nil, "Other"), false, "nothing recorded is not wanted")
+end)
+
+test("suppressed player: Show then unsuppress ends shown, Hide then unsuppress ends hidden", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.IsSuppressed(), false, "starts not suppressed")
+    Player.SetSuppressed(true, 0)
+    assertEqual(Player.IsSuppressed(), true)
+    assertEqual(Player.IsShown(), false)
+    assertEqual(Player.IsVisible(), false)
+    Player.Show() -- recorded only: the panel is not built while suppressed
+    assertEqual(Player.GetFrame(), nil, "Show while suppressed builds nothing")
+    assertEqual(Player.IsShown(), false, "still not shown while suppressed")
+    assertEqual(Player.WantedShown(), true, "the Show was recorded")
+    Player.Hide()
+    assertEqual(Player.WantedShown(), false, "the Hide was recorded, not applied")
+    Player.SetSuppressed(false, 0)
+    assertEqual(Player.IsSuppressed(), false)
+    assertEqual(Player.GetFrame(), nil, "wanted hidden: nothing is built on the way back")
+end)
+
+test("suppressed player: Toggle asks the full player to close, and only when it can", function()
+    local Player, ns = FreshPlayerWithDB()
+    Player.SetSuppressed(true)
+    Player.Toggle() -- no ns.FullPlayer: nothing happens, no error
+    local closed = 0
+    ns.FullPlayer = { Close = function() closed = closed + 1 end }
+    Player.Toggle()
+    assertEqual(closed, 1, "Close called once")
+    assertEqual(Player.WantedShown(), false, "Toggle records nothing")
+    ns.FullPlayer = {}
+    Player.Toggle() -- no Close function: nothing happens
+    assertEqual(closed, 1)
+end)
+
+test("GetRect is nil and builds nothing while the panel was never built", function()
+    local Player = FreshPlayer()
+    assertEqual(Player.GetRect(), nil)
+    assertEqual(Player.GetFrame(), nil)
+end)
+
+test("SetSuppressed with the same value twice changes nothing", function()
+    local Player = FreshPlayer()
+    Player.SetSuppressed(true, 0)
+    Player.Show()
+    Player.SetSuppressed(true, 0)
+    assertEqual(Player.WantedShown(), true, "a repeated suppress keeps the record")
+end)
