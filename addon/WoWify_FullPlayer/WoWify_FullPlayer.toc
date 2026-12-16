@@ -8,4 +8,11 @@
 ## X-Flavor: forever
 ## IconTexture: Interface\AddOns\WoWify\media\icon
 
+Locales\enUS.lua
+Logic\Nav.lua
+Logic\PageCache.lua
+Logic\Layout.lua
+Logic\Transition.lua
+Logic\Rows.lua
+Logic\Pages.lua
 Core.lua
