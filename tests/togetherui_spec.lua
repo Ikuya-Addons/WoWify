@@ -155,6 +155,35 @@ test("the queue rows show who added a song, with the player's own as 'you'", fun
         ns.L.WOWIFY_TOGETHER_ADDED_BY:format(ns.L.WOWIFY_TOGETHER_BY_YOU))
 end)
 
+test("a right click on an Up next row opens the queue menu only for the host, on a row of the own queue", function()
+    local T = Fresh()
+    local host = HostView()
+    assertEqual(T.QueueMenuOpens(host, true, 1, 2), true, "the host, first row")
+    assertEqual(T.QueueMenuOpens(host, true, 2, 2), true, "the host, last row")
+    assertEqual(T.QueueMenuOpens(host, true, 3, 2), false, "past the player's own queue")
+    assertEqual(T.QueueMenuOpens(host, true, 0, 2), false, "no row zero")
+    assertEqual(T.QueueMenuOpens(host, true, 1.5, 2), false, "not a whole row")
+    assertEqual(T.QueueMenuOpens(host, true, nil, 2), false, "no row")
+    assertEqual(T.QueueMenuOpens(host, true, 1, 0), false, "the player's queue is empty")
+    assertEqual(T.QueueMenuOpens(host, true, 1, nil), false, "the player's queue is unknown")
+    assertEqual(T.QueueMenuOpens(host, false, 1, 2), false, "the queue cannot be edited")
+    assertEqual(T.QueueMenuOpens(host, nil, 1, 2), false, "unknown whether it can be edited")
+    local listener = HostView()
+    listener.role = "listener"
+    assertEqual(T.QueueMenuOpens(listener, true, 1, 2), false, "a listener")
+    listener.canControl = true
+    listener.people[3].role = "helper"
+    assertEqual(T.QueueMenuOpens(listener, true, 1, 2), false, "a listener with control or a helper")
+    assertEqual(T.QueueMenuOpens({ role = "none" }, true, 1, 2), false, "no session")
+    assertEqual(T.QueueMenuOpens(nil, true, 1, 2), false, "no view")
+end)
+
+test("the Queue tab's menu is offered to other windows", function()
+    local _, ns = Fresh()
+    assertEqual(type(ns.Player.OpenQueueMenu), "function", "OpenQueueMenu")
+    assertEqual(type(ns.Player.CanEditQueue), "function", "CanEditQueue")
+end)
+
 test("only someone who may add sees the add button", function()
     local T = Fresh()
     local view = HostView()

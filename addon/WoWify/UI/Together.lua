@@ -180,6 +180,19 @@ function Together.QueueRows(view, me, ownRealm)
     return rows
 end
 
+-- Together.QueueMenuOpens(view, canEdit, index, ownCount) -> boolean
+--
+-- Whether a right click on row `index` (1-based) of "Up next" opens the queue
+-- menu: only for the host, only while the player's own queue can be edited
+-- (`canEdit`), and only for a row that is a row of that queue (`ownCount` rows):
+-- for the host, row i of "Up next" is row i of the player's own queue. A
+-- listener, also one with control or a helper, is refused by the queue edit
+-- itself, so the rows offer nothing to them.
+function Together.QueueMenuOpens(view, canEdit, index, ownCount)
+    return Together.Mode(view) == "host" and canEdit == true and type(index) == "number"
+        and index % 1 == 0 and index >= 1 and index <= (tonumber(ownCount) or 0)
+end
+
 -- Whether the player may add songs now: the host, a helper, or a listener while
 -- the host lets listeners control (the view's canControl, in a session).
 function Together.CanAdd(view)
@@ -680,6 +693,20 @@ end
 
 -- ---- Actions -----------------------------------------------------------------
 
+-- A right click on a song under "Up next": the host gets the Queue tab's own menu
+-- (UI/Player.lua), its sentences said in the feedback line. Mouse only, the same
+-- known limit as the Queue tab's: a gamepad cannot open it.
+local function OpenQueueRowMenu(_, index, row)
+    local player = ns.Player
+    if not (player and player.OpenQueueMenu and player.CanEditQueue) then
+        return
+    end
+    local ownCount = #(ns.State.Get().queue or {})
+    if Together.QueueMenuOpens(CurrentView(), player.CanEditQueue(), index, ownCount) then
+        player.OpenQueueMenu(index, row, Feedback)
+    end
+end
+
 local function Unescape(name)
     return (name:gsub("||", "|"))
 end
@@ -922,8 +949,12 @@ local function Apply(view)
         model.queueKey = key
         model.queue = Together.QueueRows(view, me, realm)
     end
+    local menu = Together.Mode(view) == "host" and ns.Player ~= nil and ns.Player.CanEditQueue ~= nil
+        and ns.Player.CanEditQueue() == true
+    local menuChanged = menu ~= (model.queueMenu == true)
+    model.queueMenu = menu
     peopleList:Refresh()
-    queueList:Refresh()
+    queueList:Refresh(menuChanged)
     SyncChat(false)
 end
 
@@ -1203,7 +1234,9 @@ local function BuildLists()
         rowHeight = QUEUE_ROW_HEIGHT,
         getData = function() return model.queue end,
         renderRow = RenderQueueRow,
-        isClickable = function() return false end,
+        onRightClick = OpenQueueRowMenu,
+        -- Rows highlight under the pointer only where the menu opens.
+        isClickable = function() return model.queueMenu == true end,
         emptyText = L.WOWIFY_TOGETHER_UP_NEXT_EMPTY,
     })
 end

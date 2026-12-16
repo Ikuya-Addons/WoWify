@@ -1375,13 +1375,14 @@ end
 
 -- After an edit was sent against queue revision `sentRev`: if no newer revision
 -- has arrived when the wait is over, say so. A tab hidden or a newer edit
--- cancels the wait; an arriving revision makes it say nothing.
-local function WatchQueueEdit(sentRev)
+-- cancels the wait; an arriving revision makes it say nothing. `notify` says a
+-- sentence (the Queue tab's own notice by default).
+local function WatchQueueEdit(sentRev, notify)
     queueWaitSeq = queueWaitSeq + 1
     local mine = queueWaitSeq
     C_Timer.After(QUEUE_ANSWER_SECONDS, function()
         if queueWaitSeq == mine and not Player.QueueEditAnswered(sentRev, ns.State.Get()) then
-            ShowQueueNotice(ns.L.WOWIFY_QUEUE_UNCHANGED)
+            (notify or ShowQueueNotice)(ns.L.WOWIFY_QUEUE_UNCHANGED)
         end
     end)
 end
@@ -1389,13 +1390,15 @@ end
 -- Runs one entry of the queue row menu on the row at 1-based `index`. `held`
 -- is what the menu saw when it opened (Player.QueueMenuHold). Positions on the
 -- wire are 0-based among the rows held; if the rows moved since the menu
--- opened, nothing is sent.
-local function RunQueueMenuAction(id, index, held)
+-- opened, nothing is sent. `notify` says a sentence (the Queue tab's own notice
+-- by default).
+local function RunQueueMenuAction(id, index, held, notify)
     local P, controls = ns.Link and ns.Link.Protocol, ns.Link and ns.Link.Controls
     if not (P and controls) then return end
+    notify = notify or ShowQueueNotice
     local isClear = id == "clear"
     if Player.QueueMenuStale(ns.State.Get(), index, isClear and { rev = held.rev } or held) then
-        ShowQueueNotice(ns.L.WOWIFY_QUEUE_CHANGED)
+        notify(ns.L.WOWIFY_QUEUE_CHANGED)
         return
     end
     local at, rev, ok = index - 1, held.rev
@@ -1414,7 +1417,7 @@ local function RunQueueMenuAction(id, index, held)
     else
         return
     end
-    if ok then WatchQueueEdit(rev) else ShowQueueNotice(ns.L.WOWIFY_QUEUE_UNCHANGED) end
+    if ok then WatchQueueEdit(rev, notify) else notify(ns.L.WOWIFY_QUEUE_UNCHANGED) end
 end
 
 -- The Queue tab's right-click menu, in the game's context menu (the API
@@ -1422,7 +1425,9 @@ end
 -- (recorded limit). When editing is unavailable it is one greyed line saying why.
 -- UNVERIFIED: MenuUtil.CreateTitle / CreateDivider inserted with rootDescription:Insert
 -- (named on warcraft.wiki.gg's 11.0.0 API changes page; not read in source).
-local function OpenQueueMenu(_, index, row)
+-- `notify` says the sentences the actions end in (the Queue tab's own notice by
+-- default); the Listen Along window passes its own through Player.OpenQueueMenu.
+local function OpenQueueMenu(index, row, notify)
     if not (MenuUtil and MenuUtil.CreateContextMenu and MenuUtil.CreateButton) then return end
     local state = ns.State.Get()
     local queueEdit = Player.ComputeControlState(state, TogetherState()).queueEdit
@@ -1436,11 +1441,24 @@ local function OpenQueueMenu(_, index, row)
                 root:Insert(MenuUtil.CreateTitle(entry.label))
             else
                 root:Insert(MenuUtil.CreateButton(entry.label, function()
-                    RunQueueMenuAction(entry.id, index, held)
+                    RunQueueMenuAction(entry.id, index, held, notify)
                 end))
             end
         end
     end)
+end
+
+-- Player.OpenQueueMenu(index, anchorRow, notify): the Queue tab's row menu for
+-- the player's own queue row `index` (1-based), anchored on `anchorRow`, for
+-- another window that lists the same rows. `notify(text)` receives the sentence
+-- the Queue tab would show in its own notice. Mouse only, like the tab's.
+Player.OpenQueueMenu = OpenQueueMenu
+
+-- Player.CanEditQueue() -> whether the queue can be edited from here now: what
+-- the Queue tab's menu checks before it offers its entries.
+function Player.CanEditQueue()
+    local queueEdit = Player.ComputeControlState(ns.State.Get(), TogetherState()).queueEdit
+    return type(queueEdit) == "table" and queueEdit.enabled == true
 end
 
 -- ns.Tabs.Create's own spec shape: { id, label, build(parent) -> frame }.
@@ -1490,7 +1508,7 @@ local function BuildTabSpecs()
                 local pane = ns.Panes.List.Create(parent, {
                     getData = function() return ns.State.Get().queue end,
                     renderRow = RenderQueueRow,
-                    onRightClick = OpenQueueMenu,
+                    onRightClick = function(_, index, row) OpenQueueMenu(index, row) end,
                     getEmptyText = function()
                         local fixtureRunning = ns.Fixture and ns.Fixture.IsRunning() or false
                         local kind = ns.Panes.List.QueuePaneState(ns.State.Get(), fixtureRunning)
