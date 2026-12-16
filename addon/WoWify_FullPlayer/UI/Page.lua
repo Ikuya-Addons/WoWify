@@ -277,6 +277,27 @@ local function OnPanelHide()
     ClearReports()
 end
 
+-- Room kept free above the page panel (the notice line sits there while it shows).
+local topInset = 0
+local pageRegion
+
+local function AnchorPanel()
+    if not panel or not pageRegion then return end
+    panel:ClearAllPoints()
+    panel:SetPoint("TOPLEFT", pageRegion, "TOPLEFT", ns.Window.GAP, -topInset)
+    panel:SetPoint("BOTTOMRIGHT", pageRegion, "BOTTOMRIGHT", 0, 0)
+end
+
+-- ns.Page.SetTopInset(units): moves the page panel's top edge down by `units`
+-- (0 puts it back), so a line shown above it covers nothing of the page.
+function Page.SetTopInset(units)
+    units = tonumber(units) or 0
+    if units < 0 then units = 0 end
+    if units == topInset then return end
+    topInset = units
+    AnchorPanel()
+end
+
 function Page.Build(regions, newLayout)
     layout = newLayout
     holders, themedAt = {}, {}
@@ -287,8 +308,8 @@ function Page.Build(regions, newLayout)
     colours, theme = nil, nil
 
     panel = CreateFrame("Frame", nil, regions.page)
-    panel:SetPoint("TOPLEFT", regions.page, "TOPLEFT", ns.Window.GAP, 0)
-    panel:SetPoint("BOTTOMRIGHT", regions.page, "BOTTOMRIGHT", 0, 0)
+    pageRegion = regions.page
+    AnchorPanel()
     panel:SetScript("OnHide", OnPanelHide)
 
     overlay = CreateFrame("Frame", nil, panel)

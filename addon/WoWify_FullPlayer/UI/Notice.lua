@@ -22,8 +22,8 @@ ns.Notice = Notice
 
 local CHECK_SECONDS = 30
 local HEIGHT = 28
-local SIDE = 16 -- the strip's edge to the page's edge, each side
-local DROP = 6 -- the strip's top to the page's top
+local DROP = 0 -- the strip's top to the page's top
+local BELOW = 8 -- the gap between the strip and the page panel it pushes down
 local PAD = 10 -- the strip's edge to its text
 local BUTTON = 20
 local LEVEL = 40 -- above the page panel and its overlay
@@ -53,12 +53,19 @@ local function CancelTicker()
     end
 end
 
+-- The page panel makes room for the strip while it shows, so no title is covered.
+local function Reserve(on)
+    local page = ns.Page
+    if page and page.SetTopInset then page.SetTopInset(on and (DROP + HEIGHT + BELOW) or 0) end
+end
+
 -- Puts the next waiting message on show when none is.
 local function Pump()
     if not strip or current or #queue == 0 then return end
     current = table.remove(queue, 1)
     label:SetText(ns.L[MESSAGES[current]])
     strip:Show()
+    Reserve(true)
 end
 
 local function Enqueue(key)
@@ -68,6 +75,7 @@ end
 local function Dismiss()
     current = nil
     if strip then strip:Hide() end
+    Reserve(false)
     Pump()
 end
 
@@ -116,8 +124,8 @@ function Notice.Build(regions)
 
     strip = CreateFrame("Frame", nil, holder)
     strip:SetHeight(HEIGHT)
-    strip:SetPoint("TOPLEFT", page, "TOPLEFT", SIDE, -DROP)
-    strip:SetPoint("TOPRIGHT", page, "TOPRIGHT", -SIDE, -DROP)
+    strip:SetPoint("TOPLEFT", page, "TOPLEFT", ns.Window.GAP or 0, -DROP)
+    strip:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -DROP)
     local level = window.GetFrameLevel and window:GetFrameLevel()
     if type(level) == "number" then strip:SetFrameLevel(level + LEVEL) end
     strip:EnableMouse(true) -- so a click on the line does not reach the page below it
