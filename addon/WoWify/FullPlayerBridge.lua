@@ -59,7 +59,7 @@ function FullPlayer.IsAvailable()
     if not Safe(C_AddOns.DoesAddOnExist, FullPlayer.ADDON) then
         return false
     end
-    local character = UnitName and UnitName("player") or "0"
+    local character = (UnitName and UnitName("player")) or "0"
     -- UNVERIFIED: C_AddOns.IsAddOnLoadable(name, character, demandLoaded) -> loadable,
     -- reason is declared in the client docs and not yet confirmed in game.
     return Safe(C_AddOns.IsAddOnLoadable, FullPlayer.ADDON, character, true) == true
@@ -72,7 +72,11 @@ function FullPlayer.Register(registered)
     end
 end
 
+local failureSaid = false -- one line per session, not one per click
+
 local function PrintLoadFailed(reason)
+    if failureSaid then return end
+    failureSaid = true
     if reason then
         -- The client has a localized sentence for each load-failure token.
         local text = rawget(_G, "ADDON_" .. tostring(reason)) or tostring(reason)
@@ -115,17 +119,27 @@ function FullPlayer.Open(instant)
         PrintLoadFailed(reason)
         return false, reason
     end
-    impl.Open(instant)
+    -- The window is another addon's code: an error in it must not leave the
+    -- small player hidden behind a window that did not open.
+    local called, err = pcall(impl.Open, instant)
+    if not called then
+        FullPlayer.NoteOpen(false)
+        if ns.Player and ns.Player.SetSuppressed then ns.Player.SetSuppressed(false) end
+        PrintLoadFailed(nil)
+        return false, err
+    end
     return true
 end
 
 function FullPlayer.IsOpen()
-    return impl ~= nil and impl.IsOpen() == true
+    if not impl then return false end
+    local called, open = pcall(impl.IsOpen)
+    return called and open == true
 end
 
 function FullPlayer.Close(instant)
-    if impl and impl.IsOpen() then
-        impl.Close(instant)
+    if FullPlayer.IsOpen() then
+        pcall(impl.Close, instant)
     end
 end
 

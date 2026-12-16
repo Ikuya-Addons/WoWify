@@ -421,3 +421,23 @@ test("Api.lua publishes the table the second addon reads and nothing else", func
     assertEqual(count, 13, "no other field, and ns itself is not exposed")
     restore()
 end)
+
+test("a window that throws on open leaves the small player in place and the flag clear", function()
+    local ns, restore = Fresh()
+    local _, restorePrint = CapturePrint()
+    local unsuppressed = false
+    ns.Player = ns.Player or {}
+    ns.Player.SetSuppressed = function(on) if on == false then unsuppressed = true end end
+    ns.db = { fullPlayerOpen = true }
+    ns.FullPlayer.Register({
+        Open = function() error("boom") end,
+        Close = function() end,
+        IsOpen = function() return false end,
+    })
+    local ok = ns.FullPlayer.Open()
+    assert(ok == false, "Open reports the failure")
+    assert(unsuppressed, "the small player is brought back")
+    assert(ns.db.fullPlayerOpen == nil, "the reopen flag is cleared")
+    restorePrint()
+    restore()
+end)

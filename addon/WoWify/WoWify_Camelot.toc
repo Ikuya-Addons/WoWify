@@ -40,3 +40,5 @@ UI\Panes\Lyrics.lua
 UI\QuickMenu.lua
 Settings.lua
 Minimap.lua
+FullPlayerBridge.lua
+Api.lua
