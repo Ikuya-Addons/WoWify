@@ -47,6 +47,49 @@ music app.
   <img src="screenshots/addon-search.png" alt="The Search tab, with songs and artists" width="300">
 </p>
 
+## Themes
+
+Every window comes in each theme. Pick one in the addon settings, or set your own colours.
+
+<table>
+  <tr><th>Azeroth</th><th>Parchment</th><th>Minimal</th></tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/compact-azeroth.png" alt="The compact player in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/compact-parchment.png" alt="The compact player in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/compact-minimal.png" alt="The compact player in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/standard-azeroth.png" alt="The standard player in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/standard-parchment.png" alt="The standard player in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/standard-minimal.png" alt="The standard player in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/lyrics-azeroth.png" alt="The expanded player with lyrics in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/lyrics-parchment.png" alt="The expanded player with lyrics in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/lyrics-minimal.png" alt="The expanded player with lyrics in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/queue-azeroth.png" alt="The expanded player with the queue in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/queue-parchment.png" alt="The expanded player with the queue in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/queue-minimal.png" alt="The expanded player with the queue in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/playlists-azeroth.png" alt="The Playlists window in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/playlists-parchment.png" alt="The Playlists window in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/playlists-minimal.png" alt="The Playlists window in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/search-azeroth.png" alt="The Search window in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/search-parchment.png" alt="The Search window in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/search-minimal.png" alt="The Search window in the Minimal theme" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="screenshots/themes/together-azeroth.png" alt="The Listen Along window in the Azeroth theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/together-parchment.png" alt="The Listen Along window in the Parchment theme" width="240"></td>
+    <td align="center" valign="top"><img src="screenshots/themes/together-minimal.png" alt="The Listen Along window in the Minimal theme" width="240"></td>
+  </tr>
+</table>
+
 ## What you need
 
 - World of Warcraft: Forever, on Windows 10 or 11.
