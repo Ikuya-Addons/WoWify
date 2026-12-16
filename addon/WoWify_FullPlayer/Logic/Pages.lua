@@ -14,13 +14,17 @@ local _, ns = ...
 --       the list is looked for elsewhere in the index and the address (and its history entry)
 --       follows it.
 --   { kind = "search", query }                      `query` is clipped like the model clips it
---   { kind = "artist", query, item, name }          `item`: the artist's row in the query's results
+--   { kind = "artist", query, item, name, fromArtist, fromArtistItem }
+--       `item`: the artist's row in the query's results; for an artist reached from another
+--       artist's page (`fromArtist`, that artist's name), the row in that page's set, and
+--       `fromArtistItem` is the parent artist's row in the query's results
 --   { kind = "searchList", query, item, name, sub, kindRow, art, artist, artistItem }
 --       `item`: the album or playlist's row in the owning set. The owning set is the
 --       query's results, or, with `artist` (the artist's name), that artist's page, which
---       is reached through the query's results at `artistItem`. `name`, `sub`, `kindRow`
---       and `art` are display only and not part of the cache key; `name` also checks
---       that the row is still the same one.
+--       is reached through the query's results at `artistItem`; with `fromArtist` and
+--       `fromArtistItem` too, through that parent artist's page (one level of parent only).
+--       `name`, `sub`, `kindRow` and `art` are display only and not part of the cache key;
+--       `name` also checks that the row is still the same one.
 --
 -- Entering a page may need several model calls in a row (the index or the query's set
 -- must be loaded before a list or an artist can be opened, and so on). `Open` sends the
@@ -74,20 +78,25 @@ local function SameRow(row, a)
     return row.name == a.name and row.sub == a.sub and (a.kindRow == nil or row.kind == a.kindRow)
 end
 
--- The result set an address's rows belong to: the deepest of its needed levels
--- the current search state already is. 1 the query's results, 2 the artist's page.
+-- The result set an address's rows belong to, as the levels the search state passes
+-- through: 1 the query's results, 2 an artist's page, 3 the page of an artist reached from
+-- that one. Returns the level the address needs, the title of the page it needs and, for
+-- level 3, the title of the page before it.
 local function Needed(a)
-    if a.kind == "artist" then return 2, a.name end
-    if a.kind == "searchList" and a.artist then return 2, a.artist end
-    return 1, nil
+    if a.kind == "artist" then return a.fromArtist and 3 or 2, a.name, a.fromArtist end
+    if a.kind == "searchList" and a.artist then return a.fromArtist and 3 or 2, a.artist, a.fromArtist end
+    return 1, nil, nil
 end
 
 -- 0 when the state holds none of the levels the address needs, else the level it is.
-local function LevelOf(s, a, needed, artist)
+local function LevelOf(s, a, needed, artist, parent)
     if not s or s.query ~= a.query then return 0 end
     local depth = s.depth or 0
     if depth == 0 then return 1 end
-    if depth == 1 and needed == 2 and (artist == nil or s.title == artist) then return 2 end
+    if depth == 1 and needed >= 2 then
+        if parent and s.title == parent then return 2 end
+        if artist == nil or s.title == artist then return needed end
+    end
     return 0
 end
 
@@ -114,9 +123,9 @@ local function Model(self, a)
     elseif kind == "artist" then
         if s.query == a.query and s.depth == 1 and s.title == a.name then return s, s.rev end
     elseif kind == "searchList" then
-        local needed, artist = Needed(a)
+        local needed, artist, parent = Needed(a)
         local open = s.open
-        if open and open.item == a.item and LevelOf(s, a, needed, artist) == needed then
+        if open and open.item == a.item and LevelOf(s, a, needed, artist, parent) == needed then
             return open, s.rev
         end
     end
@@ -146,8 +155,8 @@ local function SearchStep(self, pending)
         if pending.sent and ((state.searchNotice or 0) ~= pending.notice or not s or s.status == "idle") then
             return "gone", L("FULLPLAYER_SEARCH_LOST")
         end
-        local needed, artist = Needed(a)
-        local level = LevelOf(s, a, needed, artist)
+        local needed, artist, parent = Needed(a)
+        local level = LevelOf(s, a, needed, artist, parent)
         if level > 0 and not pending.sent and not Usable(s) then level = 0 end
 
         if level == 0 then
@@ -179,19 +188,25 @@ local function SearchStep(self, pending)
         elseif level < needed then
             if s.status == "failed" then return "gone", L("FULLPLAYER_FAILED") end
             if s.status ~= "ok" then return "wait" end
-            local index = a.kind == "artist" and a.item or a.artistItem
+            -- The row that opens the next artist page: the parent's in the results, or the
+            -- artist's own in the page before it.
+            local own = a.kind == "artist" and a.item or a.artistItem
+            local index, want = own, artist
+            if level == 1 and needed == 3 then index, want = a.fromArtistItem, parent end
             local row = s.rows[(tonumber(index) or -1) + 1]
             if not row then
                 if #s.rows < (s.total or 0) then return "wait" end
                 return "gone", L("FULLPLAYER_GONE")
             end
-            if row.kind ~= P.ROW_ARTIST or (artist and row.name ~= artist) or pending.askedArtist then
+            local asked = pending.askedArtist or {}
+            pending.askedArtist = asked
+            if row.kind ~= P.ROW_ARTIST or (want and row.name ~= want) or asked[level] then
                 return "gone", L("FULLPLAYER_GONE")
             end
-            pending.askedArtist = true
+            asked[level] = true
             local ok, reason = Send(self, pending, Search.OpenArtist, index)
             if not ok then
-                pending.askedArtist = nil
+                asked[level] = nil
                 return "refused", reason
             end
             if self.pending ~= pending then return "superseded" end
@@ -519,9 +534,9 @@ function Methods:Header()
         end
         return { title = a.name, sub = a.sub, kind = a.kindRow, art = a.art, artItem = a.item, meta = a.count }
     elseif kind == "searchList" then
-        local needed, artist = Needed(a)
+        local needed, artist, parent = Needed(a)
         local s = state.search
-        local row = s and LevelOf(s, a, needed, artist) == needed and s.rows[a.item + 1] or nil
+        local row = s and LevelOf(s, a, needed, artist, parent) == needed and s.rows[a.item + 1] or nil
         if row and (a.name == nil or row.name == a.name) then
             return { title = row.name, sub = row.sub, kind = row.kind, art = row.art, artItem = a.item,
                 meta = row.count }
