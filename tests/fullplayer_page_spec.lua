@@ -360,3 +360,21 @@ test("building twice parents everything to the new region and forgets the old pa
         assertEqual(library.parent.parent ~= firstPanel, true)
     end)
 end)
+
+test("one page registered under two kinds is built once and told each address", function()
+    With(nil, function(rig)
+        local search = rig.register("search")
+        rig.Page.Register("artist", search)
+        rig.build()
+        rig.current = { kind = "search", query = "a" }
+        rig.paint(nil)
+        rig.current = { kind = "artist", query = "a", item = 1, name = "X" }
+        rig.paint(nil)
+        assertEqual(search.built, 1, "one set of widgets for both kinds")
+        assertEqual(search.shows, 2)
+        assertEqual(search.hides, 0, "the page stays shown while the kind changes")
+        assertEqual(search.address.kind, "artist")
+        rig.painters.theme({ name = "t" })
+        assertEqual(search.themed, true)
+    end)
+end)

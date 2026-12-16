@@ -10,7 +10,8 @@ local function assertEqual(actual, expected, message)
 end
 
 local ROOT = WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/"
-local P = { ROW_RECENT = 0, ROW_PLAYLIST = 1, ROW_LIKED = 2, ROW_ALBUM = 3, ROW_COMPILATION = 4, COVER_SHEET_SIDE = 4 }
+local P = { ROW_RECENT = 0, ROW_PLAYLIST = 1, ROW_LIKED = 2, ROW_ALBUM = 3, ROW_COMPILATION = 4, COVER_SHEET_SIDE = 4,
+    SEARCH_ACT_PLAY = 7 }
 
 local calls = 0
 
@@ -61,7 +62,8 @@ end
 local function Rig(opts)
     opts = opts or {}
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip") }
-    local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked }
+    local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked,
+        libraryCalls = 0, searchPlays = {}, searchVisible = {} }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rawset(_G, "GameTooltip", {
         SetOwner = function(_, owner) rig.tipOwner = owner end,
@@ -103,13 +105,28 @@ local function Rig(opts)
             Link = {
                 Protocol = P,
                 Controls = { PlayList = function(item, track)
+                    rig.libraryCalls = rig.libraryCalls + 1
                     rig.plays[#rig.plays + 1] = { item, track }
                     return true
                 end },
                 Library = {
-                    View = function() return rig.view end,
-                    SetLastVisible = function(n) rig.lastVisible[#rig.lastVisible + 1] = n end,
-                    SetViewRows = function(n) rig.viewRows[#rig.viewRows + 1] = n end,
+                    View = function() rig.libraryCalls = rig.libraryCalls + 1; return rig.view end,
+                    SetLastVisible = function(n)
+                        rig.libraryCalls = rig.libraryCalls + 1
+                        rig.lastVisible[#rig.lastVisible + 1] = n
+                    end,
+                    SetViewRows = function(n)
+                        rig.libraryCalls = rig.libraryCalls + 1
+                        rig.viewRows[#rig.viewRows + 1] = n
+                    end,
+                },
+                Search = {
+                    View = function() return rig.searchView end,
+                    Play = function(item, track, action)
+                        rig.searchPlays[#rig.searchPlays + 1] = { item, track, action }
+                        return true
+                    end,
+                    SetLastVisible = function(n) rig.searchVisible[#rig.searchVisible + 1] = n end,
                 },
             },
             Panes = { List = {
@@ -135,6 +152,7 @@ local function Rig(opts)
     assert(loadfile(ROOT .. "UI/Pages/List.lua"))("WoWify_FullPlayer", ns)
     rig.ns = ns
     rig.page = rig.registered.list
+    assert(rig.registered.searchList == rig.page, "one page object serves both kinds")
     rig.address = { kind = "list", item = 3 }
     function rig.build()
         rig.parent = NewFrame("Frame")
@@ -405,5 +423,106 @@ test("building twice parents the page to the new holder", function()
         rig.build()
         assertEqual(rig.list.parent, rig.parent)
         assertEqual(rig.list.parent ~= first, true)
+    end)
+end)
+
+-- ---- a list opened from search ------------------------------------------------------
+
+local function SearchRig(rig)
+    rig.address = { kind = "searchList", query = "abba", item = 5, name = "Album A", sub = "2020",
+        kindRow = P.ROW_ALBUM, art = 2 }
+    rig.state.search = { query = "abba", rev = 4, open = { item = 5 } }
+    rig.searchView = { mode = "detail", rows = Songs(3), loading = false, failed = false, query = "abba" }
+    rig.header = { title = "Album A", sub = "2020", kind = P.ROW_ALBUM, art = 2, artItem = 5, meta = 3 }
+end
+
+test("repaint rule for a search list: the Search model and the playing song, not the library", function()
+    local S = Pure().ShouldRepaint
+    assertEqual(S({ search = true }, "searchList"), true)
+    assertEqual(S({ title = true }, "searchList"), true)
+    assertEqual(S({ library = true, openList = true }, "searchList"), false)
+    assertEqual(S({ search = true }, "list"), false)
+    assertEqual(S({ openList = true }, "list"), true)
+end)
+
+test("a search list reads the Search model and never calls a Library function", function()
+    With(nil, function(rig)
+        SearchRig(rig)
+        local view = rig.page.View(rig.state, rig.address)
+        assertEqual(view, rig.searchView)
+        rig.build()
+        rig.page.Paint(nil, rig.state, rig.address, "rows", view)
+        local o = rig.list.opts
+        local data = o.getData()
+        assertEqual(#data, 3)
+        assertEqual(data[1].title, "Song 1")
+        -- the play button starts the first song, a double click that song, both through Search.Play
+        local play
+        for _, child in ipairs(rig.parent.children) do
+            if child.scripts.OnClick then play = child end
+        end
+        play.scripts.OnClick(play)
+        assertEqual(#rig.searchPlays, 1)
+        assertEqual(rig.searchPlays[1][1], 5)
+        assertEqual(rig.searchPlays[1][2], 0)
+        assertEqual(rig.searchPlays[1][3], P.SEARCH_ACT_PLAY)
+        local button = rig.button(data[2])
+        o.renderRow(button, data[2], 2)
+        button.scripts.OnDoubleClick(button)
+        assertEqual(rig.searchPlays[2][2], 1)
+        o.onLastVisible(2, data)
+        assertEqual(rig.searchVisible[#rig.searchVisible], 2)
+        assertEqual(rig.libraryCalls, 0)
+        assertEqual(#rig.lastVisible, 0)
+        assertEqual(#rig.viewRows, 0)
+    end)
+end)
+
+test("a search list waits for the songs of its own row and query", function()
+    With(nil, function(rig)
+        SearchRig(rig)
+        rig.state.search.open.item = 6
+        local wait = rig.page.View(rig.state, rig.address)
+        assertEqual(wait.loading, true)
+        assertEqual(#wait.rows, 0)
+        rig.state.search.open.item = 5
+        rig.state.search.query = "other"
+        assertEqual(rig.page.View(rig.state, rig.address).loading, true)
+        rig.state.search = nil
+        assertEqual(rig.page.View(rig.state, rig.address).loading, true)
+        assertEqual(rig.libraryCalls, 0)
+    end)
+end)
+
+test("a search list's scroll key follows the result set and the row, and a blocked play is refused", function()
+    With({ blocked = "host" }, function(rig)
+        SearchRig(rig)
+        rig.build()
+        local key = rig.list.opts.getViewKey()
+        rig.state.search.rev = 5
+        assertEqual(rig.list.opts.getViewKey() ~= key, true)
+        rig.page.Paint(nil, rig.state, rig.address, "rows", rig.searchView)
+        local data = rig.list.opts.getData()
+        local button = rig.button(data[1])
+        rig.list.opts.renderRow(button, data[1], 1)
+        button.scripts.OnDoubleClick(button)
+        assertEqual(#rig.searchPlays, 0)
+    end)
+end)
+
+test("going from a library list to a search list and back switches the source", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local libraryKey = rig.list.opts.getViewKey()
+        SearchRig(rig)
+        rig.page.Show(rig.address, { columns = 3 })
+        rig.page.Paint(nil, rig.state, rig.address, "rows", rig.searchView)
+        assertEqual(rig.list.opts.getViewKey(), "4:5")
+        local before = rig.libraryCalls
+        rig.list.opts.onLastVisible(1, rig.list.opts.getData())
+        assertEqual(rig.libraryCalls, before)
+        rig.address = { kind = "list", item = 3 }
+        rig.page.Show(rig.address, { columns = 3 })
+        assertEqual(rig.list.opts.getViewKey(), libraryKey)
     end)
 end)

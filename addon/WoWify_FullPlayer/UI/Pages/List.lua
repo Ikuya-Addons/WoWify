@@ -6,6 +6,11 @@ local _, ns = ...
 -- list (ns.api.Panes.List). Double-clicking a song plays it; a single click does nothing.
 -- The header is drawn at once from the page logic's header, before any song exists.
 --
+-- One page object serves two address kinds: `list` (a library list, from the Library model)
+-- and `searchList` (an album or playlist opened from search, from the Search model). The two
+-- data sources sit behind one small adapter (SOURCES) chosen by the address kind, so nothing
+-- else here asks which one it is.
+--
 -- A row's widgets are regions (textures and font strings) of the list's pooled row
 -- button, never child frames: the pool is shared with the sidebar, and a child frame left
 -- on a row would show up there. The number turns into the play icon while the pointer is
@@ -49,11 +54,14 @@ local BODY_TOP = BAND_HEIGHT + PLAY_ROW
 -- ============================================================================
 
 -- Whether a State change touches what the page draws. `changed` is the table of changed
--- State keys, or nil for "everything". A position tick touches nothing.
-function PageList.ShouldRepaint(changed)
+-- State keys, or nil for "everything"; `kind` is the address kind on show ("searchList"
+-- reads the Search model, anything else the Library's). A position tick touches nothing.
+function PageList.ShouldRepaint(changed, kind)
     if changed == nil then return true end
+    if changed.title ~= nil or changed.artist ~= nil then return true end
+    if kind == "searchList" then return changed.search ~= nil end
     return changed.openList ~= nil or changed.library ~= nil or changed.libraryRev ~= nil
-        or changed.libraryFailed ~= nil or changed.title ~= nil or changed.artist ~= nil
+        or changed.libraryFailed ~= nil
 end
 
 -- The word for what a list is, in the main addon's own words; `strings` is its string table.
@@ -135,6 +143,53 @@ local function ElementData(button)
     return bound and bound.data
 end
 
+-- ---- the two data sources ----------------------------------------------------
+
+local pending = { rows = EMPTY, loading = true, failed = false }
+
+-- { View(state, address), Play(item, track), Ready(state), SetLastVisible(count),
+--   SetViewRows(count) or nil, ViewKey(state, address) }
+local SOURCES = {
+    list = {
+        View = function(state, address)
+            local open = state.openList
+            if open and address and open.item == address.item then
+                return Api().Link.Library.View(state)
+            end
+            return pending
+        end,
+        Play = function(item, track) return Api().Link.Controls.PlayList(item, track) end,
+        Ready = function(state) return (state.libraryRev or 0) ~= 0 end,
+        SetLastVisible = function(count) Api().Link.Library.SetLastVisible(count) end,
+        SetViewRows = function(count)
+            local Library = Api().Link.Library
+            if Library.SetViewRows then Library.SetViewRows(count) end
+        end,
+        ViewKey = function(state, address) return PageList.ViewKey(state.openList, address) end,
+    },
+    searchList = {
+        View = function(state, address)
+            local s = state.search
+            local open = s and s.open
+            if open and address and open.item == address.item and s.query == address.query then
+                return Api().Link.Search.View(state)
+            end
+            return pending
+        end,
+        Play = function(item, track)
+            local Link = Api().Link
+            return Link.Search.Play(item, track, Link.Protocol.SEARCH_ACT_PLAY)
+        end,
+        Ready = function(state) return state.search ~= nil end,
+        SetLastVisible = function(count) Api().Link.Search.SetLastVisible(count) end,
+        ViewKey = function(state, address)
+            local s = state.search
+            return tostring(s and s.rev or 0) .. ":" .. tostring(address and address.item)
+        end,
+    },
+}
+local source = SOURCES.list -- the one the address on show uses
+
 -- ---- playing a list --------------------------------------------------------
 
 -- Why a click may not start something on this player right now, or nil.
@@ -149,7 +204,7 @@ end
 -- a Listen Along host.
 function PageList.Play(item, track)
     if type(item) ~= "number" or BlockedReason() then return false end
-    return Api().Link.Controls.PlayList(item, track)
+    return source.Play(item, track)
 end
 
 local function PaintPlayButton()
@@ -322,22 +377,19 @@ local function IsClickable(data)
 end
 
 local function OnLastVisible(position, data)
-    local state = Api().State.Get()
-    if (state.libraryRev or 0) == 0 or lastStatus ~= "rows" then return end
-    local Library = Api().Link.Library
+    if not source.Ready(Api().State.Get()) or lastStatus ~= "rows" then return end
     local box = list and list.ScrollBox
     local height = box and box:GetHeight() or 0
-    if type(height) == "number" and height >= ROW_HEIGHT and Library.SetViewRows then
-        Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
+    if type(height) == "number" and height >= ROW_HEIGHT and source.SetViewRows then
+        source.SetViewRows(math.ceil(height / ROW_HEIGHT))
     end
-    Library.SetLastVisible(Api().Panes.List.LoadedRowsUpTo(data, position))
+    source.SetLastVisible(Api().Panes.List.LoadedRowsUpTo(data, position))
 end
 
 local function GetData() return model end
 local function GetEmptyText() return "" end -- the host says it
 local function GetViewKey()
-    local open = Api().State.Get().openList
-    return PageList.ViewKey(open, current)
+    return source.ViewKey(Api().State.Get(), current)
 end
 
 -- ---- header ----------------------------------------------------------------
@@ -426,14 +478,8 @@ local List = { Keys = { "title", "artist", "libraryFailed" } }
 function List.Body() return BODY_TOP end
 
 -- The live songs of the address: the open list when it is this one, else none yet.
-local pending = { rows = EMPTY, loading = true, failed = false }
-
 function List.View(state, address)
-    local open = state.openList
-    if open and address and open.item == address.item then
-        return Api().Link.Library.View(state)
-    end
-    return pending
+    return (SOURCES[address and address.kind] or SOURCES.list).View(state, address)
 end
 
 function List.Build(parent)
@@ -562,6 +608,7 @@ function List.Layout() end -- the band and the table follow the panel's anchors
 function List.Show(address)
     if not built then return end
     current.kind, current.item = address and address.kind, address and address.item
+    source = SOURCES[current.kind] or SOURCES.list
     shownStatus = nil -- the first paint after this builds the rows and reports what is visible
     shownHeader = {}
 end
@@ -574,10 +621,10 @@ function List.Hide()
     end
 end
 
-function List.Paint(changed, state, _, status, source)
+function List.Paint(changed, state, _, status, view)
     if not built then return end
     local all = changed == nil
-    if not (all or PageList.ShouldRepaint(changed) or status ~= shownStatus) then return end
+    if not (all or PageList.ShouldRepaint(changed, current.kind) or status ~= shownStatus) then return end
     lastStatus = status
     PaintHeader()
     PaintPlayButton()
@@ -585,7 +632,7 @@ function List.Paint(changed, state, _, status, source)
     columnsRow:SetShown(showRows)
     if showRows then
         playing.title, playing.artist = state.title, state.artist
-        model = ns.Rows.Songs(source, playing)
+        model = ns.Rows.Songs(view, playing)
     else
         model = EMPTY
     end
@@ -594,4 +641,5 @@ function List.Paint(changed, state, _, status, source)
 end
 
 ns.Page.Register("list", List)
+ns.Page.Register("searchList", List)
 PageList.Page = List
