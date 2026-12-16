@@ -30,8 +30,12 @@ local BottomBar = {}
 ns.BottomBar = BottomBar
 
 local COVER = 56
-local PAD = 12 -- bar edge to the first thing in a zone
+local PAD = 16 -- bar edge to the first thing in a zone
 local GAP = 8
+local PROGRESS_PAD = 12 -- the centre zone's edge to the times
+local CTL_GAP = 18 -- between the transport glyphs
+local CTL_GAP_NARROW = 10 -- the same, when the centre zone is short of room
+local CTL_WIDTH = 28 + 32 + 40 + 32 + 28 -- the five transport controls without their gaps
 local TEXT_GAP = 12 -- cover to text
 local SMALL_BUTTON = 28 -- shuffle, repeat, like, volume
 local MID_BUTTON = 32 -- previous, next
@@ -39,7 +43,6 @@ local PLAY = 40
 local TIME_WIDTH = 44
 local ROW_HEIGHT = 16
 local BAR_HEIGHT = 6
-local ICON_INSET = 12 -- an icon sits this much smaller than its button
 local PLAY_ICON = 20
 local SLIDER_WIDTH = 100
 local SLIDER_MIN_WINDOW = 900 -- below this the slider is hidden and the button stays
@@ -78,6 +81,14 @@ function BottomBar.Zones(width)
         right = { x = left + centre, width = right },
         sliderShown = width >= SLIDER_MIN_WINDOW,
     }
+end
+
+-- The gap between the transport glyphs for a centre zone `width` wide: 18, or 10 when
+-- the five controls would not fit with 18 and some room on each side.
+function BottomBar.ControlGap(width)
+    if type(width) ~= "number" or width <= 0 then return CTL_GAP end
+    if width < CTL_WIDTH + 4 * CTL_GAP + 2 * GAP then return CTL_GAP_NARROW end
+    return CTL_GAP
 end
 
 local function Fill(into, name, present, entry)
@@ -239,18 +250,14 @@ end
 -- ---- building ---------------------------------------------------------------
 
 local function IconButton(parent, name, size, tooltip, onClick, active)
-    local skin = ns.Skin
-    local button = Api().Widgets.CreateIconButton(parent, {
-        icon = { texture = (skin.Icon(name)) },
+    return ns.Skin.GlyphButton(parent, {
+        icon = name,
         tooltip = tooltip,
         tooltipAnchor = "ANCHOR_TOP",
         size = size,
-        iconSize = size - ICON_INSET,
         active = active,
         onClick = onClick,
     })
-    skin.SetIcon(button.Icon, name) -- the colour stays the button's own
-    return button
 end
 
 local function Label(parent, role, justify)
@@ -282,8 +289,8 @@ local function BuildProgress(parent)
     local api = Api()
     local row = CreateFrame("Frame", nil, parent)
     row:SetHeight(ROW_HEIGHT)
-    row:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", PAD, GAP)
-    row:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, GAP)
+    row:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", PROGRESS_PAD, GAP)
+    row:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PROGRESS_PAD, GAP)
 
     elapsedText = Label(row, "small", "RIGHT")
     elapsedText:SetWidth(TIME_WIDTH)
@@ -356,20 +363,29 @@ local function BuildLeft(parent)
     titleHit:SetScript("OnLeave", HideTip)
 end
 
+-- Puts the transport glyphs `gap` apart, round the play button.
+local function PlaceControls(gap)
+    prevButton:ClearAllPoints()
+    prevButton:SetPoint("RIGHT", playButton, "LEFT", -gap, 0)
+    nextButton:ClearAllPoints()
+    nextButton:SetPoint("LEFT", playButton, "RIGHT", gap, 0)
+    shuffleButton:ClearAllPoints()
+    shuffleButton:SetPoint("RIGHT", prevButton, "LEFT", -gap, 0)
+    repeatButton:ClearAllPoints()
+    repeatButton:SetPoint("LEFT", nextButton, "RIGHT", gap, 0)
+end
+
 local function BuildCentre(parent)
     local L = ns.L
     playButton = BuildPlayButton(parent)
     playButton:SetPoint("TOP", parent, "TOP", 0, -GAP)
     prevButton = IconButton(parent, "skip-back", MID_BUTTON, L.FULLPLAYER_BAR_PREVIOUS, function() Press("prev") end)
-    prevButton:SetPoint("RIGHT", playButton, "LEFT", -GAP, 0)
     nextButton = IconButton(parent, "skip-forward", MID_BUTTON, L.FULLPLAYER_BAR_NEXT, function() Press("next") end)
-    nextButton:SetPoint("LEFT", playButton, "RIGHT", GAP, 0)
     shuffleButton = IconButton(parent, "shuffle", SMALL_BUTTON, L.FULLPLAYER_BAR_SHUFFLE,
         function() Press("shuffle") end, false)
-    shuffleButton:SetPoint("RIGHT", prevButton, "LEFT", -GAP, 0)
     repeatButton = IconButton(parent, "repeat", SMALL_BUTTON, L.FULLPLAYER_BAR_REPEAT,
         function() Press("repeatMode") end, false)
-    repeatButton:SetPoint("LEFT", nextButton, "RIGHT", GAP, 0)
+    PlaceControls(CTL_GAP)
     BuildProgress(parent)
 end
 
@@ -438,6 +454,7 @@ local function Resize()
         volumeButton:SetPoint("RIGHT", rightZone, "RIGHT", -PAD, 0)
     end
     volumeSlider:SetShown(sliderRoom and shown.volume ~= nil and shown.volume.present == true)
+    PlaceControls(BottomBar.ControlGap(zones.centre.width))
 end
 
 function BottomBar.Build(regions)
@@ -497,6 +514,12 @@ function BottomBar.Theme(theme)
     ns.Skin.ApplyRound(placeholder, c.raised)
     ns.Skin.SetIcon(placeholderIcon, "music", m)
     if shown.play then PaintPlay(shown.play, c) end
+    shuffleButton:Restyle()
+    prevButton:Restyle()
+    nextButton:Restyle()
+    repeatButton:Restyle()
+    likeButton:Restyle()
+    volumeButton:Restyle()
 end
 
 local function PaintTrack(state)

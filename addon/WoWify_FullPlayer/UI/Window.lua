@@ -427,6 +427,7 @@ local VIEW = {
 local function RefreshHairlines()
     local widgets = Api().Widgets
     if widgets.RefreshHairlines then widgets.RefreshHairlines() end
+    if ns.Skin and ns.Skin.RefreshRims then ns.Skin.RefreshRims() end
 end
 
 local function OnEvent(_, event)
@@ -488,10 +489,11 @@ local function CreateRegions()
     bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
     bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
     bottom:SetHeight(ns.Layout.BOTTOM)
-    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -(ns.Layout.TOP + Window.GAP))
-    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, ns.Layout.BOTTOM + Window.GAP)
+    -- The two cards keep a margin to the window's edge, so the rim round each is seen.
+    sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", Window.GAP, -(ns.Layout.TOP + Window.GAP))
+    sidebar:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", Window.GAP, ns.Layout.BOTTOM + Window.GAP)
     page:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 0, 0)
-    page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, ns.Layout.BOTTOM + Window.GAP)
+    page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -Window.GAP, ns.Layout.BOTTOM + Window.GAP)
     regions = { top = top, sidebar = sidebar, page = page, bottom = bottom }
 end
 

@@ -100,6 +100,23 @@ local function Rig(opts)
             ApplyRound = function(frame, colour) frame.roundColour = colour end,
             ApplyCircle = function(frame, colour) frame.circleColour = colour end,
             Font = function(fontString) fontString.hasFont = true; return true end,
+            GlyphButton = function(parent, o)
+                local b = NewFrame("Button", parent, rig)
+                b.enabled = true
+                b.Icon = NewFrame("Texture", b, rig)
+                function b:SetButtonEnabled(on, reason)
+                    counts.buttons = counts.buttons + 1
+                    self.enabled = on
+                    self.reason = reason
+                end
+                function b:SetActive(active) counts.buttons = counts.buttons + 1; self.active = active end
+                function b:SetTooltip(text) counts.buttons = counts.buttons + 1; self.tooltip = text end
+                function b:Restyle() self.restyled = (rawget(self, "restyled") or 0) + 1 end
+                function b:Click() if self.enabled then o.onClick(self) end end
+                b.opts = o
+                rig.byIcon[o.icon] = b
+                return b
+            end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }
                 return { raised = c, text = { r = 3, g = 3, b = 3, a = 1 },
@@ -113,22 +130,6 @@ local function Rig(opts)
             Link = main.Link,
             Themes = { Current = function() return THEME end },
             Widgets = {
-                CreateIconButton = function(parent, o)
-                    local b = NewFrame("Button", parent, rig)
-                    b.enabled = true
-                    b.Icon = NewFrame("Texture", b, rig)
-                    function b:SetButtonEnabled(on, reason)
-                        counts.buttons = counts.buttons + 1
-                        self.enabled = on
-                        self.reason = reason
-                    end
-                    function b:SetActive(active) counts.buttons = counts.buttons + 1; self.active = active end
-                    function b:SetTooltip(text) counts.buttons = counts.buttons + 1; self.tooltip = text end
-                    function b:Click() if self.enabled then o.onClick(self) end end
-                    b.opts = o
-                    rig.byIcon[(o.icon.texture):gsub("^icons/", "")] = b
-                    return b
-                end,
                 CreateStatusBar = function(parent, o)
                     local b = NewFrame("StatusBar", parent, rig)
                     b.opts = o
@@ -247,6 +248,14 @@ test("zones: the slider needs 900 units", function()
     assertEqual(Zones(899).sliderShown, false, "below")
 end)
 
+test("the gap between the transport glyphs is 18, and 10 when the centre zone is short of room", function()
+    local BottomBar = Pure()
+    assertEqual(BottomBar.ControlGap(472), 18, "default window")
+    assertEqual(BottomBar.ControlGap(328), 18, "the minimum window still fits 18")
+    assertEqual(BottomBar.ControlGap(240), 10, "a short zone")
+    assertEqual(BottomBar.ControlGap(nil), 18, "unknown width")
+end)
+
 test("model: every control has present, enabled, active and its reason while not enabled", function()
     local BottomBar, rig = Pure()
     rig.state.Set({ connected = true, canNext = false, canVolume = false, volume = 0, shuffle = true,
@@ -312,6 +321,18 @@ test("a second build makes a fresh set on the new region and the painters act on
         rig.paint(nil)
         assertEqual(rig.byIcon["skip-forward"].enabled, true, "new next button painted")
         assertEqual(rig.left.shown, true)
+    end)
+end)
+
+test("the theme painter restyles every glyph button, and the buttons are plain ones", function()
+    With(nil, function(rig)
+        Ready(rig)
+        rig.painters.theme[1](THEME)
+        for _, name in ipairs({ "shuffle", "skip-back", "skip-forward", "repeat", "heart", "volume-2" }) do
+            local b = rig.byIcon[name]
+            assertEqual(rawget(b, "restyled"), 1, name .. " restyled once")
+            assertEqual(b.opts.circle, nil, name .. " has no circle")
+        end
     end)
 end)
 

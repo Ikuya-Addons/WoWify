@@ -110,6 +110,17 @@ local function Rig(opts)
             SetIcon = function() return true end,
             ApplyRound = function() end,
             Font = function(fontString) fontString.hasFont = true; return true end,
+            GlyphButton = function(parent, o)
+                local b = NewFrame("Button", parent)
+                b.enabled = true
+                b.Icon = NewFrame("Texture", b)
+                function b:SetButtonEnabled(on, reason) self.enabled = on; self.reason = reason end
+                function b:Restyle() self.restyled = (rawget(self, "restyled") or 0) + 1 end
+                function b:Click() if self.enabled then o.onClick(self) end end
+                rig.buttons[#rig.buttons + 1] = b
+                b.opts = o
+                return b
+            end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }
                 return { raised = c, text = c, muted = c }
@@ -119,18 +130,6 @@ local function Rig(opts)
             State = { Get = function() return rig.state end },
             GetDB = function() return rig.db end,
             Link = main.Link,
-            Widgets = {
-                CreateIconButton = function(parent, o)
-                    local b = NewFrame("Button", parent)
-                    b.enabled = true
-                    b.Icon = NewFrame("Texture", b)
-                    function b:SetButtonEnabled(on, reason) self.enabled = on; self.reason = reason end
-                    function b:Click() if self.enabled then o.onClick(self) end end
-                    rig.buttons[#rig.buttons + 1] = b
-                    b.opts = o
-                    return b
-                end,
-            },
         },
         Window = {
             OnBuild = function(fn) rig.builders[#rig.builders + 1] = fn end,
@@ -170,6 +169,22 @@ local function Pure()
     rig.restore()
     return rig.ns.TopBar
 end
+
+test("back, forward and close sit on a circle of 32; clear is a plain glyph; a theme change restyles all", function()
+    With(nil, function(rig)
+        rig.build()
+        local back, forward, close, clear = rig.buttons[1], rig.buttons[2], rig.buttons[3], rig.buttons[4]
+        for i, b in ipairs({ back, forward, close }) do
+            assertEqual(b.opts.circle, true, "circle " .. i)
+            assertEqual(b.opts.size, 32, "size " .. i)
+        end
+        assertEqual(clear.opts.circle, nil, "clear has no circle")
+        rig.painters.theme[1]({})
+        for i, b in ipairs({ back, forward, close, clear }) do
+            assertEqual(rawget(b, "restyled"), 1, "restyled " .. i)
+        end
+    end)
+end)
 
 test("model: no history shows neither arrow and no query", function()
     local m = Pure().Model({ canSearch = true }, FakeNav(false, false), nil)

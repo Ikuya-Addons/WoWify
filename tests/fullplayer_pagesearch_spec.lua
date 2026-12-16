@@ -92,6 +92,10 @@ local function Rig(opts)
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Skin = {
             Font = function(fs) fs.hasFont = true; return true end,
+            ApplyRim = function(frame, c) frame.rimColour = c end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function(button) button.quiet = true end,
+            Mix = function(a, b, share) return { mixed = true, a = a, b = b, share = share } end,
             ApplyRound = function() end,
             SetIcon = function() end,
             Colours = function()
@@ -492,6 +496,23 @@ test("a pooled row switching between headings, songs and strips keeps fonts set"
         o.renderRow(button, { type = "loading" }, 9)
         assertEqual(button.FSTitle.text, "FULLPLAYER_PAGE_LOADING")
         assertEqual(button.FGTiles[1].name.shown, false)
+    end)
+end)
+
+test("headings, songs, strips and status rows are all drawn without the list's divider", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local button = rig.button(data[1])
+        for _, index in ipairs({ 1, 2, 5 }) do
+            rawset(button, "quiet", nil)
+            o.renderRow(button, data[index], index)
+            assertEqual(rawget(button, "quiet"), true, "row " .. index)
+        end
+        rawset(button, "quiet", nil)
+        o.renderRow(button, { type = "loading" }, 9)
+        assertEqual(rawget(button, "quiet"), true, "status row")
     end)
 end)
 

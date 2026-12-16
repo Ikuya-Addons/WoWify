@@ -226,6 +226,7 @@ end
 
 local function SetOver(button, over)
     button.FSOver = over
+    ns.Skin.RowPatch(button, over and Colours().hover or nil)
     if button.FSIcon then button.FSIcon:SetShown(over) end
 end
 
@@ -312,7 +313,9 @@ end
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
 local function RenderRow(button, data)
     button.tooltipText = nil
+    ns.Skin.QuietRow(button)
     local c = Colours()
+    if data.type ~= "song" then ns.Skin.RowPatch(button, nil) end
     if data.type == "tiles" then
         if button.FSTitle then
             HideSong(button)
@@ -357,6 +360,7 @@ local function RenderRow(button, data)
     AnchorSong(button)
     local over = IsOver(button)
     button.FSOver = over
+    ns.Skin.RowPatch(button, over and c.hover or nil)
     local tint = c.text
     button.FSIcon:SetVertexColor(tint.r, tint.g, tint.b, tint.a)
     button.FSIcon:SetShown(over)

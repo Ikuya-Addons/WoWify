@@ -351,6 +351,7 @@ function Page.Theme(newTheme)
     themeGen = themeGen + 1
     colours = ns.Skin.Colours(newTheme)
     ns.Skin.ApplyRound(panel, colours.panelTop or colours.base)
+    ns.Skin.ApplyRim(panel, colours.rim)
     ns.Skin.Font(stateText, "body")
     local m = colours.muted
     stateText:SetTextColor(m.r, m.g, m.b, m.a)

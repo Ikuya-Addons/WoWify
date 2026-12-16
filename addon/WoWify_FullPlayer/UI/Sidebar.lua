@@ -29,12 +29,15 @@ local _, ns = ...
 local Sidebar = {}
 ns.Sidebar = Sidebar
 
-local ROW_HEIGHT = 56
 local COVER = 48 -- the cover square, in both layouts
-local ROW_PAD = 6 -- row edge to the cover in the wide layout
+local ROW_PAD = 8 -- row edge to the cover (and to the text's end) in the wide layout
+local ROW_PAD_Y = 6 -- row edge to the cover, top and bottom
+local ROW_HEIGHT = COVER + 2 * ROW_PAD_Y
 local TEXT_GAP = 10 -- cover to text
 local LINE_GAP = 2 -- between name and sub
-local INSET = 8 -- panel edge to its contents
+local INSET = 8 -- panel edge to its contents, at the sides
+local INSET_Y = 12 -- panel edge to its contents, top and bottom
+local HEAD_PAD = 8 -- the heading's and the chips' edge to their content
 local HEAD_HEIGHT = 36
 local HEAD_ICON = 20
 local CHIP_HEIGHT = 26
@@ -151,10 +154,33 @@ local function SetColour(region, c)
     end
 end
 
+local function IsOver(frame)
+    local probe = frame.IsMouseOver
+    if type(probe) ~= "function" then return false end
+    local ok, over = pcall(probe, frame)
+    return ok and over == true
+end
+
+-- The rounded patch of a row: under the pointer, or for the open list.
+local function PaintPatch(button)
+    local c = Colours()
+    ns.Skin.RowPatch(button, (button.FPItem and (button.FPOver or button.FPOpen)) and c.hover or nil)
+end
+
+local function OnRowEnter(button)
+    if button.ownerList ~= list or not button.FPItem then return end
+    button.FPOver = true
+    PaintPatch(button)
+end
+
+local function OnRowLeave(button)
+    if button.ownerList ~= list or not button.FPItem then return end
+    button.FPOver = false
+    PaintPatch(button)
+end
+
 local function EnsureFields(button)
     if button.FPName then return end
-    button.FPOpen = button:CreateTexture(nil, "BACKGROUND", nil, -1)
-    button.FPOpen:SetAllPoints(button)
     button.FPCover = button:CreateTexture(nil, "ARTWORK")
     button.FPCover:SetSize(COVER, COVER)
     button.FPName = button:CreateFontString(nil, "OVERLAY")
@@ -163,6 +189,8 @@ local function EnsureFields(button)
     button.FPSub = button:CreateFontString(nil, "OVERLAY")
     button.FPSub:SetJustifyH("LEFT")
     button.FPSub:SetWordWrap(false)
+    button:HookScript("OnEnter", OnRowEnter)
+    button:HookScript("OnLeave", OnRowLeave)
 end
 
 -- The text widths a row's name and sub have, for cut detection.
@@ -248,6 +276,7 @@ end
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
 local function RenderRow(button, data)
     EnsureFields(button)
+    ns.Skin.QuietRow(button)
     local c, theme = Colours()
     local name, sub = button.FPName, button.FPSub
     ns.Skin.Font(name, "body")
@@ -255,7 +284,8 @@ local function RenderRow(button, data)
     if data.type ~= "item" then
         -- A status row: quiet text, no cover.
         AnchorStatus(button)
-        button.FPOpen:Hide()
+        button.FPItem, button.FPOver, button.FPOpen = false, false, false
+        PaintPatch(button)
         button.FPCover:Hide()
         sub:Hide()
         local text = data.type == "failed" and ns.L.FULLPLAYER_FAILED or ns.L.FULLPLAYER_SIDEBAR_LOADING
@@ -268,12 +298,8 @@ local function RenderRow(button, data)
     end
     AnchorItem(button)
     local isOpen = model ~= nil and model.openItem == data.item
-    if isOpen then
-        SetColour(button.FPOpen, c.hover)
-        button.FPOpen:Show()
-    else
-        button.FPOpen:Hide()
-    end
+    button.FPItem, button.FPOpen, button.FPOver = true, isOpen, IsOver(button)
+    PaintPatch(button)
     DrawCover(button, data, theme, c)
     local title, detail = data.name or "", data.sub or ""
     name:SetText(title)
@@ -370,22 +396,22 @@ end
 local function Arrange()
     if not panel then return end
     local side = compact and 0 or INSET
-    local top = INSET + HEAD_HEIGHT + SECTION_GAP
+    local top = INSET_Y + HEAD_HEIGHT + SECTION_GAP
     heading:ClearAllPoints()
-    heading:SetPoint("TOPLEFT", panel, "TOPLEFT", INSET, -INSET)
-    heading:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -INSET, -INSET)
+    heading:SetPoint("TOPLEFT", panel, "TOPLEFT", INSET, -INSET_Y)
+    heading:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -INSET, -INSET_Y)
     headingIcon:ClearAllPoints()
     headingText:ClearAllPoints()
     if compact then
         headingIcon:SetPoint("CENTER", heading, "CENTER", 0, 0)
         headingText:Hide()
     else
-        headingIcon:SetPoint("LEFT", heading, "LEFT", 6, 0)
+        headingIcon:SetPoint("LEFT", heading, "LEFT", HEAD_PAD, 0)
         headingText:SetPoint("LEFT", headingIcon, "RIGHT", 8, 0)
-        headingText:SetPoint("RIGHT", heading, "RIGHT", -6, 0)
+        headingText:SetPoint("RIGHT", heading, "RIGHT", -HEAD_PAD, 0)
         headingText:Show()
     end
-    local x = INSET
+    local x = INSET + HEAD_PAD
     for i = 1, #chipButtons do
         local chip = chipButtons[i]
         if i <= shownChips and not compact then
@@ -402,7 +428,7 @@ local function Arrange()
     if shownChips > 0 and not compact then top = top + CHIP_HEIGHT + SECTION_GAP end
     list:ClearAllPoints()
     list:SetPoint("TOPLEFT", panel, "TOPLEFT", side, -top)
-    list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -side, INSET)
+    list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -side, INSET_Y)
 end
 
 local function PaintChips()
@@ -552,6 +578,7 @@ function Sidebar.Theme(theme)
     if not panel then return end
     colourTheme, colours = theme, ns.Skin.Colours(theme)
     ns.Skin.ApplyRound(panel, colours.panelTop or colours.base)
+    ns.Skin.ApplyRim(panel, colours.rim)
     ns.Skin.SetIcon(headingIcon, "library", colours.text)
     ns.Skin.Font(headingText, "body")
     local t = colours.text

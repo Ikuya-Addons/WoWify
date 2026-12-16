@@ -21,7 +21,7 @@ local function Index(loading)
     }, total = 3, loading = loading or false, failed = false }
 end
 
-local ROW_PAD, COVER = 6, 48 -- as in Sidebar.lua
+local ROW_PAD, COVER = 8, 48 -- as in Sidebar.lua
 
 -- A frame that remembers what the sidebar asks of it. Like the client, a font string
 -- refuses text until a font was set. Unknown methods return the frame.
@@ -77,6 +77,10 @@ local function Rig(opts)
         Skin = {
             Icon = function() return "icons", 0, 1, 0, 1 end,
             SetIcon = function() return true end,
+            ApplyRim = function(frame, c) frame.rimColour = c end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function(button) button.quiet = true end,
+            Mix = function(a, b, share) return { mixed = true, a = a, b = b, share = share } end,
             ApplyRound = function() end,
             Font = function(fontString) fontString.hasFont = true; return true end,
             Colours = function(theme)
@@ -434,7 +438,7 @@ test("the last visible row feeds the index; empty and unlinked libraries do not"
         local o = rig.list.opts
         o.onLastVisible(2, o.getData())
         assertEqual(rig.lastVisible[1], 2, "second row is index row 1")
-        assertEqual(rig.viewRows[1], 6, "rows the list shows at once")
+        assertEqual(rig.viewRows[1], 5, "rows the list shows at once")
         rig.state.libraryRev = 0
         o.onLastVisible(2, o.getData())
         assertEqual(#rig.lastVisible, 1, "no library")
@@ -519,7 +523,8 @@ test("rows: the open page's row is marked; a row is given its own kind and art a
         rig.current = { kind = "list", item = 1 }
         rig.paint({ openList = true })
         o.renderRow(button, rows[2], 2)
-        assertEqual(button.FPOpen.shown, true, "marked")
+        assertEqual(button.patch ~= nil, true, "marked with the rounded patch")
+        assertEqual(button.quiet, true, "no divider or flat hover")
         assertEqual(button.FPCover.texture, "file2", "cover of the row's own art")
         local given = rig.covers[#rig.covers]
         assertEqual(given.kind, P.ROW_PLAYLIST, "kind handed over")
@@ -529,8 +534,27 @@ test("rows: the open page's row is marked; a row is given its own kind and art a
         assertEqual(rig.cells[#rig.cells].side, P.COVER_SHEET_SIDE)
         assertEqual(button.FPCover.coords[1], 0.1, "cell of item 1")
         o.renderRow(button, rows[1], 1)
-        assertEqual(button.FPOpen.shown, false, "not marked")
+        assertEqual(button.patch, nil, "not marked")
         assertEqual(button.FPName.shown, true, "wide shows the name")
+    end)
+end)
+
+test("rows: no divider; a hovered row and the open row have the rounded patch, a status row has none", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = NewFrame("Button")
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.quiet, true, "quiet")
+        assertEqual(button.patch, nil, "not hovered, not open")
+        local over = NewFrame("Button")
+        over.IsMouseOver = function() return true end
+        o.renderRow(over, rows[1], 1)
+        assertEqual(over.patch ~= nil, true, "hovered")
+        o.renderRow(button, { type = "loading" }, 9)
+        assertEqual(button.quiet, true, "status row is quiet too")
+        assertEqual(button.patch, nil, "no patch on a status row")
     end)
 end)
 

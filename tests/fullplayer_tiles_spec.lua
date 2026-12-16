@@ -177,8 +177,8 @@ test("the width is measured from the list, or worked out from the layout while i
         local instance = rig.instance(3, 700)
         assertEqual(instance:Measure({ tile = 200, columns = 3 }), 700)
         rig.theList.ScrollBox.width = nil
-        -- 200 * 4 - 8 (gap) - 2 * 16 (pad) - 18 (scroll bar)
-        assertEqual(instance:Measure({ tile = 200, columns = 4 }), 742)
+        -- 200 * 4 - 2 * 8 (gap and the window's margin) - 2 * 16 (pad) - 18 (scroll bar)
+        assertEqual(instance:Measure({ tile = 200, columns = 4 }), 734)
     end)
 end)
 

@@ -19,7 +19,7 @@ ns.TopBar = TopBar
 
 local BUTTON = 32 -- back, forward and close
 local CLEAR = 22 -- the clear button inside the box
-local PAD = 12 -- bar edge to the first button
+local PAD = 16 -- bar edge to the first button
 local GAP = 8
 local BOX_HEIGHT = 32
 local BOX_MAX, BOX_MIN = 420, 180
@@ -165,18 +165,15 @@ local function Resize()
     searchBg:SetSize(TopBar.SearchWidth(width), BOX_HEIGHT)
 end
 
-local function IconButton(parent, name, tooltip, onClick, size)
-    local skin = ns.Skin
-    local button = Api().Widgets.CreateIconButton(parent, {
-        icon = { texture = (skin.Icon(name)) },
+local function IconButton(parent, name, tooltip, onClick, size, circle)
+    return ns.Skin.GlyphButton(parent, {
+        icon = name,
         tooltip = tooltip,
         tooltipAnchor = "ANCHOR_BOTTOM",
         size = size,
-        iconSize = size - 12,
+        circle = circle,
         onClick = onClick,
     })
-    skin.SetIcon(button.Icon, name) -- the colour stays the button's own
-    return button
 end
 
 function TopBar.Build(regions)
@@ -186,12 +183,12 @@ function TopBar.Build(regions)
     bar = regions.top
     shown, painted = {}, false
 
-    back = IconButton(bar, "chevron-left", L.FULLPLAYER_BACK, Navigating(function() ns.Window.Back() end), BUTTON)
+    back = IconButton(bar, "chevron-left", L.FULLPLAYER_BACK, Navigating(function() ns.Window.Back() end), BUTTON, true)
     back:SetPoint("LEFT", bar, "LEFT", PAD, 0)
     forward = IconButton(bar, "chevron-right", L.FULLPLAYER_FORWARD,
-        Navigating(function() ns.Window.Forward() end), BUTTON)
+        Navigating(function() ns.Window.Forward() end), BUTTON, true)
     forward:SetPoint("LEFT", back, "RIGHT", GAP, 0)
-    close = IconButton(bar, "x", L.FULLPLAYER_CLOSE, Navigating(function() ns.Window.Close() end), BUTTON)
+    close = IconButton(bar, "x", L.FULLPLAYER_CLOSE, Navigating(function() ns.Window.Close() end), BUTTON, true)
     close:SetPoint("RIGHT", bar, "RIGHT", -PAD, 0)
 
     searchBg = CreateFrame("Frame", nil, bar)
@@ -248,6 +245,10 @@ function TopBar.Theme(theme)
     box:SetTextColor(t.r, t.g, t.b, t.a)
     local m = colours.muted
     hint:SetTextColor(m.r, m.g, m.b, m.a)
+    back:Restyle()
+    forward:Restyle()
+    close:Restyle()
+    clear:Restyle()
 end
 
 -- Repaints what changed. `changed == nil` means everything.

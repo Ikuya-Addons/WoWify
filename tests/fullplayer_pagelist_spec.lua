@@ -80,13 +80,17 @@ local function Rig(opts)
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Skin = {
             Font = function(fs) fs.hasFont = true; return true end,
+            ApplyRim = function(frame, c) frame.rimColour = c end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function(button) button.quiet = true end,
+            Mix = function(a, b, share) return { mixed = true, a = a, b = b, share = share } end,
             ApplyRound = function(frame, c) frame.roundColour = c end,
             ApplyCircle = function(frame, c) frame.roundColour = c end,
             SetIcon = function() return true end,
             Colours = function()
                 local function C(r) return { r = r, g = 0, b = 0, a = 1 } end
                 return { base = C(1), panelTop = C(2), raised = C(3), text = C(4), muted = C(5), accent = C(6),
-                    hover = C(7), divider = C(8) }
+                    hover = C(7), divider = C(8), rim = C(8), band = C(9) }
             end,
         },
         pages = { Header = function() return rig.header end },
@@ -355,6 +359,25 @@ test("a row sets its fonts before its text and shows number, title, artist and l
         assertEqual(button.FLNum.shown, false)
         o.renderRow(button, { type = "loading" }, 5)
         assertEqual(button.FLTitle.text, "FULLPLAYER_PAGE_LOADING")
+    end)
+end)
+
+test("every kind of row is drawn without the list's divider, and only a hovered song gets the patch", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(rawget(button, "quiet"), true, "song row")
+        assertEqual(rawget(button, "patch"), nil, "no patch at rest")
+        local over = rig.button(rows[1], true)
+        o.renderRow(over, rows[1], 1)
+        assertEqual(type(rawget(over, "patch")), "table", "a hovered song has the rounded patch")
+        rawset(button, "quiet", nil)
+        o.renderRow(button, { type = "loading" }, 5)
+        assertEqual(rawget(button, "quiet"), true, "status row")
+        assertEqual(rawget(button, "patch"), nil, "a status row has no patch")
     end)
 end)
 

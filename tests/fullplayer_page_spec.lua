@@ -55,6 +55,10 @@ local function Rig()
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Skin = {
             Font = function(fs) fs.hasFont = true; return true end,
+            ApplyRim = function(frame, c) frame.rimColour = c end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function(button) button.quiet = true end,
+            Mix = function(a, b, share) return { mixed = true, a = a, b = b, share = share } end,
             ApplyRound = function() end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }

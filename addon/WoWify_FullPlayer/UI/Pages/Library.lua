@@ -129,6 +129,7 @@ end
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
 local function RenderRow(button, data)
     button.tooltipText = nil
+    ns.Skin.QuietRow(button)
     if data.type ~= "tiles" then
         tiles:HideAll(button)
         RenderStatus(button, data, Colours())

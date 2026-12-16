@@ -27,14 +27,17 @@ local _, ns = ...
 local PageList = {}
 ns.PageList = PageList
 
-local PAD = 16 -- panel edge to the page's contents
-local BAND_PAD = 14
-local COVER = 96
+local PAD = 20 -- panel edge to the band's contents and to the play button
+local TABLE_INSET = 12 -- panel edge to the song table (its headings and rows)
+local BAND_PAD = 20 -- the band's edge to its cover, above and below
+local COVER = 120
 local BAND_HEIGHT = COVER + 2 * BAND_PAD
-local TEXT_GAP = 16 -- cover to text in the band
+local TEXT_GAP = 18 -- cover to text in the band
 local KIND_HEIGHT = 16
 local NAME_HEIGHT = 40
 local META_HEIGHT = 18
+local LINE_SPACE = 4 -- between the lines of the band's text
+local CORNER = 12 -- the page card's corner radius, which the band's top follows
 local PLAY_SIZE = 48
 local PLAY_ROW = PLAY_SIZE + 16
 local PLAY_ICON = 24
@@ -263,6 +266,7 @@ end
 
 local function SetOver(button, over)
     button.FLOver = over
+    ns.Skin.RowPatch(button, over and Colours().hover or nil)
     if button.FLNum then
         button.FLNum:SetShown(not over)
         button.FLIcon:SetShown(over)
@@ -324,9 +328,9 @@ local function AnchorTrack(button)
         button.FLNum:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
         button.FLNum:SetWidth(NUM_WIDTH)
         button.FLIcon:SetPoint("CENTER", button.FLNum, "CENTER", 0, 0)
-        button.FLLength:SetPoint("RIGHT", button, "RIGHT", -PAD, 0)
+        button.FLLength:SetPoint("RIGHT", button, "RIGHT", -NUM_PAD, 0)
         button.FLLength:SetWidth(LENGTH_WIDTH)
-        local right = -(PAD + LENGTH_WIDTH + 8)
+        local right = -(NUM_PAD + LENGTH_WIDTH + 8)
         button.FLTitle:SetPoint("BOTTOMLEFT", button, "LEFT", TEXT_LEFT, half)
         button.FLTitle:SetPoint("BOTTOMRIGHT", button, "RIGHT", right, half)
         button.FLArtist:SetPoint("TOPLEFT", button, "LEFT", TEXT_LEFT, -half)
@@ -337,13 +341,14 @@ end
 local function AnchorStatus(button)
     Anchor(button, "status", function()
         button.FLTitle:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
-        button.FLTitle:SetPoint("RIGHT", button, "RIGHT", -PAD, 0)
+        button.FLTitle:SetPoint("RIGHT", button, "RIGHT", -NUM_PAD, 0)
     end)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
 local function RenderRow(button, data)
     EnsureFields(button)
+    ns.Skin.QuietRow(button)
     local c = Colours()
     if button.FLFontEpoch ~= fontEpoch then
         button.FLFontEpoch = fontEpoch
@@ -356,6 +361,7 @@ local function RenderRow(button, data)
     if data.type ~= "track" then
         -- A status row: one quiet line.
         button.FLTrack = false
+        ns.Skin.RowPatch(button, nil)
         AnchorStatus(button)
         button.FLNum:Hide()
         button.FLIcon:Hide()
@@ -371,6 +377,7 @@ local function RenderRow(button, data)
     local accent = data.isPlaying
     local over = IsOver(button)
     button.FLOver = over
+    ns.Skin.RowPatch(button, over and c.hover or nil)
     button.FLNum:SetText(tostring(data.track + 1))
     SetColour(button.FLNum, accent and c.accent or c.muted)
     button.FLNum:SetShown(not over)
@@ -466,6 +473,15 @@ local function PaintHeader()
     end
 end
 
+-- The band's gradient: the accent mixed into the panel colour at the top, the panel colour
+-- at the bottom. It starts CORNER units down (the rounded patch covers the first stretch),
+-- so its first colour is where the full band would be by then.
+local function BandGradient(c)
+    if not (c.band and c.panelTop) then return nil end
+    local share = CORNER / BAND_HEIGHT
+    return { from = ns.Skin.Mix(c.panelTop, c.band, share), to = c.panelTop }
+end
+
 local function PaintGradient()
     if not (bandBg and headerGradient) then return end
     local published = Api().Widgets.PaintGradient
@@ -488,6 +504,7 @@ local function PaintColours()
     SetColour(lengthHead, c.muted)
     SetColour(rule, c.divider)
     SetColour(coverBack, c.raised)
+    if c.band then ns.Skin.ApplyRound(band, c.band) end
     PaintGradient()
     PaintPlayButton()
 end
@@ -517,35 +534,42 @@ function List.Build(parent)
     band:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
     band:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
     band:SetHeight(BAND_HEIGHT)
+    -- The top corners are a rounded patch, so they stay inside the card's own corners; the
+    -- tinted gradient starts under them.
     bandBg = band:CreateTexture(nil, "BACKGROUND")
-    bandBg:SetAllPoints(band)
+    bandBg:SetPoint("TOPLEFT", band, "TOPLEFT", 0, -CORNER)
+    bandBg:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", 0, 0)
     coverBack = band:CreateTexture(nil, "ARTWORK", nil, -1)
     coverBack:SetSize(COVER, COVER)
     coverBack:SetPoint("TOPLEFT", band, "TOPLEFT", PAD, -BAND_PAD)
     cover = band:CreateTexture(nil, "ARTWORK")
     cover:SetPoint("CENTER", coverBack, "CENTER", 0, 0)
 
+    -- Kind, name and meta stand on the cover's bottom edge, one above the other.
     local left = PAD + COVER + TEXT_GAP
+    local metaY = BAND_PAD
+    local nameY = metaY + META_HEIGHT + LINE_SPACE
+    local kindY = nameY + NAME_HEIGHT + LINE_SPACE
     kindText = band:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(kindText, "small")
     kindText:SetJustifyH("LEFT")
     kindText:SetWordWrap(false)
-    kindText:SetPoint("BOTTOMLEFT", band, "LEFT", left, NAME_HEIGHT / 2 + 4)
-    kindText:SetPoint("BOTTOMRIGHT", band, "RIGHT", -PAD, NAME_HEIGHT / 2 + 4)
+    kindText:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT", left, kindY)
+    kindText:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", -PAD, kindY)
     kindText:SetHeight(KIND_HEIGHT)
     nameText = band:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(nameText, "display")
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
-    nameText:SetPoint("LEFT", band, "LEFT", left, 0)
-    nameText:SetPoint("RIGHT", band, "RIGHT", -PAD, 0)
+    nameText:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT", left, nameY)
+    nameText:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", -PAD, nameY)
     nameText:SetHeight(NAME_HEIGHT)
     metaText = band:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(metaText, "body")
     metaText:SetJustifyH("LEFT")
     metaText:SetWordWrap(false)
-    metaText:SetPoint("TOPLEFT", band, "LEFT", left, -(NAME_HEIGHT / 2 + 4))
-    metaText:SetPoint("TOPRIGHT", band, "RIGHT", -PAD, -(NAME_HEIGHT / 2 + 4))
+    metaText:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT", left, metaY)
+    metaText:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", -PAD, metaY)
     metaText:SetHeight(META_HEIGHT)
     nameHit = CreateFrame("Button", nil, band)
     nameHit:SetAllPoints(nameText)
@@ -565,8 +589,8 @@ function List.Build(parent)
     play:SetScript("OnLeave", OnLeaveTip)
 
     columnsRow = CreateFrame("Frame", nil, parent)
-    columnsRow:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -BODY_TOP)
-    columnsRow:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -PAD, -BODY_TOP)
+    columnsRow:SetPoint("TOPLEFT", parent, "TOPLEFT", TABLE_INSET, -BODY_TOP)
+    columnsRow:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -TABLE_INSET, -BODY_TOP)
     columnsRow:SetHeight(COLUMNS_HEIGHT)
     numHead = columnsRow:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(numHead, "small")
@@ -582,7 +606,8 @@ function List.Build(parent)
     lengthHead = columnsRow:CreateFontString(nil, "OVERLAY")
     ns.Skin.Font(lengthHead, "small")
     lengthHead:SetJustifyH("RIGHT")
-    lengthHead:SetPoint("RIGHT", columnsRow, "RIGHT", -PAD, 0)
+    -- Over the rows' length column: those end where the list's scroll bar gutter begins.
+    lengthHead:SetPoint("RIGHT", columnsRow, "RIGHT", -(NUM_PAD + (Api().Panes.List.SCROLLBAR_GUTTER or 0)), 0)
     lengthHead:SetWidth(LENGTH_WIDTH)
     lengthHead:SetText(ns.L.FULLPLAYER_COL_LENGTH)
     rule = columnsRow:CreateTexture(nil, "BORDER")
@@ -602,15 +627,15 @@ function List.Build(parent)
         onClick = function() end, -- a single click does nothing
         onLastVisible = OnLastVisible,
     })
-    list:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -(BODY_TOP + COLUMNS_HEIGHT))
-    list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, PAD)
+    list:SetPoint("TOPLEFT", parent, "TOPLEFT", TABLE_INSET, -(BODY_TOP + COLUMNS_HEIGHT))
+    list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -TABLE_INSET, TABLE_INSET)
     built = true
 end
 
 function List.Theme(theme)
     if not built then return end
     colours = ns.Skin.Colours(theme)
-    headerGradient = theme.headerBg
+    headerGradient = BandGradient(colours)
     iconTint = theme.buttonIcon
     fontEpoch = fontEpoch + 1
     ns.Skin.Font(kindText, "small")

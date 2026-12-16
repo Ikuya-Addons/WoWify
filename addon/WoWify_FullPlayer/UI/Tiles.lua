@@ -129,7 +129,7 @@ function Instance:Measure(layout)
     local width = box and box:GetWidth()
     if type(width) == "number" and width > 0 then return width end
     local gutter = Api().Panes.List.SCROLLBAR_GUTTER or 0
-    return layout.tile * layout.columns - ns.Window.GAP - 2 * self.pad - gutter
+    return layout.tile * layout.columns - 2 * ns.Window.GAP - 2 * self.pad - gutter
 end
 
 -- The columns and the width the strips are drawn and hit-tested at. Called at every show and

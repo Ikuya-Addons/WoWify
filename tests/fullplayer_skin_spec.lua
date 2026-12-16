@@ -130,7 +130,9 @@ test("ApplyRound builds the background once and tints it on every call", functio
         function t:SetTexCoord() end
         function t:SetAllPoints() end
         function t:SetPoint() end
+        function t:ClearAllPoints() end
         function t:SetSize() end
+        function t:Show() end
         function t:SetVertexColor(...) tints[#tints + 1] = { ... } end
         return t
     end
@@ -164,4 +166,215 @@ test("ApplyCircle fills the frame with one tinted circle, made once", function()
     assertEqual(#tints, 2, "tinted on each call")
     assertEqual(tints[2][2], 1, "latest tint")
     assertEqual(tints[2][4], 0.5, "latest alpha")
+end)
+
+-- ---- rim, band, rows, glyph buttons -------------------------------------------
+
+local function RealTheme(name)
+    local themesNs = {}
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Themes.lua"))("WoWify", themesNs)
+    return themesNs.Themes.presets[name]
+end
+
+local function Near(a, b) return math.abs(a - b) < 1e-9 end
+
+test("Colours has a rim and a band for every built-in theme, and the band follows the accent", function()
+    local Skin = Fresh()
+    for _, name in ipairs({ "azeroth", "parchment", "minimal" }) do
+        local theme = RealTheme(name)
+        local c = Skin.Colours(theme)
+        assertEqual(c.rim, theme.rowDivider, name .. " rim is the divider token")
+        local top, accent = theme.panelBg.from, theme.textAccent
+        assert(Near(c.band.r, top.r + (accent.r - top.r) * 0.22), name .. " band red")
+        assert(Near(c.band.g, top.g + (accent.g - top.g) * 0.22), name .. " band green")
+        assert(Near(c.band.b, top.b + (accent.b - top.b) * 0.22), name .. " band blue")
+        assertEqual(c.band.a, top.a, name .. " band keeps the panel's alpha")
+        local other = {}
+        for k, v in pairs(theme) do other[k] = v end
+        other.textAccent = { r = 1 - accent.r, g = 1 - accent.g, b = 1 - accent.b, a = 1 }
+        local changed = Skin.Colours(other).band
+        assert(changed.r ~= c.band.r or changed.g ~= c.band.g or changed.b ~= c.band.b,
+            name .. " band follows a changed accent")
+    end
+end)
+
+-- A frame whose textures remember their anchors, for ApplyRim.
+local function RimFrame(scale)
+    local textures = {}
+    local frame = { scale = scale or 1 }
+    function frame:GetEffectiveScale() return self.scale end
+    function frame:CreateTexture()
+        local t = { points = {} }
+        function t:SetTexture() end
+        function t:SetTexCoord() end
+        function t:SetSize() end
+        function t:Show() end
+        function t:ClearAllPoints() self.points = {} end
+        function t:SetPoint(...) self.points[#self.points + 1] = { ... } end
+        function t:SetVertexColor(r, g, b, a) self.colour = { r, g, b, a } end
+        textures[#textures + 1] = t
+        return t
+    end
+    return frame, textures
+end
+
+local function FreshWithPixels()
+    local ns = { api = { Widgets = { HairlineSize = function(units, scale, height)
+        if not (scale and height) then return units end
+        return units / scale
+    end } } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/Skin.lua"))("WoWify_FullPlayer", ns)
+    return ns.Skin
+end
+
+test("ApplyRim keeps a patch one screen pixel larger on every side, and is repeatable", function()
+    local Skin = FreshWithPixels()
+    rawset(_G, "GetPhysicalScreenSize", function() return 1920, 1080 end)
+    local ok, err = pcall(function()
+        local frame, textures = RimFrame(0.5)
+        Skin.ApplyRound(frame, { r = 0, g = 0, b = 0, a = 1 })
+        local fills = #textures
+        Skin.ApplyRim(frame, { r = 1, g = 0, b = 0, a = 1 })
+        assertEqual(#textures - fills, 9, "nine pieces for the rim")
+        local topLeft = textures[fills + 1].points[1]
+        assertEqual(topLeft[2], frame, "anchored to the frame")
+        assertEqual(topLeft[4], -2, "one pixel at scale 0.5 is two units, to the left")
+        assertEqual(topLeft[5], 2, "and up")
+        Skin.ApplyRim(frame, { r = 0, g = 1, b = 0, a = 1 })
+        assertEqual(#textures - fills, 9, "calling again makes no new texture")
+        assertEqual(textures[fills + 1].colour[2], 1, "it recolours")
+        frame.scale = 1
+        Skin.RefreshRims()
+        assertEqual(textures[fills + 1].points[1][4], -1, "a new scale gives one pixel again")
+        assertEqual(#textures[fills + 1].points, 1, "and no anchor is added")
+    end)
+    rawset(_G, "GetPhysicalScreenSize", nil)
+    if not ok then error(err, 0) end
+end)
+
+test("QuietRow hides the divider and keeps the list's flat bands invisible", function()
+    local Skin = Fresh()
+    local function Region()
+        local r = { shown = true, alpha = 1 }
+        function r:Hide() self.shown = false end
+        function r:SetAlpha(a) self.alpha = a end
+        return r
+    end
+    local row = { Divider = Region(), Hover = Region(), Pressed = Region() }
+    Skin.QuietRow(row)
+    assertEqual(row.Divider.shown, false, "divider")
+    assertEqual(row.Hover.alpha, 0, "hover band")
+    assertEqual(row.Pressed.alpha, 0, "pressed band")
+    Skin.QuietRow({}) -- a row without them is fine
+end)
+
+test("RowPatch draws a rounded patch for a colour and takes it away for nil", function()
+    local Skin = Fresh()
+    local frame, textures = RimFrame(1)
+    Skin.RowPatch(frame, nil)
+    assertEqual(#textures, 0, "nothing for nil on a bare row")
+    Skin.RowPatch(frame, { r = 1, g = 1, b = 1, a = 1 })
+    assertEqual(#textures, 9, "nine pieces")
+    local hidden = 0
+    for _, t in ipairs(textures) do t.Hide = function() hidden = hidden + 1 end end
+    Skin.RowPatch(frame, nil)
+    assertEqual(hidden, 9, "all hidden")
+    Skin.RowPatch(frame, { r = 1, g = 1, b = 1, a = 1 })
+    assertEqual(#textures, 9, "shown again without new textures")
+end)
+
+-- A fake client for GlyphButton.
+local function GlyphRig()
+    local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip") }
+    local rig = { tooltip = {} }
+    local function Frame()
+        local f = { scripts = {}, points = {} }
+        function f:SetSize() end
+        function f:SetPoint(...) self.points[#self.points + 1] = { ... } end
+        function f:ClearAllPoints() self.points = {} end
+        function f:SetScript(name, fn) self.scripts[name] = fn end
+        function f:SetEnabled(v) self.enabled = v end
+        function f:IsEnabled() return self.enabled end
+        function f:CreateTexture()
+            local t = Frame()
+            function t:SetTexture() end
+            function t:SetTexCoord() end
+            function t:SetVertexColor(r, g, b, a) self.colour = { r, g, b, a } end
+            function t:SetAllPoints() end
+            return t
+        end
+        return f
+    end
+    rawset(_G, "CreateFrame", function() return Frame() end)
+    rawset(_G, "GameTooltip", {
+        SetOwner = function(_, owner) rig.tooltip.owner = owner end,
+        SetText = function(_, text) rig.tooltip.text = text end,
+        Show = function() rig.tooltip.shown = true end,
+        Hide = function() rig.tooltip.shown = false end,
+        GetOwner = function() return rig.tooltip.owner end,
+    })
+    function rig.restore()
+        rawset(_G, "CreateFrame", saved.CreateFrame)
+        rawset(_G, "GameTooltip", saved.GameTooltip)
+    end
+    return rig
+end
+
+test("a glyph button is muted at rest, text on hover, accent when active, half alpha disabled", function()
+    local rig = GlyphRig()
+    local theme = FakeTheme()
+    local ns = { api = { Themes = { Current = function() return theme end } } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/Skin.lua"))("WoWify_FullPlayer", ns)
+    local Skin = ns.Skin
+    local ok, err = pcall(function()
+        local clicks = 0
+        local b = Skin.GlyphButton({}, { icon = "shuffle", size = 28, tooltip = "Shuffle", active = false,
+            onClick = function() clicks = clicks + 1 end })
+        local function Colour() return b.Icon.colour end
+        assertEqual(Colour()[1], theme.textMuted.r, "muted at rest")
+        b.scripts.OnEnter(b)
+        assertEqual(Colour()[1], theme.textBody.r, "text on hover")
+        assertEqual(rig.tooltip.text, "Shuffle", "tooltip")
+        b.scripts.OnLeave(b)
+        assertEqual(Colour()[1], theme.textMuted.r, "muted again")
+        assertEqual(rig.tooltip.shown, false, "tooltip hidden")
+        b:SetActive(true)
+        assertEqual(Colour()[1], theme.textAccent.r, "accent when active")
+        b.scripts.OnEnter(b)
+        assertEqual(Colour()[1], theme.textAccent.r, "still the accent under the pointer")
+        b.scripts.OnLeave(b)
+        b:SetActive(false)
+        b.scripts.OnClick(b)
+        assertEqual(clicks, 1, "a click while enabled")
+        b:SetButtonEnabled(false, "Not now")
+        assertEqual(Colour()[4], 0.5 * theme.textMuted.a, "half alpha disabled")
+        b.scripts.OnEnter(b)
+        assertEqual(Colour()[1], theme.textMuted.r, "no hover colour while disabled")
+        assertEqual(rig.tooltip.text, "Not now", "the reason is the tooltip")
+        b.scripts.OnClick(b)
+        assertEqual(clicks, 1, "no click while disabled")
+        b:SetButtonEnabled(true)
+        theme = FakeTheme()
+        theme.textMuted = { r = 0.11, g = 0.11, b = 0.11, a = 1 }
+        b.scripts.OnLeave(b)
+        b:Restyle()
+        assertEqual(Colour()[1], 0.11, "Restyle takes up a changed theme")
+    end)
+    rig.restore()
+    if not ok then error(err, 0) end
+end)
+
+test("a circle glyph button gets a raised circle, repainted by Restyle", function()
+    local rig = GlyphRig()
+    local theme = FakeTheme()
+    local ns = { api = { Themes = { Current = function() return theme end } } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/Skin.lua"))("WoWify_FullPlayer", ns)
+    local ok, err = pcall(function()
+        local b = ns.Skin.GlyphButton({}, { icon = "x", size = 32, circle = true })
+        assertEqual(b.WoWifyCircle.colour[1], theme.surfaceRaised.r, "raised circle")
+        local plain = ns.Skin.GlyphButton({}, { icon = "x", size = 28 })
+        assertEqual(plain.WoWifyCircle, nil, "no background without circle")
+    end)
+    rig.restore()
+    if not ok then error(err, 0) end
 end)

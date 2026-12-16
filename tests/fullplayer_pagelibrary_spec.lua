@@ -77,6 +77,10 @@ local function Rig(opts)
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Skin = {
             Font = function(fs) fs.hasFont = true; return true end,
+            ApplyRim = function(frame, c) frame.rimColour = c end,
+            RowPatch = function(button, c) button.patch = c end,
+            QuietRow = function(button) button.quiet = true end,
+            Mix = function(a, b, share) return { mixed = true, a = a, b = b, share = share } end,
             ApplyRound = function() end,
             Colours = function()
                 local c = { r = 1, g = 1, b = 1, a = 1 }
@@ -291,6 +295,20 @@ test("a row is drawn with fonts set before text, in both strips and status rows"
         assertEqual(button.FGTiles[1].name.shown, false)
         o.renderRow(button, { type = "failed" }, 4)
         assertEqual(button.FGStatus.text, "FULLPLAYER_FAILED")
+    end)
+end)
+
+test("strips and status rows are drawn without the list's divider", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local strips = o.getData()
+        local button = rig.button(strips[1])
+        o.renderRow(button, strips[1], 1)
+        assertEqual(rawget(button, "quiet"), true, "strip")
+        rawset(button, "quiet", nil)
+        o.renderRow(button, { type = "loading" }, 4)
+        assertEqual(rawget(button, "quiet"), true, "status row")
     end)
 end)
 
