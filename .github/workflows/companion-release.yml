@@ -66,8 +66,14 @@ jobs:
         run: |
           out="$(bash tools/addon-version.sh "$GITHUB_REF_NAME")"
           echo "$out"
-          echo "ADDON_VERSION=$(sed -n 's/^version=//p' <<<"$out")" >> "$GITHUB_ENV"
-          echo "ADDON_CHANGED=$(sed -n 's/^changed=//p' <<<"$out")" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^version=//p' <<<"$out")"
+          changed="$(sed -n 's/^changed=//p' <<<"$out")"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$changed" != true && "$changed" != false ]]; then
+            echo "The addon version could not be worked out." >&2
+            exit 1
+          fi
+          echo "ADDON_VERSION=$version" >> "$GITHUB_ENV"
+          echo "ADDON_CHANGED=$changed" >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@v5
         with:
