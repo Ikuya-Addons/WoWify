@@ -13,83 +13,157 @@ local P = {
 }
 function P.IsAlbumRow(kind) return kind == 4 or kind == 7 or kind == 8 or kind == 9 end
 
--- A fake main addon: the state is a plain table the fakes change the way the real models do.
+function P.ClipSearchText(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("[%z\1-\31\127]", ""):match("^%s*(.-)%s*$")
+    if #s <= 58 then return s end
+    local cut = 58
+    while cut > 0 do
+        local c = s:byte(cut + 1)
+        if c < 0x80 or c >= 0xC0 then break end
+        cut = cut - 1
+    end
+    return (s:sub(1, cut):gsub("%s+$", ""))
+end
+
+local CLEAR = {}
+
+local function CopyWith(t, changes)
+    local n = {}
+    for k, v in pairs(t) do n[k] = v end
+    for k, v in pairs(changes) do
+        if v == CLEAR then n[k] = nil else n[k] = v end
+    end
+    return n
+end
+
+local function SameList(row, open)
+    return row.kind == open.kind and row.name == open.name and row.sub == open.sub
+end
+
+-- A fake main addon. Its models change the state and then notify synchronously, as State.Set
+-- does: the notify calls Advance then Remember on the pages under test, from inside the model call.
 local function Env()
     local ns = {}
     local root = WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/"
     for _, f in ipairs({ "Locales/enUS.lua", "Logic/Nav.lua", "Logic/PageCache.lua", "Logic/Pages.lua" }) do
         assert(loadfile(root .. f))("WoWify_FullPlayer", ns)
     end
-    local state = { libraryRev = 5, searchRev = 7, library = { rev = 5, total = 3, rows = {
+    local state = { libraryRev = 5, searchRev = 7, searchNotice = 0, library = { rev = 5, total = 3, rows = {
         { kind = P.ROW_PLAYLIST, name = "Mix A", sub = "by me", count = 10, art = "art1" },
         { kind = P.ROW_ALBUM, name = "Album B", sub = "Band", count = 12 },
         { kind = P.ROW_PLAYLIST, name = "Mix C", sub = "x", count = 3 },
     } } }
-    local calls = {}
-    local env = { ns = ns, state = state, calls = calls }
+    local env = { ns = ns, state = state, notify = {} }
+    local function Changed()
+        if env.pages then
+            env.pages:Advance()
+            env.pages:Remember()
+        end
+        for _, fn in ipairs(env.notify) do fn() end
+    end
+    local function SetState(patch)
+        for k, v in pairs(patch) do
+            if v == CLEAR then state[k] = nil else state[k] = v end
+        end
+        Changed()
+    end
     local function Rec(name, fn)
         return function(...)
-            calls[#calls + 1] = name
-            local args = { ... }
             env[name] = (env[name] or 0) + 1
-            env.lastArgs = args
+            env.lastArgs = { ... }
+            env.lastCall = name
             if fn then return fn(...) end
             return true
         end
     end
     local Library = {
         Open = Rec("Library.Open", function(item)
-            state.openList = { item = item, rows = {}, total = 1, status = "loading" }
+            local row = state.library and state.library.rows[(tonumber(item) or -1) + 1]
+            if not row then return false, "no such row" end
+            local open = state.openList
+            if open and open.item == item then return true end
+            SetState({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
+                total = row.count or 0, rows = {}, status = "loading" } })
             return true
         end),
-        Back = Rec("Library.Back", function() state.openList = nil end),
+        Back = Rec("Library.Back", function()
+            if state.openList then SetState({ openList = CLEAR }) end
+        end),
         Restore = Rec("Library.Restore", function(open, rev)
-            if rev ~= state.libraryRev then return false end
-            state.openList = open
+            local lib = state.library
+            if rev ~= state.libraryRev or not lib or lib.rev ~= rev then return false end
+            local row = lib.rows[open.item + 1]
+            if not row or not SameList(row, open) then return false end
+            SetState({ openList = open })
             return true
         end),
+        IndexView = function(st)
+            if st.libraryRev == 0 then return { rows = {}, total = 0, loading = false, failed = false } end
+            local lib = st.library
+            local rows = lib and lib.rows or {}
+            return { rows = rows, total = lib and lib.total or 0, failed = env.indexFailed == true,
+                loading = env.indexFailed ~= true and (lib == nil or #rows < lib.total) }
+        end,
     }
     local Search = {
-        Submit = Rec("Search.Submit", function(text)
+        Submit = Rec("Search.Submit", function(text, escaped, typed)
+            env.typed = typed
             if env.refuseSubmit then return false, "link busy" end
-            state.search = { query = text, rev = 0, status = "loading", total = 0, rows = {}, depth = 0 }
+            SetState({ search = { query = P.ClipSearchText(text), rev = 0, status = "loading", total = 0,
+                rows = {}, depth = 0 } })
             return true
         end),
         OpenArtist = Rec("Search.OpenArtist", function(item)
             local s = state.search
-            local row = s and s.rows[item + 1]
-            if not row then return false, "no such artist" end
-            state.search = { query = s.query, title = row.name, rev = 0, status = "loading", total = 0, rows = {},
-                depth = 1 }
+            local row = s and s.rows[(tonumber(item) or -1) + 1]
+            if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
+            if env.refuseArtist then return false, "link busy" end
+            SetState({ search = { query = s.query, title = row.name, rev = 0, status = "loading", total = 0,
+                rows = {}, depth = 1 } })
             return true
         end),
         Open = Rec("Search.Open", function(item)
-            local row = state.search.rows[item + 1]
-            state.search = setmetatable({ open = { item = item, name = row.name, rows = {}, total = 2,
-                status = "loading" } }, { __index = state.search })
+            local s = state.search
+            local row = s and s.rows[(tonumber(item) or -1) + 1]
+            if not row or not (P.IsAlbumRow(row.kind) or row.kind == P.ROW_PLAYLIST) then
+                return false, "no such list"
+            end
+            if env.refuseOpen then return false, "refused" end
+            if s.open and s.open.item == item then return true end
+            SetState({ search = CopyWith(s, { open = { item = item, name = row.name, sub = row.sub,
+                kind = row.kind, total = row.count or 0, rows = {}, status = "loading" } }) })
             return true
         end),
         Back = Rec("Search.Back", function()
             local s = state.search
+            if not s then return false, "nothing to go back from" end
             if s.open then
-                state.search = { query = s.query, title = s.title, rev = s.rev, status = s.status, total = s.total,
-                    rows = s.rows, depth = s.depth }
-            elseif s.depth > 0 then
-                state.search = { query = s.query, rev = 0, status = "loading", total = 0, rows = {}, depth = 0 }
+                SetState({ search = CopyWith(s, { open = CLEAR }) })
+                return true
             end
-            return true
+            if (s.depth or 0) > 0 then
+                if env.refuseBack then return false, "link busy" end
+                SetState({ search = { query = s.query, rev = 0, status = "loading", total = 0, rows = {},
+                    depth = s.depth - 1 } })
+                return true
+            end
+            return false, "nothing to go back from"
         end),
         RestoreOpen = Rec("Search.RestoreOpen", function(open, rev)
-            if rev ~= state.search.rev then return false end
-            state.search = setmetatable({ open = open }, { __index = state.search })
+            local s = state.search
+            if type(open) ~= "table" or not s or rev ~= s.rev then return false end
+            local row = s.rows[(tonumber(open.item) or -1) + 1]
+            if not row or not SameList(row, open) then return false end
+            SetState({ search = CopyWith(s, { open = open }) })
             return true
         end),
     }
     env.api = {
         State = { Get = function() return state end },
         Link = { Library = Library, Search = Search, Protocol = P },
-        L = {},
     }
+    env.set = SetState
     env.pages = ns.Pages.New(env.api, ns.Nav.New(50), ns.PageCache.New(12, 4000))
     return env
 end
@@ -112,8 +186,9 @@ local function ArtistRows()
 end
 
 local function Loaded(env, item, rows)
-    env.state.openList = { item = item, name = "n", rows = rows or { { title = "T", artist = "A" } },
-        total = 1, status = "ok" }
+    local row = env.state.library.rows[item + 1]
+    env.state.openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
+        rows = rows or { { title = "T", artist = "A" } }, total = rows and #rows or 1, status = "ok" }
     return env.state.openList
 end
 
@@ -195,7 +270,7 @@ end)
 test("a search page held with an opened list closes that list without a query", function()
     local env = Env()
     local s = SetLoaded(env, "band", 0, nil, ArtistRows())
-    env.state.search = setmetatable({ open = { item = 2, rows = {}, total = 1 } }, { __index = s })
+    env.state.search = CopyWith(s, { open = { item = 2, rows = {}, total = 1 } })
     env.pages:Open({ kind = "search", query = "band" })
     assertEqual(Count(env, "Search.Back"), 1)
     assertEqual(Count(env, "Search.Submit"), 0)
@@ -452,17 +527,27 @@ test("Remember stores under the current key and revision and skips an unchanged 
     assertEqual(env.pages.cache:Peek(key), nil, "the same table is not stored twice")
 end)
 
-test("Remember does not store the previous page's table under the new key", function()
+test("Remember does not store the previous page's table while the address already changed", function()
     local env = Env()
     env.pages:Open({ kind = "list", item = 0 })
-    Loaded(env, 0)
+    local first = Loaded(env, 0)
     env.pages:Remember()
     env.pages:Open({ kind = "list", item = 2 })
-    -- During the transition the model may still hold the old list.
-    env.state.openList = { item = 0, rows = { { title = "Old" } }, total = 1, status = "ok" }
+    local second = Loaded(env, 2)
     env.pages:Remember()
+    -- The index is dropped (a new library revision): going back has to wait for it,
+    -- and the model still holds list 2 while the address is already list 0.
+    local library = env.state.library
+    env.state.library = nil
+    assertEqual(env.pages:Back(), true)
+    assertEqual(env.pages:Current().item, 0)
+    assertEqual(env.state.openList, second, "the model still holds the other page")
+    env.pages:Remember()
+    local key0 = env.ns.Nav.Key({ kind = "list", item = 0 })
     local key2 = env.ns.Nav.Key({ kind = "list", item = 2 })
-    assertEqual(env.pages.cache:Peek(key2), nil)
+    assertEqual(env.pages.cache:Peek(key0), first, "list 2's table did not replace list 0's")
+    assertEqual(env.pages.cache:Peek(key2), second)
+    env.state.library = library
 end)
 
 test("Remember keeps search chain snapshots apart", function()
@@ -473,7 +558,7 @@ test("Remember keeps search chain snapshots apart", function()
     local keySearch = env.ns.Nav.Key({ kind = "search", query = "band" })
     assertEqual(env.pages.cache:Get(keySearch, 9), set)
     env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
-    env.pages:Remember() -- the model still holds the depth 0 set
+    env.pages:Remember() -- the model holds the artist's page, still loading and without rows
     local keyArtist = env.ns.Nav.Key({ kind = "artist", query = "band", item = 1 })
     assertEqual(env.pages.cache:Peek(keyArtist), nil)
     local artistSet = SetLoaded(env, "band", 1, "Band", ArtistRows(), 10)
@@ -499,4 +584,453 @@ test("Held returns the cached rows while the live model has none", function()
     assertEqual(env.pages:Held(), open)
     env.pages:Open({ kind = "library" })
     assertEqual(env.pages:Held(), nil)
+end)
+
+-- ---- re-entrancy --------------------------------------------------------------------
+
+test("an artist opened with the set loaded survives the model notifying from inside the call", function()
+    local env = Env()
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    assertEqual(env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" }), true)
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+    assertEqual(Count(env, "Search.Submit"), 0)
+    assertEqual(env.pages:Problem(), nil)
+    SetLoaded(env, "band", 1, "Band", ArtistRows(), 10)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+end)
+
+test("a page opened from inside a model call's notification keeps its own step", function()
+    local env = Env()
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    local fired = false
+    env.notify[1] = function()
+        if fired then return end
+        fired = true
+        env.pages:Open({ kind = "search", query = "other" })
+    end
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    assertEqual(env.pages:Current().kind, "search")
+    assertEqual(Count(env, "Search.Submit"), 1)
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+    SetLoaded(env, "other", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), nil)
+    assertEqual(Count(env, "Search.Submit"), 1)
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+end)
+
+-- ---- a list page keeps its identity -------------------------------------------------
+
+local function TwoLists(env)
+    env.pages:Open({ kind = "list", item = 0 })
+    Loaded(env, 0)
+    env.pages:Remember()
+    env.pages:Open({ kind = "list", item = 1 })
+    Loaded(env, 1)
+    env.pages:Remember()
+    env.pages.cache:Clear()
+end
+
+test("a list page stores the index row's identity on its address", function()
+    local env = Env()
+    env.pages:Open({ kind = "list", item = 0 })
+    local a = env.pages:Current()
+    assertEqual(a.name, "Mix A")
+    assertEqual(a.sub, "by me")
+    assertEqual(a.kindRow, P.ROW_PLAYLIST)
+    assertEqual(env.ns.Nav.Key(a), env.ns.Nav.Key({ kind = "list", item = 0 }), "identity is not part of the key")
+end)
+
+test("opening a list while the index is not loaded waits instead of refusing", function()
+    local env = Env()
+    local library = env.state.library
+    env.state.library = nil
+    assertEqual(env.pages:Open({ kind = "list", item = 0 }), true)
+    assertEqual(Count(env, "Library.Open"), 0)
+    env.state.library = library
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), 1)
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), 1, "once only")
+end)
+
+test("going back to a list while the index is not loaded waits and opens it when the index arrives", function()
+    local env = Env()
+    TwoLists(env)
+    local library = env.state.library
+    env.state.library = nil
+    local opens = Count(env, "Library.Open")
+    assertEqual(env.pages:Back(), true)
+    assertEqual(Count(env, "Library.Open"), opens, "nothing sent yet")
+    assertEqual(env.pages:Problem(), nil)
+    env.state.library = library
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), opens + 1)
+    assertEqual(env.lastArgs[1], 0)
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), opens + 1)
+end)
+
+test("a list that moved in the index is opened at its new row and the history follows", function()
+    local env = Env()
+    TwoLists(env)
+    local lib = env.state.library
+    env.state.library = { rev = 5, total = 3, rows = { lib.rows[2], lib.rows[3], lib.rows[1] } }
+    assertEqual(env.pages:Back(), true)
+    assertEqual(Count(env, "Library.Open"), 3)
+    assertEqual(env.lastArgs[1], 2, "Mix A is now row 2")
+    assertEqual(env.pages:Current().item, 2)
+    assertEqual(env.pages.nav.keys[env.pages.nav.pos], env.ns.Nav.Key({ kind = "list", item = 2 }))
+    assertEqual(env.pages:Problem(), nil)
+    assertEqual(env.pages:Header().title, "Mix A")
+end)
+
+test("a list that is no longer in a complete index is a problem and nothing is opened", function()
+    local env = Env()
+    TwoLists(env)
+    local lib = env.state.library
+    env.state.library = { rev = 5, total = 2, rows = { lib.rows[2], lib.rows[3] } }
+    local opens = Count(env, "Library.Open")
+    assertEqual(env.pages:Back(), true)
+    assertEqual(Count(env, "Library.Open"), opens)
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_LIST_GONE)
+    assertEqual(env.ns.L.FULLPLAYER_LIST_GONE ~= "FULLPLAYER_LIST_GONE", true)
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), opens)
+    local h = env.pages:Header()
+    assertEqual(h.title, "Mix A", "the saved name")
+    assertEqual(h.sub, "by me")
+    assertEqual(h.kind, P.ROW_PLAYLIST)
+end)
+
+test("a list not found in a partly loaded index is waited for", function()
+    local env = Env()
+    TwoLists(env)
+    local lib = env.state.library
+    env.state.library = { rev = 5, total = 4, rows = { lib.rows[2], lib.rows[3] } }
+    local opens = Count(env, "Library.Open")
+    env.pages:Back()
+    assertEqual(Count(env, "Library.Open"), opens)
+    assertEqual(env.pages:Problem(), nil)
+    env.state.library = { rev = 5, total = 4, rows = { lib.rows[2], lib.rows[3], lib.rows[2], lib.rows[1] } }
+    env.pages:Advance()
+    assertEqual(Count(env, "Library.Open"), opens + 1)
+    assertEqual(env.lastArgs[1], 3)
+end)
+
+test("a failed index is a problem, not a wait", function()
+    local env = Env()
+    TwoLists(env)
+    env.state.library = nil
+    env.indexFailed = true
+    env.pages:Back()
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_FAILED)
+end)
+
+-- ---- what is remembered -------------------------------------------------------------
+
+test("Remember skips a stale or failed list and keeps a known empty one", function()
+    local env = Env()
+    env.pages:Open({ kind = "list", item = 0 })
+    local open = Loaded(env, 0)
+    open.stale = true
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Count(), 0, "stale")
+    open = Loaded(env, 0)
+    open.status = "failed"
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Count(), 0, "failed")
+    open = Loaded(env, 0, {})
+    open.total = 0
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Count(), 1, "empty and known")
+    assertEqual(env.pages:Held(), nil, "a list known to be empty holds nothing back")
+end)
+
+test("Remember skips a failed search set and a failed search-opened list", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "band" })
+    local s = SetLoaded(env, "band", 0, nil, ArtistRows(), 9)
+    s.status = "failed"
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Count(), 0)
+    s.status = "ok"
+    env.pages:Open({ kind = "searchList", query = "band", item = 2, name = "Record", sub = "Band",
+        kindRow = P.ROW_ALBUM })
+    local open = env.state.search.open
+    local key = env.ns.Nav.Key(env.pages:Current())
+    open.rows = { { title = "T", artist = "A" } }
+    open.status = "failed"
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Peek(key), nil)
+    open.status = "ok"
+    env.pages:Remember()
+    assertEqual(env.pages.cache:Peek(key), open)
+end)
+
+-- ---- partly loaded sets -------------------------------------------------------------
+
+test("an artist row that is not loaded yet is waited for, not gone", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    local s = SetLoaded(env, "band", 0, nil, { ArtistRows()[1] })
+    s.total = 3
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), nil)
+    assertEqual(Count(env, "Search.OpenArtist"), 0)
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+end)
+
+test("an artist row missing from a complete set is gone", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Band" })
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_GONE)
+    assertEqual(Count(env, "Search.OpenArtist"), 0)
+end)
+
+test("an album row that is not loaded yet is waited for, a missing one in a complete set is gone", function()
+    local env = Env()
+    env.pages:Open({ kind = "searchList", query = "band", item = 2, name = "Record" })
+    local s = SetLoaded(env, "band", 0, nil, { ArtistRows()[1] })
+    s.total = 3
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), nil)
+    assertEqual(Count(env, "Search.Open"), 0)
+    local gone = Env()
+    gone.pages:Open({ kind = "searchList", query = "band", item = 9, name = "Record" })
+    SetLoaded(gone, "band", 0, nil, ArtistRows())
+    gone.pages:Advance()
+    assertEqual(gone.pages:Problem(), gone.ns.L.FULLPLAYER_GONE)
+    assertEqual(Count(gone, "Search.Open"), 0)
+end)
+
+-- ---- lost commands ------------------------------------------------------------------
+
+test("a search command the link lost ends the wait with a problem", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "band" })
+    env.state.searchNotice = 1
+    env.state.search = { query = "old", rev = 7, status = "loading", total = 0, rows = {}, depth = 0 }
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_SEARCH_LOST)
+    assertEqual(env.ns.L.FULLPLAYER_SEARCH_LOST ~= "FULLPLAYER_SEARCH_LOST", true)
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Submit"), 1, "no second command")
+end)
+
+test("a set that went idle while the asked set was awaited is a problem and is not asked again", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    env.state.search = { query = "band", rev = 0, status = "idle", total = 0, rows = {}, depth = 0 }
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_SEARCH_LOST)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Submit"), 1)
+end)
+
+test("a notice that was already counted before the command does not end the wait", function()
+    local env = Env()
+    env.state.searchNotice = 3
+    env.pages:Open({ kind = "search", query = "band" })
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), nil)
+end)
+
+-- ---- refusals leave things as they were ---------------------------------------------
+
+test("a refused Back from an album on an artist page leaves the history and the open list as they were", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "band" })
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    env.pages:Open({ kind = "searchList", query = "band", artist = "Band", artistItem = 1, item = 2,
+        name = "Record", sub = "Band", kindRow = P.ROW_ALBUM })
+    SetLoaded(env, "band", 1, "Band", ArtistRows(), 11)
+    env.pages:Advance()
+    local open = env.state.search.open
+    assertEqual(open ~= nil and open.item, 2)
+    local current = env.pages:Current()
+    env.refuseBack = true
+    local ok, reason = env.pages:Back()
+    assertEqual(ok, false)
+    assertEqual(reason, "link busy")
+    assertEqual(env.pages:Current(), current)
+    assertEqual(env.state.search.open, open, "the open list is back")
+    assertEqual(env.state.search.depth, 1)
+    assertEqual(env.pages:Problem(), nil)
+    assertEqual(env.pages.nav:CanForward(), false)
+    env.refuseBack = false
+    assertEqual(env.pages:Back(), true)
+    assertEqual(env.pages:Current().kind, "search")
+    assertEqual(env.state.search.depth, 0)
+end)
+
+test("a refused Forward leaves the history and the models as they were", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "band" })
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    SetLoaded(env, "band", 1, "Band", ArtistRows(), 10)
+    env.pages:Advance()
+    env.pages:Back()
+    SetLoaded(env, "band", 0, nil, ArtistRows(), 12)
+    env.pages:Advance()
+    env.refuseArtist = true
+    local current = env.pages:Current()
+    local ok, reason = env.pages:Forward()
+    assertEqual(ok, false)
+    assertEqual(reason, "link busy")
+    assertEqual(env.pages:Current(), current)
+    assertEqual(env.pages.nav:CanForward(), true)
+    assertEqual(env.state.search.depth, 0)
+    env.refuseArtist = false
+    assertEqual(env.pages:Forward(), true)
+    assertEqual(env.pages:Current().kind, "artist")
+end)
+
+test("a refused page keeps the pending step and the problem of the page that stays", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Band" })
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    local problem = env.pages:Problem()
+    assertEqual(type(problem), "string")
+    env.refuseSubmit = true
+    assertEqual(env.pages:Open({ kind = "search", query = "other" }), false)
+    assertEqual(env.pages:Problem(), problem)
+end)
+
+test("a step does not send what another caller made unnecessary and sends one command at most", function()
+    local env = Env()
+    -- A set of the page's query is held, loading; the step waits without sending.
+    env.state.search = { query = "band", rev = 0, status = "loading", total = 0, rows = {}, depth = 0 }
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    assertEqual(Count(env, "Search.Submit"), 0)
+    -- Someone else searches for another query before the step moved on.
+    -- (the models notify synchronously, so the step runs from inside that call)
+    env.api.Link.Search.Submit("elsewhere")
+    assertEqual(Count(env, "Search.Submit"), 2, "the other caller's and the page's own query, once")
+    assertEqual(env.lastArgs[1], "band")
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Submit"), 2)
+end)
+
+test("a step whose command went out is not repeated when someone else changes the query", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    assertEqual(Count(env, "Search.Submit"), 1)
+    env.api.Link.Search.Submit("elsewhere")
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Submit"), 2, "only the other caller's")
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_GONE)
+end)
+
+test("a refusal found while a step advances shows as a localized problem", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
+    env.refuseArtist = true
+    SetLoaded(env, "band", 0, nil, ArtistRows())
+    env.pages:Advance()
+    assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_SEARCH_LOST)
+end)
+
+-- ---- a search page whose set is gone ------------------------------------------------
+
+test("a search page whose held set is idle or failed asks for its query once", function()
+    for _, status in ipairs({ "idle", "failed" }) do
+        local env = Env()
+        env.pages:Open({ kind = "search", query = "band" })
+        SetLoaded(env, "band", 0, nil, ArtistRows())
+        env.pages:Advance()
+        env.pages:Open({ kind = "list", item = 0 })
+        env.state.search = { query = "band", rev = 0, status = status, total = 0, rows = {}, depth = 0 }
+        assertEqual(env.pages:Back(), true)
+        assertEqual(Count(env, "Search.Submit"), 2, status)
+        env.pages:Advance()
+        assertEqual(Count(env, "Search.Submit"), 2, status .. " once only")
+    end
+end)
+
+test("a held set that is still on its way is not asked for again", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "band" })
+    env.pages:Open({ kind = "list", item = 0 })
+    env.pages:Back()
+    assertEqual(Count(env, "Search.Submit"), 1)
+end)
+
+-- ---- queries ------------------------------------------------------------------------
+
+test("a long query is clipped like the model clips it and then matches the held set", function()
+    local env = Env()
+    local long = ("abcdefghij"):rep(7)
+    env.pages:Open({ kind = "search", query = long })
+    assertEqual(#env.lastArgs[1], 58)
+    assertEqual(env.pages:Current().query, env.lastArgs[1])
+    SetLoaded(env, env.lastArgs[1], 0, nil, ArtistRows())
+    env.pages:Advance()
+    env.pages:Open({ kind = "search", query = "   " .. long })
+    assertEqual(Count(env, "Search.Submit"), 1, "the same page")
+    assertEqual(env.pages.nav:CanBack(), false)
+end)
+
+test("an empty query is refused without a command", function()
+    local env = Env()
+    local ok = env.pages:Open({ kind = "search", query = "  " })
+    assertEqual(ok, false)
+    assertEqual(Count(env, "Search.Submit"), 0)
+end)
+
+test("typed is forwarded to the submit", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "ban" }, { typed = true })
+    assertEqual(env.typed, true)
+    assertEqual(env.lastArgs[2], false)
+    assertEqual(env.lastArgs[3], true)
+    local other = Env()
+    other.pages:Open({ kind = "search", query = "ban" })
+    assertEqual(other.typed, false)
+end)
+
+test("replace keeps Back pointing at the page before the first search", function()
+    local env = Env()
+    env.pages:Open({ kind = "list", item = 0 })
+    env.pages:Open({ kind = "search", query = "b" })
+    env.pages:Open({ kind = "search", query = "ba" }, { replace = true })
+    env.pages:Open({ kind = "search", query = "ban" }, { replace = true })
+    assertEqual(env.pages:Current().query, "ban")
+    assertEqual(env.pages:Back(), true)
+    assertEqual(env.pages:Current().kind, "list")
+    assertEqual(env.pages.nav:CanBack(), false)
+    local plain = Env()
+    plain.pages:Open({ kind = "list", item = 0 })
+    plain.pages:Open({ kind = "search", query = "b" })
+    plain.pages:Open({ kind = "search", query = "ba" })
+    plain.pages:Back()
+    assertEqual(plain.pages:Current().query, "b")
+end)
+
+test("replace only replaces a search page", function()
+    local env = Env()
+    env.pages:Open({ kind = "list", item = 0 })
+    env.pages:Open({ kind = "search", query = "b" }, { replace = true })
+    assertEqual(env.pages.nav:CanBack(), true)
+end)
+
+test("the library page closes a list only when one is open", function()
+    local env = Env()
+    env.pages:Open({ kind = "search", query = "a" })
+    env.pages:Open({ kind = "library" })
+    assertEqual(Count(env, "Library.Back"), 0)
+    env.pages:Open({ kind = "list", item = 0 })
+    env.pages:Open({ kind = "library" })
+    assertEqual(Count(env, "Library.Back"), 1)
 end)

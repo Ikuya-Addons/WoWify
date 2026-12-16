@@ -10,15 +10,12 @@ local L = setmetatable({}, {
     end,
 })
 
--- Logic/Rows.lua and Logic/Pages.lua
+-- Logic/Pages.lua. Words the main addon already has (Playlists, Albums, the empty
+-- search text) are read from its string table, not repeated here.
 L.FULLPLAYER_YOUR_LIBRARY = "Your Library"
-L.FULLPLAYER_FILTER_PLAYLISTS = "Playlists"
-L.FULLPLAYER_FILTER_ALBUMS = "Albums"
-L.FULLPLAYER_LOADING = "Loading..."
 L.FULLPLAYER_FAILED = "Spotify did not answer, try again"
-L.FULLPLAYER_EMPTY_LIST = "Nothing in this list"
-L.FULLPLAYER_EMPTY_LIBRARY = "Your library is empty"
-L.FULLPLAYER_EMPTY_SEARCH = "Nothing found for %s"
 L.FULLPLAYER_GONE = "This page is no longer there"
+L.FULLPLAYER_LIST_GONE = "This list is no longer in your library"
+L.FULLPLAYER_SEARCH_LOST = "Search did not answer"
 
 ns.L = L

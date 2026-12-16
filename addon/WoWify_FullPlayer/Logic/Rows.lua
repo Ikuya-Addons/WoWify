@@ -17,7 +17,8 @@ local function FilterOf(kind, protocol)
 end
 
 -- Rows.Chips(indexView, protocol, strings) -> { { filter, label }, ... }
--- Only for the kinds the held rows contain, playlists first.
+-- Only for the kinds the held rows contain, playlists first. The labels are the main
+-- addon's section headings (`strings` is its string table).
 function Rows.Chips(indexView, protocol, strings)
     local has = {}
     local rows = indexView.rows or {}
@@ -26,8 +27,8 @@ function Rows.Chips(indexView, protocol, strings)
         if f then has[f] = true end
     end
     local chips = {}
-    if has.playlists then chips[#chips + 1] = { filter = "playlists", label = strings.FULLPLAYER_FILTER_PLAYLISTS } end
-    if has.albums then chips[#chips + 1] = { filter = "albums", label = strings.FULLPLAYER_FILTER_ALBUMS } end
+    if has.playlists then chips[#chips + 1] = { filter = "playlists", label = strings.WOWIFY_SEARCH_PLAYLISTS } end
+    if has.albums then chips[#chips + 1] = { filter = "albums", label = strings.WOWIFY_SEARCH_ALBUMS } end
     return chips
 end
 
