@@ -249,9 +249,10 @@ end
 
 -- ---- building ---------------------------------------------------------------
 
-local function IconButton(parent, name, size, tooltip, onClick, active)
+local function IconButton(parent, name, size, tooltip, onClick, active, activeIcon)
     return ns.Skin.GlyphButton(parent, {
         icon = name,
+        activeIcon = activeIcon,
         tooltip = tooltip,
         tooltipAnchor = "ANCHOR_TOP",
         size = size,
@@ -338,7 +339,7 @@ local function BuildLeft(parent)
     placeholderIcon:SetPoint("CENTER", placeholder, "CENTER", 0, 0)
 
     likeButton = IconButton(parent, "heart", SMALL_BUTTON, L.FULLPLAYER_BAR_LIKE,
-        function() Press("like") end, false)
+        function() Press("like") end, false, "heart-filled") -- a liked song shows a filled heart
     likeButton:SetPoint("RIGHT", parent, "RIGHT", -GAP, 0)
 
     titleText = Label(parent, "body")

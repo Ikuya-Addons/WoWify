@@ -320,6 +320,34 @@ local function GlyphRig()
     return rig
 end
 
+test("a glyph button with an active icon draws it while on and the plain icon while off", function()
+    local rig = GlyphRig()
+    local theme = FakeTheme()
+    local ns = { api = { Themes = { Current = function() return theme end } } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/Skin.lua"))("WoWify_FullPlayer", ns)
+    local Skin = ns.Skin
+    local ok, err = pcall(function()
+        local b = Skin.GlyphButton({}, { icon = "heart", activeIcon = "heart-filled", active = false })
+        function b.Icon:SetTexCoord(left, _, top) self.cell = { left, top } end
+        local function Cell(name)
+            local _, left, _, top = Skin.Icon(name)
+            return left, top
+        end
+        assert(Skin.Icon("heart-filled"), "the sheet has a filled heart")
+        b:SetActive(true)
+        local left, top = Cell("heart-filled")
+        assertEqual(b.Icon.cell[1], left, "filled while liked (column)")
+        assertEqual(b.Icon.cell[2], top, "filled while liked (row)")
+        assertEqual(b.Icon.colour[1], theme.textAccent.r, "in the accent colour")
+        b:SetActive(false)
+        left, top = Cell("heart")
+        assertEqual(b.Icon.cell[1], left, "the outline again when not liked (column)")
+        assertEqual(b.Icon.cell[2], top, "the outline again when not liked (row)")
+    end)
+    rig.restore()
+    assert(ok, err)
+end)
+
 test("a glyph button is muted at rest, text on hover, accent when active, half alpha disabled", function()
     local rig = GlyphRig()
     local theme = FakeTheme()

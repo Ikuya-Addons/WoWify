@@ -66,6 +66,7 @@ local ICON_NAMES = {
     "disc",  -- cell 17 (column 1, row 2)
     "list-music",  -- cell 18 (column 2, row 2)
     "maximize-2",  -- cell 19 (column 3, row 2)
+    "heart-filled",  -- cell 20 (column 4, row 2)
 }
 
 local CELLS = {}
@@ -321,7 +322,8 @@ end
 
 -- Skin.GlyphButton(parent, opts) -> a plain Button with one icon of the sheet and no border art.
 -- opts: icon (a sheet name), size (default 28), iconSize (default 16), circle (true: on a raised circle),
--- tooltip, tooltipAnchor (default "ANCHOR_RIGHT"), active (nil: not a toggle), enabled
+-- tooltip, tooltipAnchor (default "ANCHOR_RIGHT"), active (nil: not a toggle), activeIcon (a
+-- sheet name drawn instead of icon while the control is on, e.g. a filled heart), enabled
 -- (default true), disabledReason, onClick(self) (called only while enabled).
 -- The button has .Icon (the texture, for a swap of the icon), :SetActive(bool),
 -- :SetButtonEnabled(enabled, reason), :SetTooltip(text) and :Restyle(), which a module
@@ -341,12 +343,18 @@ function Skin.GlyphButton(parent, opts)
     local active = opts.active
     local hovered, pressed = false, false
     local colours
+    local shownIcon = opts.icon
     button.tooltipText = opts.tooltip
     button.disabledReason = (not enabled) and opts.disabledReason or nil
 
     local function Paint()
         if not colours then colours = Skin.Colours(ns.api.Themes.Current()) end
         local colour, alpha = Skin.GlyphTint(colours, enabled, active == true, hovered)
+        local icon = (active == true and opts.activeIcon) or opts.icon
+        if opts.activeIcon and icon ~= shownIcon then
+            shownIcon = icon
+            Skin.SetIcon(button.Icon, icon)
+        end
         button.Icon:SetVertexColor(colour.r, colour.g, colour.b, alpha)
         local dy = (enabled and pressed) and -GLYPH_PRESS_OFFSET or 0
         button.Icon:ClearAllPoints()
