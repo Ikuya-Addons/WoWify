@@ -871,6 +871,13 @@ end
 
 function Session.IsCadence() return cadence ~= nil end
 
+-- Session.SlotsUsed() -> number
+--
+-- How many slots this client session has spent: the counter itself, so the call
+-- builds nothing. It goes back to zero only when a new client session is seen, and
+-- Protocol.POOL_SIZE is what it is measured against.
+function Session.SlotsUsed() return lastGen end
+
 function Session.Stats()
     local reader = ns.Link.Reader.Stats()
     return {

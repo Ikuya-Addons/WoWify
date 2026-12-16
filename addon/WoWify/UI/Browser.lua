@@ -328,6 +328,22 @@ end
 -- draws it. Built on the
 -- first file announced; the files are forgotten with the library, so this never
 -- holds more than the files of one library (the pool is 120 sheets at most).
+-- The highest cover file number seen since the UI loaded, from the playing cover and
+-- from every list or search row. The companion hands files out in increasing order
+-- within one game load and a /reload starts a new load, so this maximum is how many
+-- files the client has had to cache since the last /reload.
+local artHighest = 0
+
+local function NoteArt(art)
+    if ns.Player.ArtFilePath(art) and art > artHighest then artHighest = art end
+end
+
+-- Browser.ArtFilesUsed() -> number
+function Browser.ArtFilesUsed() return artHighest end
+
+-- Browser.NoteArt(art): a cover file number was learned (the playing cover's).
+Browser.NoteArt = NoteArt
+
 local artKnown = {}  -- file number -> its holder texture
 local artSpare = {}  -- holder textures not in use
 local artFrame
@@ -341,6 +357,10 @@ local function ForgetArtFiles()
 end
 
 local function PreloadArtFiles(rows)
+    for i = 1, type(rows) == "table" and #rows or 0 do
+        local row = rows[i]
+        if type(row) == "table" then NoteArt(row.art) end
+    end
     local fresh = Browser.NewArtFiles(rows, artKnown)
     if #fresh == 0 then return end
     if not artFrame then
@@ -383,6 +403,7 @@ end
 
 if ns.State and ns.State.Subscribe then
     ns.State.Subscribe("library", OnLibraryChanged)
+    ns.State.Subscribe("artSlot", function(_, state) NoteArt(state.artSlot) end)
 end
 
 -- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's

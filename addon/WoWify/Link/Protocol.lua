@@ -559,6 +559,9 @@ end
 -- The CRC covers the seven bytes before it. Mirrors protocol.SlotBody; both
 -- run golden.json "slots".
 Protocol.POOL_SIZE = 16384
+-- The number of cover picture files, a001 to a255 in the art folder. Mirrors art.PoolSize in
+-- companion/internal/art; no golden vector lists it, so nothing else pins the pair.
+Protocol.ART_FILES = 255
 Protocol.SLOT_PREFIX_BYTES = 8
 Protocol.SLOT_KIND_FRAME = 0x01
 Protocol.SLOT_KIND_NO_CHANGE = 0x02

@@ -1216,3 +1216,8 @@ test("a lyrics answer goes to the lyrics module, display-safe, never to search o
     assertEqual(lyricsGot.rows[1].text, "||cffff0000Redline||r", "escaped, control characters removed")
     assertEqual(lyricsGot.rows[1].time, 0.001, "one millisecond")
 end)
+
+test("ART_FILES is the number of cover files the art folder holds", function()
+    local P = FreshProtocol()
+    assertEqual(P.ART_FILES, 255, "mirrors art.PoolSize in the companion (no golden vector lists it)")
+end)
