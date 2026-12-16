@@ -281,6 +281,20 @@ function Search.Play(item, track, action)
     return ns.Link.Controls.SearchPlay(s.rev, item, track, action)
 end
 
+-- Puts an opened list held earlier back inside the current result set, sending
+-- nothing: only for the same set (`rev`) and a row that is the same list. True,
+-- or false with nothing changed.
+function Search.RestoreOpen(open, rev)
+    local s = ns.State.Get().search
+    if type(open) ~= "table" or not s or rev ~= s.rev then return false end
+    local row = s.rows[(tonumber(open.item) or -1) + 1]
+    if not row or row.kind ~= open.kind or row.name ~= open.name or row.sub ~= open.sub then return false end
+    retryAt, lastVisible = nil, 0
+    Patch({ open = open })
+    Poke()
+    return true
+end
+
 -- The 1-based index of the last row of an opened list that is on screen.
 function Search.SetLastVisible(index)
     lastVisible = tonumber(index) or 0

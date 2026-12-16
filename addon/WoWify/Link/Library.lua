@@ -103,6 +103,8 @@ local asked          -- the request last shown: { kind, rev, item, offset, at, h
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local indexStatus    -- "ok", "loading" or "failed" for the index; nil = not asked yet
 local lastVisible = 0
+local split = false      -- a window shows the index and an opened list at once
+local indexLastVisible = 0 -- the last index row on screen, while split
 local coverAskedAt   -- when a covers request was last shown
 local lastWasCover = false -- was the request last shown a covers request?
 local viewRows = DEFAULT_VIEW_ROWS -- rows the window shows at once
@@ -121,7 +123,7 @@ end
 -- revision. The next NextRequest starts again from the index.
 local function Drop()
     FinishTrackID(nil)
-    asked, retryAt, indexStatus, lastVisible = nil, nil, nil, 0
+    asked, retryAt, indexStatus, lastVisible, indexLastVisible = nil, nil, nil, 0, 0
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
@@ -177,8 +179,13 @@ local function PatchOpen(changes)
 end
 
 -- Is the last row on screen close enough to the loaded end to want more?
-local function WantsMore(loaded, total)
-    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
+local function WantsMore(loaded, total, last)
+    return loaded < total and (last or lastVisible) >= loaded - LOOK_AHEAD
+end
+
+-- The last index row on screen: its own while split, else the one number.
+local function IndexLast()
+    return split and indexLastVisible or lastVisible
 end
 
 -- Playlists, albums and recents can have a cover from Spotify; Liked Songs
@@ -197,7 +204,8 @@ local function CoverRequest(now, rev, library, tabVisible)
     local P, rows = Protocol(), library.rows
     local first, last, viewFirst, viewLast
     if tabVisible then
-        viewLast = lastVisible > 0 and lastVisible or viewRows
+        local seen = IndexLast()
+        viewLast = seen > 0 and seen or viewRows
         viewFirst = math.max(1, viewLast - viewRows + 1)
         last = math.min(#rows, viewLast + COVER_LOOK_AHEAD)
         first = math.max(1, last - P.MAX_COVER_ROWS + 1)
@@ -258,23 +266,28 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = library and #library.rows or 0 }
     end
     if open then
-        if open.status == "failed" then return nil end
-        if open.stale then
-            return { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = fresh and #fresh or 0 }
+        -- The open list's own request is due first; with the index on screen too
+        -- (split), everything else goes on when it wants nothing.
+        local req
+        if open.status == "failed" then
+            req = nil
+        elseif open.stale then
+            req = { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = fresh and #fresh or 0 }
+        else
+            local loaded = #open.rows
+            -- An answered empty list (status "ok", no rows) is not asked again.
+            if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+                req = { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
+            end
         end
-        local loaded = #open.rows
-        -- An answered empty list (status "ok", no rows) is not asked again.
-        if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
-            return { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
-        end
-        return nil
+        if req or not split then return req end
     end
     if indexStatus == "failed" then return nil end
     if not library then
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
     end
     local page
-    if WantsMore(#library.rows, library.total) then
+    if WantsMore(#library.rows, library.total, IndexLast()) then
         page = { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
     end
     local cover = CoverRequest(now, rev, library, true)
@@ -617,9 +630,47 @@ function Library.Back()
     if ns.State.Get().openList ~= nil then ns.State.Set({ openList = ns.State.CLEAR }) end
 end
 
--- The 1-based index of the last row on screen in the current view.
+-- The 1-based index of the last row on screen in the current view (the open
+-- list's, while split).
 function Library.SetLastVisible(index)
     lastVisible = tonumber(index) or 0
+end
+
+-- While split: the 1-based index of the last index row on screen. Open and Back
+-- leave it alone.
+function Library.SetIndexLastVisible(index)
+    indexLastVisible = tonumber(index) or 0
+end
+
+-- While on, an open list does not stop the index (see NextRequest).
+function Library.SetSplit(on)
+    split = on == true
+end
+
+-- Puts a previously held openList table back as the open list (the very table,
+-- so a pane sees a new one). Only for the same revision and a row of the index
+-- that is the same list: kind, name and sub. True, or false with nothing changed.
+function Library.Restore(open, rev)
+    local state = ns.State.Get()
+    if type(open) ~= "table" or rev ~= state.libraryRev then return false end
+    local row = state.library and state.library.rows[(tonumber(open.item) or -1) + 1]
+    if not row or not Matches(row, open) then return false end
+    retryAt, lastVisible = nil, 0
+    rebuild, fresh = nil, nil
+    ns.State.Set({ openList = open })
+    return true
+end
+
+-- The index whatever is open: { rows, total, loading, failed }.
+function Library.IndexView(state)
+    if state.libraryRev == 0 then
+        return { rows = {}, total = 0, loading = false, failed = false }
+    end
+    local library = state.library
+    local rows = library and library.rows or {}
+    return { rows = rows, total = library and library.total or 0,
+        failed = indexStatus == "failed",
+        loading = indexStatus ~= "failed" and (library == nil or #rows < library.total) }
 end
 
 -- What the pane shows: { mode = "none"|"index"|"detail", rows, total, loading,

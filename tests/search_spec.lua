@@ -640,3 +640,28 @@ test("search as I type: from 2 characters, only when on, not for what is shown",
     assertEqual(S.ShouldAutoSubmit(true, "abba ", "abba"), false, "already searched")
     assertEqual(S.ShouldAutoSubmit(true, nil, nil), false, "no text")
 end)
+
+test("RestoreOpen puts an opened list back inside the same result set, sending nothing", function()
+    local ns, S = Searched(2, 3, P.ROW_ALBUM)
+    S.Open(1)
+    local held = ns.State.Get().search.open
+    S.Back()
+    assertEqual(ns.State.Get().search.open, nil, "closed")
+    local before = #sent
+    assertEqual(S.RestoreOpen(held, 2), true, "restored")
+    assertEqual(ns.State.Get().search.open, held, "the same table")
+    assertEqual(#sent, before, "no command")
+end)
+
+test("RestoreOpen refuses another set, a missing row or a row that is not the same", function()
+    local ns, S = Searched(2, 3, P.ROW_ALBUM)
+    S.Open(1)
+    local held = ns.State.Get().search.open
+    S.Back()
+    assertEqual(S.RestoreOpen(held, 3), false, "the revision moved")
+    assertEqual(S.RestoreOpen({ item = 9, name = "N10", sub = "S", kind = P.ROW_ALBUM, rows = {}, total = 0 }, 2),
+        false, "no such row")
+    assertEqual(S.RestoreOpen({ item = 1, name = "Other", sub = "S", kind = P.ROW_ALBUM, rows = {}, total = 0 }, 2),
+        false, "name changed")
+    assertEqual(ns.State.Get().search.open, nil, "nothing changed")
+end)
