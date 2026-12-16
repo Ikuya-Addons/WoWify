@@ -7,9 +7,10 @@
   addon/WoWify/media/expand.tga             32x32, the maximize-2 icon alone
 
 The icons are Lucide (ISC licence, see media/LICENSE-icons.txt), taken unmodified
-from addon/WoWify_FullPlayer/media/src/ at the tag recorded below. The one
-exception is heart-filled.svg: Lucide's heart with its fill set to the stroke
-colour, for a song that is liked. Each SVG is
+from addon/WoWify_FullPlayer/media/src/ at the tag recorded below. The
+exceptions are heart-filled.svg, play-filled.svg and pause-filled.svg: Lucide's
+heart, play and pause with their fill set to the stroke colour (a liked song, and
+the round play button). Each SVG is
 copied to a temporary file with currentColor replaced by white, rendered with the
 resvg command-line tool (a development-only download, never shipped) and packed
 into an uncompressed 32-bit TGA, the same format as the files in
@@ -58,6 +59,8 @@ ICONS = [
     ("home", "house"),
     ("panel-right", "panel-right"),
     ("mic", "mic-vocal"),  # Lucide mic-vocal
+    ("play-filled", "play-filled"),  # Lucide play, filled (as heart-filled)
+    ("pause-filled", "pause-filled"),  # Lucide pause, filled
 ]
 
 SHEET = 512

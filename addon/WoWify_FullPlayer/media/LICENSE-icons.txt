@@ -3,6 +3,7 @@ The SVG files in src/ are copied unmodified from icons/ at that tag; the sheet i
 The icon named music in the sheet is Lucide's audio-lines (Lucide 1.92.0 has no icon called music).
 The icon named mic is Lucide's mic-vocal.
 The icon named heart-filled is Lucide's heart with its fill set to the stroke colour.
+The icons named play-filled and pause-filled are Lucide's play and pause with their fill set to the stroke colour.
 
 ----
 

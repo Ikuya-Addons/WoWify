@@ -414,9 +414,11 @@ test("a click sends the small player's control with the same arguments", functio
         for _, f in ipairs(rig.frames) do
             if f.scripts.OnClick and rawget(f, "Icon") and not rawget(f, "opts") then play = f end
         end
+        assertEqual(play.Icon.icon, "play-filled", "a solid play mark while paused")
         play.scripts.OnClick(play)
         assertEqual(Names(rig.commands), "Play", "play when paused")
         rig.set({ playing = true })
+        assertEqual(play.Icon.icon, "pause-filled", "a solid pause mark while playing")
         play.scripts.OnClick(play)
         assertEqual(Names(rig.commands), "Play,Pause", "pause when playing")
         rig.set({ shuffle = true, repeatMode = "one", liked = true })

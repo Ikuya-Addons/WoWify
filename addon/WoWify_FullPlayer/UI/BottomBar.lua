@@ -563,7 +563,7 @@ local function PaintPlay(entry, c)
     local button = playButton
     local tint = entry.enabled and c.accent or c.muted
     ns.Skin.ApplyCircle(button, tint)
-    ns.Skin.SetIcon(button.Icon, entry.active and "pause" or "play", c.base)
+    ns.Skin.SetIcon(button.Icon, entry.active and "pause-filled" or "play-filled", c.base)
 end
 
 function BottomBar.Theme(theme)
