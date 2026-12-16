@@ -143,7 +143,10 @@ local function Same(a, b)
     if la == lb then return true end
     local nameA, realmA = SplitRealm(la)
     local nameB, realmB = SplitRealm(lb)
-    return nameA == nameB and (realmA == nil or realmB == nil)
+    if nameA ~= nameB then return false end
+    if realmA == nil or realmB == nil then return true end
+    -- The game spells one realm with or without its spaces, hyphens and apostrophes.
+    return realmA:gsub("[%s%-']", "") == realmB:gsub("[%s%-']", "")
 end
 
 -- Cuts to at most `max` bytes without leaving half of a multi-byte character.
@@ -799,8 +802,10 @@ function HOST_HANDLERS.join(self, f, sender)
             QueueTo(self, "removed", { Make("removed", self.sid, "full") }, "WHISPER", sender)
             return
         end
-        person = { name = name, role = "listener", canPlay = canPlay, byName = InvitedByName(self, name),
-            heard = t }
+        -- With no group or guild invited, a whisper is the only way to this listener,
+        -- whatever spelling of the name the invite was typed with.
+        local byName = InvitedByName(self, name) or not (self.carriers.group or self.carriers.guild)
+        person = { name = name, role = "listener", canPlay = canPlay, byName = byName, heard = t }
         self.people[#self.people + 1] = person
         Persist(self)
     end
@@ -1049,7 +1054,8 @@ local function OnInvite(self, f, sender, chatType, sid)
     if d.invitesEnabled and not d.invitesEnabled() then self.inviteDrop = "invites off"; return end
     if d.isIgnored(sender) then self.inviteDrop = "ignored"; return end
     if not INVITE_CARRIERS[chatType] then self.inviteDrop = "channel " .. tostring(chatType); return end
-    if not Same(f[1], sender) then self.inviteDrop = "name " .. tostring(f[1]) .. " / " .. sender; return end
+    -- The host is whoever the game says sent this. The name the message carries is not
+    -- compared: a client may spell the sender (a surname, a realm) unlike the host itself does.
     local declined = self.declined[Key(sender)]
     if declined and d.now() - declined < INVITE_COOLDOWN then self.inviteDrop = "declined lately"; return end
     self.pending = { host = sender, sid = sid, note = Clean(f[2], NOTE_MAX), at = d.now() }

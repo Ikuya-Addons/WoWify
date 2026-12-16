@@ -353,6 +353,19 @@ test("together: a sync from someone other than the host is ignored", function()
     assertEqual(#a.s:View().chat, 0)
 end)
 
+test("together: an invite is shown under the sender's name however the host spells its own", function()
+    Load()
+    local w = NewWorld()
+    local l = w:Add("Lis-Realm")
+    -- The host calls itself "One-Realm"; the game delivers its messages as "One Last-Realm".
+    local text = Raw("invite", "abcdefgh", "One-Realm", "")
+    l.s:OnMessage(Together.PREFIX_SYNC, text, "WHISPER", "One Last-Realm")
+    local invite = l.s:View().invite
+    assertEqual(invite and invite.host, "One Last-Realm", "shown, under the name the game gave")
+    l.s:OnMessage(Together.PREFIX_SYNC, text, "WHISPER", "Two-Realm")
+    assertEqual(l.s.inviteDrop, "busy", "the next one says why it was not shown")
+end)
+
 test("together: invites are filtered, one at a time, and a decline is remembered", function()
     Load()
     local w = NewWorld()
