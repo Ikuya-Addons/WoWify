@@ -39,6 +39,8 @@ function Tracker:ResetView()
     self.viewAt = nil
     self.askedAt = nil
     self.unanswered = 0
+    self.stuck = 0
+    self.reports = {}
     self.spacing = SongCovers.ASK_SPACING_SECONDS
     self.identity = nil
 end
@@ -50,11 +52,20 @@ function Tracker:Reset()
     self.order = {}
 end
 
--- SetView(last, viewRows, now) -> dueAt | nil
-function Tracker:SetView(last, viewRows, now)
-    if last == self.last and viewRows == self.viewRows then return nil end
+-- SetView(last, viewRows, now, reporter) -> dueAt | nil
+-- Two windows can show one list. Each reports under its own `reporter` (any
+-- value; nil is one more reporter) and a report equal to that reporter's
+-- previous one changes nothing, so two windows refreshing in turn do not keep
+-- restarting the rest. A report that is new for its reporter makes it the view
+-- that counts: the last reporter decides.
+function Tracker:SetView(last, viewRows, now, reporter)
+    local key = reporter == nil and true or reporter
+    local previous = self.reports[key]
+    if previous and previous.last == last and previous.rows == viewRows then return nil end
+    self.reports[key] = { last = last, rows = viewRows }
     self.last, self.viewRows, self.viewAt = last, viewRows, now
     self.unanswered = 0
+    self.stuck = 0
     self.spacing = SongCovers.ASK_SPACING_SECONDS
     return now + SongCovers.REST_SECONDS
 end
@@ -115,7 +126,7 @@ function Tracker:Wanted(open, identity, total, _, now, P)
     self.identity = identity
     if not self.last or not self.viewRows or not self.viewAt then return nil end
     if now - self.viewAt < SongCovers.REST_SECONDS - EPSILON then return nil end
-    if self.unanswered >= SongCovers.MAX_UNANSWERED then return nil end
+    if self.unanswered >= SongCovers.MAX_UNANSWERED or self.stuck >= SongCovers.MAX_UNANSWERED then return nil end
     if self.askedAt and now - self.askedAt < self.spacing - EPSILON then return nil end
 
     local memo = Memo(self, identity, total)
@@ -199,12 +210,18 @@ function Tracker:Fold(open, list, identity, total)
     end
     if out then
         self.unanswered = 0
+        self.stuck = 0
         self.spacing = SongCovers.ASK_SPACING_SECONDS
         return { rows = out, songArt = (gotPicture or open.songArt) and true or nil }
     end
-    if (list.total or 0) > 0 then
-        self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
-    end
+    -- An answer that resolved no row, whatever its total, slows the asking down.
+    -- One that also says nothing is left to fetch is final: the rows it left open
+    -- (it named none of them, or too few) cannot be answered by asking again, so
+    -- such answers are counted and the asking stops after MAX_UNANSWERED of them,
+    -- until the view changes. "Still being fetched" answers are polled for ever
+    -- at the slowest spacing, as a download can take a while.
+    self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
+    if (list.total or 0) == 0 then self.stuck = self.stuck + 1 end
     return nil
 end
 

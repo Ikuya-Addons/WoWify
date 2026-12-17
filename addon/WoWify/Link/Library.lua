@@ -111,6 +111,7 @@ local indexLastVisible = 0 -- the last index row on screen, while split
 local indexWanted = 0    -- index rows a caller waits for: the index pages in until that many are loaded
 local coverAskedAt   -- when a covers request was last shown
 local lastWasCover = false -- was the request last shown a covers request?
+local lastWasSong = false  -- was it a song pictures request?
 local viewRows = DEFAULT_VIEW_ROWS -- rows the window shows at once
 local hiddenCoverAsks = 0 -- covers requests made with the tab hidden, for this index
 
@@ -206,6 +207,7 @@ local function Drop()
     asked, retryAt, lastVisible, indexLastVisible = nil, nil, 0, 0
     indexWanted = 0
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
+    lastWasSong = false
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
     if songCovers then songCovers:Reset() end
@@ -229,6 +231,7 @@ local function Rebase()
     FinishTrackID(nil)
     asked, retryAt = nil, nil
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
+    lastWasSong = false
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, fresh = nil, nil
     if songCovers then songCovers:Reset() end
@@ -355,6 +358,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         if indexStatus == "failed" then return nil end
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = library and #library.rows or 0 }
     end
+    local songReq -- the open list's song pictures, held back for the index in split view
     if open then
         -- The open list's own request is due first; with the index on screen too
         -- (split), everything else goes on when it wants nothing.
@@ -374,13 +378,17 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
             if tracker then
                 local offset = tracker:Wanted(open, SongIdentity(rev, open.item), open.total, rev, now, P)
                 if offset then
-                    req = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+                    songReq = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
                 end
             end
         end
-        if req or not split then return req end
+        if req then return req end
+        if not split then return songReq end
+        -- The index shares the window: the request after a song pictures one
+        -- goes to the index when it wants something, so neither starves the other.
+        if songReq and not lastWasSong then return songReq end
     end
-    if indexStatus == "failed" then return nil end
+    if indexStatus == "failed" then return songReq end
     if not library then
         return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
     end
@@ -394,6 +402,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         return lastWasCover and page or cover
     end
     if page or cover then return page or cover end
+    if songReq then return songReq end
     -- Nothing else is due: the list under the pointer, if it has rested there.
     -- Never the open list itself (the index stays on screen beside it): its
     -- songs are that list's own pages.
@@ -433,6 +442,7 @@ function Library.MarkAsked(now, request)
         offset = request.offset, at = now, hover = request.hover }
     retryAt = nil
     lastWasCover = request.kind == Protocol().LIST_COVERS
+    lastWasSong = request.kind == Protocol().LIST_SONG_COVERS
     if lastWasCover then
         coverAskedAt = now
         if request.hidden then hiddenCoverAsks = hiddenCoverAsks + 1 end
@@ -538,17 +548,29 @@ end
 
 -- Folds a song pictures answer (status ok) into the open list. The pictures are
 -- remembered under the list the answer names; the rows change only when that
--- list is the one open now, at the revision now current, and the answer starts
--- inside the rows loaded.
-local function ApplySongCovers(list, state)
+-- list is the one open now, at the revision asked and now current (for the
+-- index as well as the library), and the answer starts inside the rows loaded.
+-- When the pictures were only remembered (the tracker was not on this list at
+-- the moment, as after the list was opened again with an ask in flight), the
+-- open list is given what is remembered for it.
+local function ApplySongCovers(list, state, askedRev)
     local tracker = Tracker()
-    if not tracker or list.rev ~= state.libraryRev then return end
+    if not tracker or list.rev ~= state.libraryRev or list.rev ~= askedRev then return end
+    if state.library and state.library.rev ~= list.rev then return end
     local open = state.openList
     local live = open ~= nil and not open.stale and not rebuild and open.item == list.item
         and list.offset < #open.rows
+    local identity = SongIdentity(list.rev, list.item)
     local total = open ~= nil and open.item == list.item and open.total or nil
-    local patch = tracker:Fold(live and open or nil, list, SongIdentity(list.rev, list.item), total)
-    if patch and live then PatchOpen({ rows = patch.rows, songArt = patch.songArt }) end
+    local patch = tracker:Fold(live and open or nil, list, identity, total)
+    if patch and live then
+        PatchOpen({ rows = patch.rows, songArt = patch.songArt })
+    elseif live then
+        local shown, picture = WithRemembered(identity, open.rows, open.total)
+        if shown ~= open.rows then
+            PatchOpen({ rows = shown, songArt = (picture or open.songArt) and true or nil })
+        end
+    end
 end
 
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
@@ -601,7 +623,7 @@ function Library.Apply(list)
     end
     local state = ns.State.Get()
     if songKind then
-        ApplySongCovers(list, state)
+        ApplySongCovers(list, state, a.rev)
         return true
     end
     if list.kind == P.LIST_TRACK_ID then
@@ -696,10 +718,11 @@ function Library.Apply(list)
         if list.total ~= open.total or #rows >= #open.rows or #rows >= list.total then
             -- Enough to stand in for the old rows. The pane keeps its scroll
             -- only when the list is the same length as before.
-            local shown, picture = WithRemembered(SongIdentity(list.rev, open.item), rows, list.total)
-            PatchOpen({ rows = shown, total = list.total, status = "ok", stale = false,
+            -- The pictures of the old rows are gone with the old revision, and
+            -- nothing is remembered for the new one yet: the fresh rows have none.
+            PatchOpen({ rows = rows, total = list.total, status = "ok", stale = false,
                 viewKey = list.total == open.total and open.viewKey or false,
-                songArt = picture })
+                songArt = false })
             fresh = nil
         end
     else
@@ -738,12 +761,12 @@ function Library.Open(item)
     local row = state.library and state.library.rows[(tonumber(item) or -1) + 1]
     if not row then return false, "no such row" end
     retryAt, lastVisible = nil, 0
-    if songCovers then songCovers:ResetView() end
     local open = state.openList
     if open and open.item == item and not rebuild then
         if open.status == "failed" then PatchOpen({ status = "loading" }) end
         return true
     end
+    if songCovers then songCovers:ResetView() end
     local ahead = warm[item]
     if ahead and ahead.rows then
         rebuild, fresh = nil, nil
@@ -773,10 +796,13 @@ end
 
 -- The 1-based index of the last row on screen in the current view (the open
 -- list's, while split).
-function Library.SetLastVisible(index)
+-- `reporter` (optional, any value) names the window that reports: two windows
+-- showing one list each report under their own name, and a report equal to
+-- that window's previous one asks nothing new of the song pictures.
+function Library.SetLastVisible(index, reporter)
     lastVisible = tonumber(index) or 0
     local tracker = lastVisible >= 1 and ns.State.Get().openList and Tracker()
-    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime())) end
+    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime(), reporter)) end
 end
 
 -- While split: the 1-based index of the last index row on screen. Open and Back
@@ -797,9 +823,11 @@ function Library.SetSplit(on)
     split = on == true
 end
 
--- Puts a previously held openList table back as the open list (the very table,
--- so a pane sees a new one). Only for the same revision and a row of the index
--- that is the same list: kind, name and sub. True, or false with nothing changed.
+-- Puts a previously held openList table back as the open list: the very table,
+-- unless pictures are remembered for rows it holds without one, in which case a
+-- copy that has them (the held table is never changed). Only for the same
+-- revision and a row of the index that is the same list: kind, name and sub.
+-- True, or false with nothing changed.
 function Library.Restore(open, rev)
     local state = ns.State.Get()
     local library = state.library

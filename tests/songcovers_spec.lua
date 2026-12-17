@@ -453,19 +453,23 @@ test("Wanted counts as use even when it asks nothing", function()
     assertEqual(t:Recall("l1", nil, Songs(1)), nil, "the least recently used went")
 end)
 
-test("an answer already known does not slow the asking, one still being fetched does", function()
+test("every answer that changes nothing doubles the spacing, known rows, no rows or still being fetched", function()
     local t = Fresh()
     local open = Open(50)
     open.rows[1].art, open.rows[1].cell = 2, 0
     t:SetView(5, 5, 0)
     Ask(t, open, "i", 1)
     t:Fold(open, Answer(0, 0, { { file = 9, cell = 9 } }), "i")
-    assertEqual(t:Wanted(open, "i", nil, 1, 1.25, P), 1, "spacing unchanged")
-    t:Fold(open, Answer(0, 0, {}), "i")
-    assertEqual(t:Wanted(open, "i", nil, 1, 1.25, P), 1, "an empty answer changes nothing")
-    t:Fold(open, Answer(1, 4, { { file = 0, cell = 0 } }), "i")
-    assertEqual(t:Wanted(open, "i", nil, 1, 1.25, P), nil, "pending doubles it")
+    assertEqual(t:Wanted(open, "i", nil, 1, 1.25, P), nil, "a known row doubles it")
     assertEqual(t:Wanted(open, "i", nil, 1, 1.5, P), 1, "to half a second")
+    t:MarkAsked(1.5)
+    t:Fold(open, Answer(0, 0, {}), "i")
+    assertEqual(t:Wanted(open, "i", nil, 1, 2.4, P), nil, "an empty answer doubles it again")
+    assertEqual(t:Wanted(open, "i", nil, 1, 2.5, P), 1, "to one second")
+    t:MarkAsked(2.5)
+    t:Fold(open, Answer(1, 4, { { file = 0, cell = 0 } }), "i")
+    assertEqual(t:Wanted(open, "i", nil, 1, 4.4, P), nil, "pending doubles it")
+    assertEqual(t:Wanted(open, "i", nil, 1, 4.5, P), 1, "to two seconds")
 end)
 
 local function TenPictures()
@@ -530,4 +534,93 @@ test("the window follows the loaded rows whatever the total", function()
     local offset, count = t:Wanted(Open(9), "i", 5000, 1, now, P)
     assertEqual(offset, 3, "window starts at row 4")
     assertEqual(count, 6, "ends at the last loaded row")
+end)
+
+-- Asks as often as the tracker allows over `seconds`, answering each with `answer`;
+-- returns the times of the asks.
+local function Run(t, open, seconds, answer)
+    local times = {}
+    for k = 0, math.floor(seconds / 0.05) do
+        local now = 0.4 + k * 0.05
+        if t:Wanted(open, "i", nil, 1, now, P) then
+            times[#times + 1] = now
+            t:MarkAsked(now)
+            t:Answered()
+            t:Fold(open, answer, "i")
+        end
+    end
+    return times
+end
+
+local function AssertTimes(times, expected, message)
+    assertEqual(#times, #expected, message .. ": number of asks")
+    for i, want in ipairs(expected) do
+        if math.abs(times[i] - want) > 0.06 then
+            error(("%s: ask %d at %s, expected %s"):format(message, i, tostring(times[i]), tostring(want)))
+        end
+    end
+end
+
+test("an ok answer that resolves nothing backs off and then stops, whatever its total", function()
+    local t = Fresh()
+    t:SetView(5, 5, 0)
+    local times = Run(t, Open(50), 30, Answer(0, 0, {}))
+    AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9 }, "no rows, nothing left to fetch")
+end)
+
+test("an ok answer naming only known rows backs off like one that names none", function()
+    local t = Fresh()
+    local open = Open(50)
+    open.rows[1].art, open.rows[1].cell = 2, 0
+    t:SetView(5, 5, 0)
+    -- the first row is known, so the asks start at row 2; the answer names row 1 only
+    local times = Run(t, open, 30, Answer(0, 0, { { file = 9, cell = 9 } }))
+    AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9 }, "known rows only")
+end)
+
+test("a companion that keeps saying still being fetched is asked at the backed-off spacing for ever", function()
+    local t = Fresh()
+    t:SetView(5, 5, 0)
+    local times = Run(t, Open(50), 30, Answer(0, 3, { { file = 0, cell = 0 } }))
+    AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9, 15.9, 19.9, 23.9, 27.9 }, "still being fetched")
+end)
+
+test("rows answered no picture are marked and not asked again", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 0)
+    local none = {}
+    for i = 1, 10 do none[i] = { file = 0, cell = 0 } end
+    local times = Run(t, open, 30, Answer(0, 0, none))
+    assertEqual(#times, 1, "one ask resolves the window")
+end)
+
+test("a change of the view starts the asking again after the answers that resolved nothing", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 0)
+    Run(t, open, 30, Answer(0, 0, {}))
+    assertEqual(t:Wanted(open, "i", nil, 1, 100, P), nil, "stopped")
+    t:SetView(6, 5, 100)
+    assertEqual(t:Wanted(open, "i", nil, 1, 100.5, P) ~= nil, true, "asks again")
+end)
+
+test("two windows reporting in turn restart nothing once each has reported", function()
+    local t = Fresh()
+    assertEqual(t:SetView(8, 12, 100, "small"), 100.4, "the first report")
+    assertEqual(t:SetView(20, 12, 100.1, "full"), 100.5, "the second window is the one that counts")
+    for i = 1, 6 do
+        assertEqual(t:SetView(8, 12, 100.1 + i * 0.01, "small"), nil, "a refresh of the first changes nothing")
+        assertEqual(t:SetView(20, 12, 100.1 + i * 0.01, "full"), nil, "a refresh of the second changes nothing")
+    end
+    local offset = t:Wanted(Open(100), "i", nil, 1, 100.55, P)
+    assertEqual(offset, 8, "asks for the window of the one that reported last (rows 9 to 20)")
+    assertEqual(t:SetView(21, 12, 100.6, "full") ~= nil, true, "a window that moved restarts the rest")
+end)
+
+test("one window moving back to an earlier row is a change", function()
+    local t = Fresh()
+    assertEqual(t:SetView(8, 12, 100) ~= nil, true)
+    assertEqual(t:SetView(20, 12, 101) ~= nil, true)
+    assertEqual(t:SetView(8, 12, 102) ~= nil, true, "back again")
 end)

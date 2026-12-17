@@ -389,8 +389,10 @@ function Search.Play(item, track, action)
 end
 
 -- Puts an opened list held earlier back inside the current result set, sending
--- nothing: only for the same set (`rev`) and a row that is the same list. True,
--- or false with nothing changed.
+-- nothing: only for the same set (`rev`) and a row that is the same list. The
+-- very table, unless pictures are remembered for rows it holds without one:
+-- then a copy that has them (the held table is never changed). True, or false
+-- with nothing changed.
 function Search.RestoreOpen(open, rev)
     local s = ns.State.Get().search
     if type(open) ~= "table" or not s or rev ~= s.rev then return false end
@@ -414,11 +416,14 @@ end
 
 -- The 1-based index of the last row of an opened list that is on screen. The
 -- songs' pictures are asked for once the view has rested (see SongCovers).
-function Search.SetLastVisible(index)
+-- `reporter` (optional, any value) names the window that reports: two windows
+-- showing one list each report under their own name, and a report equal to
+-- that window's previous one asks nothing new of the song pictures.
+function Search.SetLastVisible(index, reporter)
     lastVisible = tonumber(index) or 0
     local s = ns.State.Get().search
     local tracker = lastVisible >= 1 and s and s.open and Tracker()
-    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime())) end
+    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime(), reporter)) end
 end
 
 -- How many rows of an opened list the window shows at once; the pictures asked
@@ -655,15 +660,25 @@ end
 -- Folds a song pictures answer (status ok, set already checked) into the open
 -- list. The pictures are remembered under the list the answer names; the rows
 -- change only when that list is the one open now and the answer starts inside
--- the rows loaded.
-local function ApplySongCovers(list, s)
+-- the rows loaded. When the pictures were only remembered (the tracker was not
+-- on this list at the moment, as after the list was put back with an ask in
+-- flight), the open list is given what is remembered for it.
+local function ApplySongCovers(list, s, askedRev)
     local tracker = Tracker()
-    if not tracker then return end
+    if not tracker or list.rev ~= askedRev then return end
     local open = s.open
     local live = open ~= nil and open.item == list.item and list.offset < #open.rows
+    local identity = SongIdentity(list.rev, list.item)
     local total = open ~= nil and open.item == list.item and open.total or nil
-    local patch = tracker:Fold(live and open or nil, list, SongIdentity(list.rev, list.item), total)
-    if patch and live then PatchOpen({ rows = patch.rows, songArt = patch.songArt }) end
+    local patch = tracker:Fold(live and open or nil, list, identity, total)
+    if patch and live then
+        PatchOpen({ rows = patch.rows, songArt = patch.songArt })
+    elseif live then
+        local shown, picture = WithRemembered(identity, open.rows, open.total)
+        if shown ~= open.rows then
+            PatchOpen({ rows = shown, songArt = (picture or open.songArt) and true or nil })
+        end
+    end
 end
 
 -- Folds a decoded, display-safe MSG_LIST of a search kind into State. Returns
@@ -715,7 +730,7 @@ function Search.Apply(list)
     if not s then return false, "no search" end
     if list.rev ~= state.searchRev or s.rev ~= list.rev then return false, "another search" end
     if songKind then
-        ApplySongCovers(list, s)
+        ApplySongCovers(list, s, a.rev)
         return true
     end
     local open = s.open

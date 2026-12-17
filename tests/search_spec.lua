@@ -1091,3 +1091,93 @@ test("one coalesced timer pokes the session once the view has rested", function(
     assertEqual(pokes, 1, "poked once it had")
     C_Timer.After = real
 end)
+
+test("a picture that arrives while the open list is opened again or put back is shown", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local req = SongAsk(ns, S)
+    assertEqual(S.Open(0), true, "the same row again")
+    assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, Pics(3))), true)
+    assertEqual(ns.State.Get().search.open.rows[1].art, 2, "drawn after Open")
+    ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    req = SongAsk(ns, S)
+    local held = ns.State.Get().search.open
+    S.Back()
+    assertEqual(S.RestoreOpen(held, 2), true)
+    assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, Pics(3))), true)
+    assertEqual(ns.State.Get().search.open.rows[1].art, 2, "drawn after RestoreOpen")
+    assertEqual(held.rows[1].art, nil, "the held rows are untouched")
+end)
+
+test("a held search list put back gets the pictures remembered for it", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local req = SongAsk(ns, S)
+    local held = ns.State.Get().search.open
+    S.Back()
+    assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, Pics(3))), true, "filed while closed")
+    assertEqual(S.RestoreOpen(held, 2), true)
+    local open = ns.State.Get().search.open
+    assertEqual(open.rows[2].art, 2, "recalled")
+    assertEqual(open.songArt, true, "marked")
+    assertEqual(held.rows[2].art, nil, "the held table is untouched")
+end)
+
+test("an ok search answer that names no rows is not asked again in a tight loop and the asking stops", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local asks = 0
+    for _ = 1, 600 do
+        WowStub.SetTime(GetTime() + 0.05)
+        local req = Next(ns, S)
+        if req then
+            assertEqual(req.kind, P.LIST_SEARCH_SONG_COVERS)
+            asks = asks + 1
+            S.MarkAsked(GetTime(), req)
+            assert(S.Apply(SongList(2, req.item, req.offset, 0, {})))
+        end
+    end
+    assertEqual(asks, ns.Link.SongCovers.MAX_UNANSWERED, "bounded over 30 seconds")
+end)
+
+test("a pending search answer slows the asking down", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    SongAsk(ns, S, function(r) return SongList(2, r.item, r.offset, 3, { { file = 0, cell = 0 } }) end)
+    WowStub.SetTime(GetTime() + 0.3)
+    assertEqual(Next(ns, S), nil, "not at the first spacing")
+    WowStub.SetTime(GetTime() + 0.25)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_SONG_COVERS, "at the doubled one")
+end)
+
+test("two search windows refreshing in turn still let the pictures be asked", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8, "small")
+    WowStub.SetTime(GetTime() + 0.1)
+    S.SetLastVisible(20, "full")
+    for _ = 1, 3 do
+        WowStub.SetTime(GetTime() + 0.1)
+        S.SetLastVisible(8, "small")
+        S.SetLastVisible(20, "full")
+    end
+    WowStub.SetTime(GetTime() + 0.35)
+    local req = Next(ns, S)
+    assertEqual(req and req.kind, P.LIST_SEARCH_SONG_COVERS, "asked although the windows keep reporting")
+    assertEqual(req.offset, 8, "for the window of the one that reported last")
+end)
+
+test("the count of unanswered asks is per list", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    for _ = 1, ns.Link.SongCovers.MAX_UNANSWERED do SongAsk(ns, S) end
+    WowStub.SetTime(GetTime() + 30)
+    assertEqual(Next(ns, S), nil, "left alone")
+    S.Back()
+    ns.State.Get().search.rows[2].art = 4
+    S.Open(1)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 40, 40) end)
+    S.SetLastVisible(8)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_SONG_COVERS, "asked again for the next list")
+end)

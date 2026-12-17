@@ -1666,11 +1666,17 @@ test("a companion that never answers is asked MAX_UNANSWERED times, and the rest
     L.SetIndexLastVisible(10)
     L.SetLastVisible(3)
     local max = ns.Link.SongCovers.MAX_UNANSWERED
-    for _ = 1, max do SongAsk(ns, L) end
+    for _ = 1, max do
+        SongAsk(ns, L)
+        -- the index has the next slot and uses it
+        WowStub.SetTime(GetTime() + 0.5)
+        local other = NextOf(ns, L)
+        assertEqual(other ~= nil and other.kind ~= P.LIST_SONG_COVERS, true, "the index goes in between")
+        L.MarkAsked(GetTime(), other)
+    end
     WowStub.SetTime(GetTime() + 10)
     local req = NextOf(ns, L)
     assertEqual(req ~= nil and req.kind ~= P.LIST_SONG_COVERS, true, "the index covers and pages keep flowing")
-    assertEqual(req.kind, P.LIST_COVERS, "the index covers")
 end)
 
 test("a companion that never answers does not hold back the next page of tracks", function()
@@ -1810,4 +1816,172 @@ test("one coalesced timer pokes the session once the view has rested", function(
     WowStub.AdvanceTime(0.3)
     assertEqual(pokes, 1, "poked once it had")
     C_Timer.After = real
+end)
+
+test("a picture that arrives while the open list is opened again is shown", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local req = SongAsk(ns, L)
+    assertEqual(L.Open(1), true, "the same row again")
+    assertEqual(L.Apply(SongList(3, req.item, req.offset, 0, Pics(3))), true)
+    local open = ns.State.Get().openList
+    assertEqual(open.rows[1].art, 2, "drawn")
+    assertEqual(open.rows[3].cell, 2, "with its cell")
+    assertEqual(open.songArt, true, "marked")
+end)
+
+test("a picture that arrives while a held list is put back is shown", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local req = SongAsk(ns, L)
+    local held = ns.State.Get().openList
+    L.Back()
+    assertEqual(L.Restore(held, 3), true)
+    assertEqual(L.Apply(SongList(3, req.item, req.offset, 0, Pics(3))), true)
+    local open = ns.State.Get().openList
+    assertEqual(open.rows[1].art, 2, "drawn")
+    assertEqual(held.rows[1].art, nil, "the held rows are untouched")
+end)
+
+test("a held list put back gets the pictures remembered for it", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local req = SongAsk(ns, L)
+    local held = ns.State.Get().openList
+    L.Back()
+    assertEqual(L.Apply(SongList(3, req.item, req.offset, 0, Pics(3))), true, "filed while closed")
+    assertEqual(L.Restore(held, 3), true)
+    local open = ns.State.Get().openList
+    assertEqual(open.rows[2].art, 2, "recalled")
+    assertEqual(open.songArt, true, "marked")
+    assertEqual(open ~= held, true, "a copy, as the held table has no pictures")
+    assertEqual(held.rows[2].art, nil, "the held table is untouched")
+end)
+
+test("a list fetched ahead is opened with the pictures remembered for it", function()
+    local ns, L = Fresh()
+    Settled(ns, 4)
+    L.MarkAsked(GetTime(), { kind = P.LIST_SONG_COVERS, rev = 3, item = 1, offset = 0 })
+    assertEqual(L.Apply(SongList(3, 1, 0, 0, Pics(5))), true, "filed for a list that is not open")
+    L.Hover(1)
+    WowStub.SetTime(101)
+    local hover = NextWith(ns, L, 101, true)
+    L.MarkAsked(101, hover)
+    assertEqual(L.Apply(TrackList(3, 1, 0, 30, TrackRows(1, 30))), true)
+    assertEqual(L.Open(1), true)
+    local open = ns.State.Get().openList
+    assertEqual(open.rows[1].art, 2, "recalled")
+    assertEqual(open.rows[5].art, 2, "to the last remembered row")
+    assertEqual(open.rows[6].art, nil, "and no further")
+    assertEqual(open.songArt, true, "marked")
+end)
+
+test("an answer at the revision the library moves to is not folded into rows of the old one", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local req = SongAsk(ns, L)
+    local held = ns.State.Get().openList
+    ns.State.Set({ libraryRev = 4 })
+    assertEqual(L.Apply(SongList(4, req.item, req.offset, 0, Pics(3))), true)
+    assertEqual(ns.State.Get().openList, held, "rows of the old revision are left alone")
+end)
+
+test("two windows on one list refreshing in turn still let the pictures be asked", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8, "small")
+    WowStub.SetTime(GetTime() + 0.1)
+    L.SetLastVisible(20, "full")
+    for _ = 1, 3 do
+        WowStub.SetTime(GetTime() + 0.1)
+        L.SetLastVisible(8, "small")
+        L.SetLastVisible(20, "full")
+    end
+    WowStub.SetTime(GetTime() + 0.35)
+    local req = NextOf(ns, L)
+    assertEqual(req and req.kind, P.LIST_SONG_COVERS, "asked although the windows keep reporting")
+    assertEqual(req.offset, 8, "for the window of the one that reported last")
+end)
+
+test("an ok answer that names no rows is not asked again in a tight loop and the asking stops", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local asks, step = 0, 0.05
+    for _ = 1, 600 do
+        WowStub.SetTime(GetTime() + step)
+        local req = NextOf(ns, L)
+        if req then
+            assertEqual(req.kind, P.LIST_SONG_COVERS)
+            asks = asks + 1
+            L.MarkAsked(GetTime(), req)
+            assert(L.Apply(SongList(3, req.item, req.offset, 0, {})))
+        end
+    end
+    assertEqual(asks, ns.Link.SongCovers.MAX_UNANSWERED, "bounded over 30 seconds")
+end)
+
+test("a pending answer slows the asking down and a view change speeds it up again", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local pending = function(r)
+        return SongList(3, r.item, r.offset, 3, { { file = 0, cell = 0 } })
+    end
+    SongAsk(ns, L, pending)
+    WowStub.SetTime(GetTime() + 0.3)
+    assertEqual(NextOf(ns, L), nil, "not at the first spacing")
+    WowStub.SetTime(GetTime() + 0.25)
+    assertEqual(NextOf(ns, L).kind, P.LIST_SONG_COVERS, "at the doubled one")
+end)
+
+test("a list opened after another one that was never answered asks again", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    for _ = 1, ns.Link.SongCovers.MAX_UNANSWERED do SongAsk(ns, L) end
+    WowStub.SetTime(GetTime() + 30)
+    assertEqual(NextOf(ns, L), nil, "left alone")
+    L.Back()
+    L.Open(2)
+    Ask(ns, L, function(r) return TrackList(3, r.item, r.offset, 40, TrackRows(1, 40)) end)
+    L.SetLastVisible(8)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(NextOf(ns, L).kind, P.LIST_SONG_COVERS, "the count is per list")
+end)
+
+test("in split view an index request gets the slot after each song pictures request", function()
+    local ns, L = SplitWithOpen(10, 40, 40, 100)
+    L.SetIndexLastVisible(10)
+    L.SetLastVisible(3)
+    WowStub.SetTime(GetTime() + 0.5)
+    local first = NextOf(ns, L)
+    assertEqual(first.kind, P.LIST_SONG_COVERS, "the open list first")
+    L.MarkAsked(GetTime(), first)
+    assert(L.Apply(SongList(3, first.item, first.offset, 0, Pics(1))))
+    WowStub.SetTime(GetTime() + 0.5)
+    local second = NextOf(ns, L)
+    assertEqual(second.kind == P.LIST_COVERS or second.kind == P.LIST_INDEX, true, "then the index")
+    L.MarkAsked(GetTime(), second)
+    if second.kind == P.LIST_COVERS then
+        assert(L.Apply(CoversList(3, second.offset, 0, { 1, 1, 1, 1, 1, 1 })))
+    end
+    WowStub.SetTime(GetTime() + 0.5)
+    local third = NextOf(ns, L)
+    assertEqual(third.kind ~= nil, true, "something is due")
+    L.MarkAsked(GetTime(), third)
+end)
+
+test("in split view song pictures go on when the index wants nothing", function()
+    local ns, L = SplitWithOpen(3, 40, 40, 3)
+    local covered = {}
+    for i, row in ipairs(ns.State.Get().library.rows) do
+        covered[i] = { kind = row.kind, name = row.name, sub = row.sub, count = row.count, art = 1 }
+    end
+    ns.State.Set({ library = { rev = 3, total = 3, rows = covered } })
+    L.SetIndexLastVisible(3)
+    L.SetLastVisible(3)
+    WowStub.SetTime(GetTime() + 0.5)
+    local req = NextOf(ns, L)
+    assertEqual(req.kind, P.LIST_SONG_COVERS, "the index has nothing")
+    L.MarkAsked(GetTime(), req)
+    assert(L.Apply(SongList(3, req.item, req.offset, 0, Pics(1))))
+    WowStub.SetTime(GetTime() + 0.5)
+    assertEqual(NextOf(ns, L).kind, P.LIST_SONG_COVERS, "again")
 end)
