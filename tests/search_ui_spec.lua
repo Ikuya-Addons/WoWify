@@ -259,3 +259,53 @@ test("choosing a song with no id says it cannot be shared; outside pick mode not
     assertEqual(B.Choose(nil, "T", "A", "now"), ns.L.WOWIFY_PICK_CANT_SHARE, "no id")
     assertEqual(B.Choose("4uLU6hMCjMI75M1A2tKUQC", "T", "A", "queue"), nil, "pick mode is off")
 end)
+
+test("an opened list of the search carries each song's picture, file, cell and room", function()
+    local S = Fresh()
+    local rows = {
+        { title = "T1", artist = "A1", duration = 100, art = 4, cell = 7 },
+        { title = "T2", artist = "A2", duration = 200, art = 0, cell = 0 },
+        { title = "T3", artist = "A3", duration = 300 },
+    }
+    local out = S.BuildRows({ mode = "detail", rows = rows, total = 3, loading = false, failed = false,
+        songArt = true })
+    assertEqual(out[1].art, 4)
+    assertEqual(out[1].cell, 7)
+    assertEqual(out[1].room, true)
+    assertEqual(out[2].art, 0)
+    assertEqual(out[2].room, true, "the room is kept for a song with no picture")
+    assertEqual(out[3].art, nil)
+    assertEqual(out[3].room, true, "and for one still waiting")
+end)
+
+test("an opened list of the search without pictures gives plain song rows", function()
+    local S = Fresh()
+    local rows = { { title = "T1", artist = "A1", duration = 100 } }
+    local out = S.BuildRows({ mode = "detail", rows = rows, total = 1, loading = false, failed = false,
+        songArt = false })
+    assertEqual(out[1].room, false)
+    assertEqual(out[1].art, nil)
+    assertEqual(out[1].cell, nil)
+    assertEqual(out[1].track, 0)
+    assertEqual(out[1].title, "T1")
+    assertEqual(out[1].duration, 100)
+end)
+
+test("the Search window reports the last visible row and how many rows show, under its own name", function()
+    local S, ns = Fresh()
+    local calls = {}
+    ns.Panes = { List = { LoadedRowsUpTo = function(_, index) return index - 2 end } }
+    ns.Link.Search = {
+        SetLastVisible = function(index, reporter) calls[#calls + 1] = { index, reporter } end,
+        SetViewRows = function(count) calls[#calls + 1] = { "rows", count } end,
+    }
+    S.OnLastVisible(10, {}, 0)
+    assertEqual(#calls, 1, "no view rows while the list has no height")
+    assertEqual(calls[1][1], 8)
+    assertEqual(calls[1][2], "search")
+    calls = {}
+    S.OnLastVisible(10, {}, 100)
+    assertEqual(calls[1][1], "rows")
+    assertEqual(calls[1][2], math.ceil(100 / ns.Browser.Metrics().rowHeight))
+    assertEqual(calls[2][2], "search")
+end)

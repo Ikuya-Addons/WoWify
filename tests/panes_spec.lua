@@ -919,3 +919,39 @@ test("a large lyrics pane shows more lines in bigger text from the same theme si
     current = Lyrics.Sizes({ large = true }, { fontSizeTitle = 20, fontSizeBody = 14, fontSizeSmall = 11 })
     assertEqual(current, 23, "it follows the theme's sizes")
 end)
+
+test("detail rows carry their song's picture file, cell and the room for it", function()
+    local List = FreshList()
+    local view = { mode = "detail", total = 3, loading = false, failed = false, name = "X", songArt = true, rows = {
+        { title = "T1", artist = "A1", duration = 100, art = 4, cell = 7 },
+        { title = "T2", artist = "A2", duration = 200, art = 0, cell = 0 },
+        { title = "T3", artist = "A3", duration = 300 },
+    } }
+    local out = List.BuildLibraryRows(view, P)
+    assertEqual(out[1].art, 4)
+    assertEqual(out[1].cell, 7)
+    assertEqual(out[1].room, true)
+    assertEqual(out[2].art, 0, "answered with no picture")
+    assertEqual(out[2].room, true, "the room is kept")
+    assertEqual(out[3].art, nil, "not answered yet")
+    assertEqual(out[3].room, true, "the room is kept while waiting")
+end)
+
+test("a list without pictures gives plain song rows", function()
+    local List = FreshList()
+    local rows = { { title = "T1", artist = "A1", duration = 100 }, { title = "T2", artist = "A2", duration = 200 } }
+    for _, songArt in ipairs({ false, "nil" }) do
+        local view = { mode = "detail", total = 2, loading = false, failed = false, name = "X", rows = rows }
+        if songArt ~= "nil" then view.songArt = songArt end
+        local out = List.BuildLibraryRows(view, P)
+        assertEqual(#out, 2)
+        for i = 1, 2 do
+            assertEqual(out[i].room, false, "no room")
+            assertEqual(out[i].art, nil)
+            assertEqual(out[i].cell, nil)
+            assertEqual(out[i].title, rows[i].title)
+            assertEqual(out[i].track, i - 1)
+            assertEqual(out[i].duration, rows[i].duration)
+        end
+    end
+end)

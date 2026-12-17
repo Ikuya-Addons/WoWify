@@ -71,7 +71,9 @@ end
 --   { type = "index", search = true, item, kind, name, sub, count, art }
 --     `item` is the 0-based row of the result set; the Playlists window's row
 --     drawing handles it (cover from the row's sheet, two lines, a song's length)
---   { type = "track", track, title, artist, duration }   a song of an opened list
+--   { type = "track", track, title, artist, duration, art, cell, room }   a song of an
+--     opened list; `art` and `cell` name its picture, `room` keeps its square while the
+--     list has pictures
 --   { type = "loading" } / { type = "failed" }          status rows after the rows
 -- Nothing at all when there are no rows: the empty text says why.
 function Search.BuildRows(view)
@@ -79,10 +81,11 @@ function Search.BuildRows(view)
     if type(view) ~= "table" then return out end
     local rows = view.rows or {}
     if view.mode == "detail" then
+        local room = view.songArt == true
         for i = 1, #rows do
             local r = rows[i]
             out[#out + 1] = { type = "track", track = i - 1, title = r.title, artist = r.artist,
-                duration = r.duration }
+                duration = r.duration, art = r.art, cell = r.cell, room = room }
         end
     elseif view.mode == "results" then
         local previous
@@ -475,8 +478,9 @@ local function GetData()
     if view.mode == "none" or view.mode == "idle" then return EMPTY_ROWS end
     local c = cache
     if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows or c.loading ~= view.loading
-        or c.failed ~= view.failed or c.depth ~= view.depth then
+        or c.failed ~= view.failed or c.depth ~= view.depth or c.songArt ~= view.songArt then
         c.mode, c.source, c.loading, c.failed, c.depth = view.mode, view.rows, view.loading, view.failed, view.depth
+        c.songArt = view.songArt
         c.rows = Search.BuildRows(view)
     end
     return c.rows
@@ -488,8 +492,18 @@ local function GetViewKey()
     return tostring(s.rev or 0) .. ":" .. tostring(s.open and s.open.item or "results")
 end
 
+-- Search.OnLastVisible(index, data, height): the last display row on screen and
+-- the list's height (0 when unknown). Reported under this window's own name.
+function Search.OnLastVisible(index, data, height)
+    local rowHeight = Metrics().rowHeight
+    if type(height) == "number" and height >= rowHeight then
+        Link().SetViewRows(math.ceil(height / rowHeight))
+    end
+    Link().SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index), "search")
+end
+
 local function OnLastVisible(index, data)
-    Link().SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
+    Search.OnLastVisible(index, data, list and list.ScrollBox and list.ScrollBox:GetHeight() or 0)
 end
 
 -- ---- The header strip of an opened list or an artist's page ------------------------

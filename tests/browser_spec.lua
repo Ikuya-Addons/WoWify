@@ -354,3 +354,176 @@ test("the playing cover's file number reaches ArtFilesUsed through State", funct
     ns.State.Set({ artSlot = 8 })
     assertEqual(ns.Browser.ArtFilesUsed(), 41, "a lower file does not lower it")
 end)
+
+-- ============================================================================
+-- Song row covers
+-- ============================================================================
+
+test("CellRect is the cell of a sheet counted from the top left, the whole picture otherwise", function()
+    local Browser, ns = FreshBrowser()
+    local function rect(cell, side) return table.concat({ Browser.CellRect(cell, side) }, " ") end
+    assertEqual(rect(0, 4), "0 0.25 0 0.25", "the first cell")
+    assertEqual(rect(5, 4), "0.25 0.5 0.25 0.5", "cell 5 is column 1 of row 1")
+    assertEqual(rect(15, 4), "0.75 1 0.75 1", "the last cell")
+    assertEqual(rect(ns.Link.Protocol.CELL_WHOLE, 4), "0 1 0 1", "the whole file")
+    assertEqual(rect(nil, 4), "0 1 0 1", "no cell")
+    assertEqual(rect(16, 4), "0 1 0 1", "a cell past the sheet")
+    assertEqual(rect(-1, 4), "0 1 0 1", "a negative cell")
+    assertEqual(rect(2, nil), "0 1 0 1", "no side")
+end)
+
+test("CoverSpec is one cached table per file and cell, nil for a file that names none", function()
+    local Browser, ns = FreshBrowser()
+    local whole = ns.Link.Protocol.CELL_WHOLE
+    local a = Browser.CoverSpec(9, 5)
+    assertEqual(a.path, "Interface\\AddOns\\WoWify\\art\\a009")
+    assertEqual(table.concat({ a.left, a.right, a.top, a.bottom }, " "), "0.25 0.5 0.25 0.5")
+    assertEqual(rawequal(a, Browser.CoverSpec(9, 5)), true, "the same table the second time")
+    assertEqual(rawequal(a, Browser.CoverSpec(9, 6)), false, "another cell is another spec")
+    assertEqual(rawequal(a, Browser.CoverSpec(10, 5)), false, "another file is another spec")
+    local w = Browser.CoverSpec(9, whole)
+    assertEqual(table.concat({ w.left, w.right, w.top, w.bottom }, " "), "0 1 0 1", "a whole-file cover")
+    assertEqual(rawequal(w, Browser.CoverSpec(9, whole)), true, "cached too")
+    assertEqual(Browser.CoverSpec(0, 0), nil, "file 0 is no picture")
+    assertEqual(Browser.CoverSpec(nil, 0), nil, "no file")
+    assertEqual(Browser.CoverSpec(256, 0), nil, "past the pool")
+end)
+
+test("a song row's cover spec comes from its file and cell, nothing for any other row", function()
+    local Browser = FreshBrowser()
+    local spec = Browser.TrackCoverSpec({ type = "track", art = 4, cell = 2 })
+    assertEqual(rawequal(spec, Browser.CoverSpec(4, 2)), true)
+    assertEqual(Browser.TrackCoverSpec({ type = "track" }), nil, "not answered yet")
+    assertEqual(Browser.TrackCoverSpec({ type = "track", art = 0, cell = 0 }), nil, "no picture")
+    assertEqual(Browser.TrackCoverSpec({ type = "index", art = 4, cell = 2 }), nil, "an index row")
+    assertEqual(Browser.TrackCoverSpec(nil), nil)
+end)
+
+test("a song row keeps room for the picture only when its list has pictures", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.TextLeft({ type = "track", room = true }, 6, 32, 8), 46, "with room")
+    assertEqual(Browser.TextLeft({ type = "track", room = true, art = 0 }, 6, 32, 8), 46, "room without a picture")
+    assertEqual(Browser.TextLeft({ type = "track", room = false }, 6, 32, 8), 6, "room false")
+    assertEqual(Browser.TextLeft({ type = "track" }, 6, 32, 8), 6, "no room")
+    assertEqual(Browser.TextLeft({ type = "header", room = true }, 6, 32, 8), 6, "only song rows")
+end)
+
+local function FakeCoverButton()
+    local log = {}
+    local function Note(name) return function(_, ...) log[#log + 1] = name .. ":" .. table.concat({ ... }, ",") end end
+    local cover = {}
+    local methods = { "SetTexture", "SetTexCoord", "SetVertexColor", "SetSize", "ClearAllPoints", "Show", "Hide" }
+    for _, name in ipairs(methods) do
+        cover[name] = Note(name)
+    end
+    cover.SetPoint = function(_, point, _, rel, x, y)
+        log[#log + 1] = "SetPoint:" .. table.concat({ point, rel, x, y }, ",")
+    end
+    return { BrowserCover = cover }, log
+end
+
+local function Count(log, name)
+    local n = 0
+    for _, entry in ipairs(log) do
+        if entry:sub(1, #name + 1) == name .. ":" then n = n + 1 end
+    end
+    return n
+end
+
+test("binding the same song cover again sets nothing again", function()
+    local Browser = FreshBrowser()
+    local button, log = FakeCoverButton()
+    local row = { type = "track", art = 9, cell = 5, room = true }
+    Browser.BindTrackCover(button, row, 32)
+    assertEqual(Count(log, "SetTexture"), 1, "set once")
+    assertEqual(Count(log, "SetTexCoord"), 1)
+    assertEqual(Count(log, "Show"), 1)
+    Browser.BindTrackCover(button, { type = "track", art = 9, cell = 5, room = true }, 32)
+    Browser.BindTrackCover(button, row, 32)
+    assertEqual(Count(log, "SetTexture"), 1, "no new SetTexture for an unchanged cover")
+    assertEqual(Count(log, "SetTexCoord"), 1, "no new SetTexCoord")
+    assertEqual(Count(log, "SetSize"), 1, "no new size")
+    assertEqual(Count(log, "SetPoint"), 1, "no new anchor")
+    assertEqual(Count(log, "SetVertexColor"), 1)
+end)
+
+test("another cell of the same file moves the texture coordinates only", function()
+    local Browser = FreshBrowser()
+    local button, log = FakeCoverButton()
+    Browser.BindTrackCover(button, { type = "track", art = 9, cell = 5, room = true }, 32)
+    Browser.BindTrackCover(button, { type = "track", art = 9, cell = 6, room = true }, 32)
+    assertEqual(Count(log, "SetTexture"), 1, "the file is the same")
+    assertEqual(Count(log, "SetTexCoord"), 2)
+    Browser.BindTrackCover(button, { type = "track", art = 10, cell = 6, room = true }, 32)
+    assertEqual(Count(log, "SetTexture"), 2, "another file")
+end)
+
+test("a song row without a picture shows its square empty, once, and a picture replaces it", function()
+    local Browser = FreshBrowser()
+    local button, log = FakeCoverButton()
+    Browser.BindTrackCover(button, { type = "track", art = 9, cell = 1, room = true }, 32)
+    Browser.BindTrackCover(button, { type = "track", room = true }, 32)
+    assertEqual(log[#log], "Hide:", "hidden when the next song has no picture yet")
+    assertEqual(Count(log, "SetTexture"), 2, "the old texture is let go")
+    local before = #log
+    Browser.BindTrackCover(button, { type = "track", art = 0, cell = 0, room = true }, 32)
+    Browser.BindTrackCover(button, { type = "track", room = true }, 32)
+    assertEqual(#log, before, "empty after empty touches nothing")
+    Browser.BindTrackCover(button, { type = "track", art = 9, cell = 1, room = true }, 32)
+    assertEqual(log[#log], "Show:", "and the picture shows when it arrives")
+end)
+
+test("a row first drawn as another kind does not leave its cover showing under a song without one", function()
+    local Browser = FreshBrowser()
+    local button, log = FakeCoverButton()
+    button.BrowserCoverSpec = nil -- what drawing an index row leaves
+    Browser.BindTrackCover(button, { type = "track", room = true }, 32)
+    assertEqual(log[#log], "Hide:", "hidden even though nothing was tracked before")
+end)
+
+test("the song holder loads the files the open list names and counts them as used", function()
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Player.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Browser.lua"))("WoWify", ns)
+    local Browser = ns.Browser
+    local rows = { { art = 3, cell = 0 }, { art = 3, cell = 1 }, { art = 0, cell = 0 }, {}, { art = 7, cell = 2 } }
+    assertEqual(table.concat(Browser.NewArtFiles(rows, {}), ","), "3,7", "each file once, in row order")
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 5, songArt = true } })
+    assertEqual(Browser.ArtFilesUsed(), 7, "the open list's files are counted")
+    local open = { item = 0, rows = { { art = 12, cell = 0 } }, songArt = true }
+    ns.State.Set({ search = { rev = 1, rows = {}, open = open } })
+    assertEqual(Browser.ArtFilesUsed(), 12, "so are the search's")
+    Browser.ForgetSongArt()
+    Browser.ForgetSongArt()
+    Browser.PreloadSongArt(nil)
+    Browser.PreloadSongArt(rows)
+    assertEqual(Browser.ArtFilesUsed(), 12, "a second call changes nothing")
+end)
+
+test("the Playlists window reports the last visible row under its own name", function()
+    local Browser, ns = FreshBrowser()
+    local calls = {}
+    ns.State = { Get = function() return { libraryRev = 3 } end }
+    ns.Panes = { List = { LoadedRowsUpTo = function(_, index) return index - 1 end } }
+    ns.Link.Library = {
+        SetLastVisible = function(index, reporter) calls[#calls + 1] = { index, reporter } end,
+        SetViewRows = function(count) calls[#calls + 1] = { "rows", count } end,
+    }
+    Browser.ReportLastVisible(10, {}, 0)
+    assertEqual(#calls, 1, "no view rows while the list has no height")
+    assertEqual(calls[1][1], 9)
+    assertEqual(calls[1][2], "browser")
+    calls = {}
+    Browser.ReportLastVisible(10, {}, 100)
+    assertEqual(calls[1][1], "rows")
+    assertEqual(calls[1][2], math.ceil(100 / Browser.Metrics().rowHeight))
+    assertEqual(calls[2][2], "browser")
+    ns.State = { Get = function() return { libraryRev = 0 } end }
+    calls = {}
+    Browser.ReportLastVisible(10, {}, 100)
+    assertEqual(#calls, 0, "nothing before a library exists")
+end)

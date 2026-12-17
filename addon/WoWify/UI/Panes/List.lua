@@ -93,7 +93,11 @@ end
 --   { type = "index", item, kind, name, sub, count, art }  one library row; `item`
 --                                                      is its 0-based library number,
 --                                                      `art` its cover's pool file (or nil)
---   { type = "track", track, title, artist, duration } `track` is 0-based
+--   { type = "track", track, title, artist, duration, art, cell, room } `track` is
+--                                                      0-based; `art` and `cell` name the
+--                                                      song's picture (nil until answered, 0
+--                                                      for none); `room` is whether the list
+--                                                      has pictures, so the row keeps its square
 --   { type = "loading" } / { type = "failed" }        non-clickable status rows
 -- Headers sit before the first row of the recent, playlist and album kinds
 -- (Liked Songs has none) and never shift a row's `item`. `protocol` is
@@ -105,10 +109,11 @@ function List.BuildLibraryRows(view, protocol)
     end
     local rows = view.rows or {}
     if view.mode == "detail" then
+        local room = view.songArt == true
         for i = 1, #rows do
             local r = rows[i]
             out[#out + 1] = { type = "track", track = i - 1, title = r.title,
-                artist = r.artist, duration = r.duration }
+                artist = r.artist, duration = r.duration, art = r.art, cell = r.cell, room = room }
         end
     else
         local headed = {}

@@ -300,9 +300,55 @@ function Browser.CoverCell(item, side)
     if type(item) ~= "number" or type(side) ~= "number" or side < 1 then
         return 0, 1, 0, 1
     end
-    local cell = item % (side * side)
+    return Browser.CellRect(item % (side * side), side)
+end
+
+-- Browser.CellRect(cell, side) -> left, right, top, bottom
+--
+-- Pure: texture coordinates of cell `cell` (0 to side * side - 1, counted along
+-- the rows from the top left) of a `side` x `side` sheet. The whole file for
+-- CELL_WHOLE and for anything that is not a cell of the sheet.
+function Browser.CellRect(cell, side)
+    if type(cell) ~= "number" or type(side) ~= "number" or side < 1
+        or cell < 0 or cell >= side * side or cell % 1 ~= 0 then
+        return 0, 1, 0, 1
+    end
     local column, row = cell % side, math.floor(cell / side)
     return column / side, (column + 1) / side, row / side, (row + 1) / side
+end
+
+-- Browser.CoverSpec(file, cell) -> { path, left, right, top, bottom } | nil
+--
+-- What a row shows for its picture: the file's texture path and the cell's
+-- coordinates. One table per (file, cell) for the whole session, built the
+-- first time it is asked for and never again, so binding rows allocates
+-- nothing and two rows with one picture share one table. nil when `file` names
+-- no art file.
+local coverSpecs = {}
+
+function Browser.CoverSpec(file, cell)
+    local path = ns.Player.ArtFilePath(file)
+    if not path then return nil end
+    local protocol = ns.Link and ns.Link.Protocol
+    local whole = protocol and protocol.CELL_WHOLE or 255
+    local side = protocol and protocol.COVER_SHEET_SIDE or 4
+    if type(cell) ~= "number" or cell % 1 ~= 0 or cell < 0 or (cell >= side * side and cell ~= whole) then
+        cell = whole
+    end
+    local key = file * 256 + cell
+    local spec = coverSpecs[key]
+    if not spec then
+        local left, right, top, bottom = Browser.CellRect(cell, side)
+        spec = { path = path, left = left, right = right, top = top, bottom = bottom }
+        coverSpecs[key] = spec
+    end
+    return spec
+end
+
+-- Browser.TrackCoverSpec(data) -> spec | nil: the picture of a song row.
+function Browser.TrackCoverSpec(data)
+    if type(data) ~= "table" or data.type ~= "track" then return nil end
+    return Browser.CoverSpec(data.art, data.cell)
 end
 
 -- Browser.NewArtFiles(rows, known) -> array of art pool file numbers
@@ -348,20 +394,24 @@ local artKnown = {}  -- file number -> its holder texture
 local artSpare = {}  -- holder textures not in use
 local artFrame
 
-local function ForgetArtFiles()
-    for art, texture in pairs(artKnown) do
+local function ForgetFiles(known)
+    for art, texture in pairs(known) do
         texture:SetTexture(nil)
         artSpare[#artSpare + 1] = texture
-        artKnown[art] = nil
+        known[art] = nil
     end
 end
 
-local function PreloadArtFiles(rows)
+local function ForgetArtFiles() ForgetFiles(artKnown) end
+
+-- Holds the files `rows` newly name in the holder set `known` (artKnown for the
+-- list and search covers, songKnown for the song pictures).
+local function PreloadInto(known, rows)
     for i = 1, type(rows) == "table" and #rows or 0 do
         local row = rows[i]
         if type(row) == "table" then NoteArt(row.art) end
     end
-    local fresh = Browser.NewArtFiles(rows, artKnown)
+    local fresh = Browser.NewArtFiles(rows, known)
     if #fresh == 0 then return end
     if not artFrame then
         artFrame = CreateFrame("Frame", nil, UIParent)
@@ -381,13 +431,24 @@ local function PreloadArtFiles(rows)
         texture:SetSize(1, 1)
         texture:SetPoint("BOTTOMLEFT", artFrame, "BOTTOMLEFT", 0, 0)
         texture:SetTexture(ns.Player.ArtFilePath(art))
-        artKnown[art] = texture
+        known[art] = texture
     end
 end
+
+local function PreloadArtFiles(rows) PreloadInto(artKnown, rows) end
 
 -- Browser.PreloadArtFiles(rows): the same holder for any list of rows with an
 -- `art` (the Search window's results).
 Browser.PreloadArtFiles = PreloadArtFiles
+
+-- The files the songs of the open list (Playlists or Search) name, in a holder
+-- set of their own so they are let go with that list and never touch the files
+-- of the list and search covers.
+local songKnown = {}
+
+-- Browser.PreloadSongArt(rows) / Browser.ForgetSongArt()
+function Browser.PreloadSongArt(rows) PreloadInto(songKnown, rows) end
+function Browser.ForgetSongArt() ForgetFiles(songKnown) end
 
 -- Follows the library in State: every file a row newly names is preloaded, and
 -- a library that goes away takes the preloaded files with it. Works with the
@@ -401,16 +462,33 @@ local function OnLibraryChanged(_, state)
     end
 end
 
+-- Follows the open lists (the library's and the search's): the files their
+-- songs name are preloaded once a list holds pictures, and let go when neither
+-- list is open any more.
+local function OnSongListChanged(_, state)
+    local library, search = state.openList, state.search
+    local searchOpen = search and search.open or nil
+    if not library and not searchOpen then
+        Browser.ForgetSongArt()
+        return
+    end
+    if library and library.songArt then Browser.PreloadSongArt(library.rows) end
+    if searchOpen and searchOpen.songArt then Browser.PreloadSongArt(searchOpen.rows) end
+end
+
 if ns.State and ns.State.Subscribe then
     ns.State.Subscribe("library", OnLibraryChanged)
+    ns.State.Subscribe("openList", OnSongListChanged)
+    ns.State.Subscribe("search", OnSongListChanged)
     ns.State.Subscribe("artSlot", function(_, state) NoteArt(state.artSlot) end)
 end
 
 -- Browser.TextLeft(data, padding, coverSize, gap) -> the left edge of a row's
 -- text. Every index row reserves the cover square (so names line up whether or
--- not a cover is there); other rows start at the padding.
+-- not a cover is there), and so does a song row of a list that has pictures
+-- (`room`); other rows start at the padding.
 function Browser.TextLeft(data, padding, coverSize, gap)
-    if type(data) == "table" and data.type == "index" then
+    if type(data) == "table" and (data.type == "index" or (data.type == "track" and data.room == true)) then
         return padding + coverSize + gap
     end
     return padding
@@ -568,8 +646,10 @@ local function GetData()
     local view = ns.Link.Library.View(state)
     local c = libraryCache
     if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows
-        or c.loading ~= view.loading or c.failed ~= view.failed or c.total ~= view.total then
+        or c.loading ~= view.loading or c.failed ~= view.failed or c.total ~= view.total
+        or c.songArt ~= view.songArt then
         c.mode, c.source, c.loading, c.failed, c.total = view.mode, view.rows, view.loading, view.failed, view.total
+        c.songArt = view.songArt
         c.rows = ns.Panes.List.BuildLibraryRows(view, ns.Link.Protocol)
     end
     return c.rows
@@ -722,18 +802,26 @@ end
 -- Passes the last library row on screen to the library, which decides whether
 -- another page is wanted.
 local list -- the window's list pane, once built
-local function OnLastVisible(index, data)
+
+-- Browser.ReportLastVisible(index, data, height): `index` is the last display
+-- row on screen, `height` the pane's height (0 when unknown). The report goes
+-- under this window's own name, so another window showing the same list does
+-- not reset its wait.
+function Browser.ReportLastVisible(index, data, height)
     if (ns.State.Get().libraryRev or 0) == 0 then
         return
     end
     local Library = ns.Link.Library
     -- How many rows the window shows at once, once the list has a height (the
     -- covers asked for ahead of time are those of that many rows).
-    local height = list and list.ScrollBox and list.ScrollBox:GetHeight() or 0
     if type(height) == "number" and height >= ROW_HEIGHT then
         Library.SetViewRows(math.ceil(height / ROW_HEIGHT))
     end
-    Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index))
+    Library.SetLastVisible(ns.Panes.List.LoadedRowsUpTo(data, index), "browser")
+end
+
+local function OnLastVisible(index, data)
+    Browser.ReportLastVisible(index, data, list and list.ScrollBox and list.ScrollBox:GetHeight() or 0)
 end
 
 local function GetViewKey()
@@ -1030,6 +1118,41 @@ end
 
 -- `picking` is whether a song row offers the Listen Along pick buttons instead
 -- of its length.
+-- Browser.BindTrackCover(button, data, coverSize): the picture square of a
+-- song row of a list that has pictures. `button.BrowserCoverSpec` remembers
+-- what the square holds (nil: another kind of row drew it last; false: empty;
+-- else the spec), so binding the same picture again, which a scroll does for
+-- every row it recycles, sets nothing, and a new cell of the same file moves
+-- only the coordinates. A row with no picture (not answered, none) leaves the
+-- square empty: its room stays.
+function Browser.BindTrackCover(button, data, coverSize)
+    local cover = button.BrowserCover
+    local spec = Browser.TrackCoverSpec(data) or false
+    local held = button.BrowserCoverSpec
+    if held == spec and button.BrowserCoverSize == coverSize then return end
+    if not spec then
+        cover:SetTexture(nil)
+        cover:Hide()
+        button.BrowserCoverSpec, button.BrowserCoverSize = false, coverSize
+        return
+    end
+    if button.BrowserCoverSize ~= coverSize or not held then
+        cover:SetSize(coverSize, coverSize)
+        cover:ClearAllPoints()
+        cover:SetPoint("CENTER", button, "LEFT", ROW_PADDING + coverSize / 2, 0)
+        button.BrowserCoverSize = coverSize
+    end
+    if not held then
+        cover:SetVertexColor(1, 1, 1, 1)
+    end
+    if not held or held.path ~= spec.path then
+        cover:SetTexture(spec.path)
+    end
+    cover:SetTexCoord(spec.left, spec.right, spec.top, spec.bottom)
+    cover:Show()
+    button.BrowserCoverSpec = spec
+end
+
 local function RenderRowFor(button, data, picking)
     EnsureRowTexts(button)
     local theme = ns.Themes.Current()
@@ -1079,7 +1202,10 @@ local function RenderRowFor(button, data, picking)
     local left = Browser.TextLeft(data, ROW_PADDING, coverSize, theme.spacing)
     local cover = button.BrowserCover
     local path, isIcon = Browser.CoverPath(data)
-    if path then
+    if data.type == "track" and data.room == true then
+        Browser.BindTrackCover(button, data, coverSize)
+    elseif path then
+        button.BrowserCoverSpec = nil
         -- The heart sits a little smaller inside the square than a cover does.
         local side = isIcon and math.floor(coverSize * 0.6) or coverSize
         cover:SetSize(side, side)
@@ -1099,6 +1225,7 @@ local function RenderRowFor(button, data, picking)
         end
         cover:Show()
     else
+        button.BrowserCoverSpec = nil
         cover:SetTexture(nil)
         cover:Hide()
     end
