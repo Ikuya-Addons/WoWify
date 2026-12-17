@@ -136,7 +136,9 @@ None of the three is required, and which one you use is up to you.
 
 The Playlists tab opens in its own window, which you can drag by its title bar. Lists fill in
 a page at a time, about ten rows every few seconds, because the link between the companion and
-the game is slow. Playlist and album covers appear a moment after their rows.
+the game is slow. Playlist and album covers appear a moment after their rows, and the songs
+of a playlist, Liked Songs and Recently played show their album picture a moment after you
+stop scrolling.
 
 ### Setting up Spicetify mode
 
@@ -148,8 +150,8 @@ once.
 
 The extension talks only to the companion on your own PC and sends nothing anywhere else. It
 reads what is playing, your queue, and the names of your playlists, albums and their songs, so
-the game can show them. None of it is saved or logged. To show playlist covers it downloads
-those pictures from Spotify's own image servers, as Spotify itself does. Other Spicetify
+the game can show them. None of it is saved or logged. To show playlist, album and song pictures it
+downloads those pictures from Spotify's own image servers, as Spotify itself does. Other Spicetify
 extensions run inside the same Spotify app and could do whatever this one can.
 
 To remove it, press Remove extension in the companion window and run the commands it shows.
@@ -313,7 +315,7 @@ in it to the players you invited, through the game's own addon messages.
 
 The companion keeps a small settings file and a log on your own PC, under `%APPDATA%\WoWify`.
 If you use the Spicetify link, it also keeps a small folder (`covers`, never more than 8 MB)
-of playlist pictures so they show sooner next time.
+of playlist, album and song pictures so they show sooner next time.
 
 ## Third-party notices
 

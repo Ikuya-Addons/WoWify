@@ -35,7 +35,9 @@ There are exactly two channels, and no input channel of any kind:
 
 Cover art rides on the second channel: the companion writes the cover into one of the
 pre-existing image files under `Interface\AddOns\WoWify\art` and names that file in the state
-message. The game caches a texture until `/reload`, so a file is used for one picture per UI load.
+message. The game caches a texture until `/reload`, so a file is written at most once per UI load: it holds
+one picture (the playing song's cover) or a sheet of up to 16 (rows of lists, search results and
+songs), and an answer names the file and, for songs, the cell.
 
 Protocol constants (message ids, CRC-8, frame layout) live in `companion/internal/protocol` and
 `addon/WoWify/Link/Protocol.lua` and must stay byte-identical; both sides run the same golden
