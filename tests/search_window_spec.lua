@@ -334,3 +334,17 @@ test("a pick of a song to share during a preview hands no id to the chooser", fu
         assertEqual(rig.ns.State.Get().suggest, nil, "the session ended")
     end)
 end)
+
+test("a search sent while typing that the link refuses shows no notice, an asked-for one does", function()
+    With(function(rig)
+        assert(rig.L.Show(), "the window opens")
+        rig.ns.Link.Controls.Search = function() return false, "link" end
+        local box = rig.box
+        box:Type("queen")
+        WowStub.AdvanceTime(rig.S.AUTO_DELAY_SECONDS + 0.01)
+        local shown = rig.labels[#rig.labels]
+        assertEqual(shown.text == rig.ns.L.WOWIFY_SEARCH_SEND_FAILED, false, "typing says nothing")
+        box.scripts.OnEnterPressed(box)
+        assertEqual(shown.text, rig.ns.L.WOWIFY_SEARCH_SEND_FAILED, "Enter says it")
+    end)
+end)

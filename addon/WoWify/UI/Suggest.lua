@@ -318,8 +318,14 @@ function Controller:Refresh(event, typed)
     self:Step(event or "lines", self.selectable)
     -- New text or a new focus starts at the top; otherwise the page stays where it is
     -- while it is still valid, and the lit line is kept on it.
-    if event == "text" or event == "focus" then self.first = 1 end
-    self.first = Suggest.KeepInView(self.first, self.keys.highlight, #lines)
+    if event == "text" or event == "focus" then self.first, self.wheeled = 1, false end
+    if self.wheeled and event == "lines" then
+        -- The player scrolled with the wheel: a state change keeps the page where it is.
+        self.first = Suggest.ClampFirst(self.first, #lines)
+    else
+        self.wheeled = false
+        self.first = Suggest.KeepInView(self.first, self.keys.highlight, #lines)
+    end
     self:Sync()
 end
 
@@ -330,14 +336,14 @@ function Controller:OnWheel(delta)
     if not self.keys.open then return end
     local first = Suggest.WheelFirst(self.first, delta, #self.lines)
     if first == self.first then return end
-    self.first = first
+    self.first, self.wheeled = first, true
     self.view.Render(self.lines, self.keys.highlight, first, true)
 end
 
 function Controller:Close()
     self.token = self.token + 1
     self:Step("blur", 0)
-    self.first = 1
+    self.first, self.wheeled = 1, false
     self.lines, self.selectable = NO_LINES, 0
     self:Sync()
     self:CancelGiveUp()
@@ -366,6 +372,7 @@ function Controller:OnKey(key)
     self.lastAt, self.lastKey = now, arrow
     if self.keys.open then
         self:Step(arrow, self.selectable)
+        self.wheeled = false
         self.first = Suggest.KeepInView(self.first, self.keys.highlight, #self.lines)
         self:Sync()
         return true
@@ -541,12 +548,8 @@ local function BindRow(row, line, theme, lit)
     if isRecent then rightEdge = -(COVER_INSET + REMOVE_SIZE) end
 
     local captionText = row.Caption
-    if caption ~= "" then
-        -- A long label ("Playlist - owner") is cut to the caption's most; measured
-        -- without a width left over from the line this row showed before.
-        captionText:SetWidth(0)
-        caption = ns.Widgets.Truncate(caption, MAX_CAPTION_WIDTH, captionText)
-    end
+    -- A long label ("Playlist - owner") is cut by the width given below, as every caption
+    -- is (word wrap off): one measure, and no cut inside a doubled pipe.
     captionText:SetText(caption)
     row.Name:SetText(name)
     row.Name:ClearAllPoints()

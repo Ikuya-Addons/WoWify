@@ -185,7 +185,7 @@ local function split16(v)
 end
 
 -- EncodeSearch returns the payload bytes of a CMD_SEARCH command, or nil when
--- the arguments break the companion's rules: op one of the three, item a whole
+-- the arguments break the companion's rules: op one of the four, item a whole
 -- number 0..65535 (0 for query and back), text a string of valid UTF-8 of at
 -- most MAX_SEARCH_BYTES without control characters (empty for artist and
 -- back). text nil means "".

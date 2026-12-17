@@ -397,7 +397,8 @@ end
 local function Submit(text, typed)
     typingSeq = typingSeq + 1
     local ok = Link().Submit(text, BOX_ESCAPES_PIPES, typed)
-    if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
+    -- Typing alone never shows a notice: only a search the player asked for does.
+    if not ok and not typed then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
     return ok
 end
 

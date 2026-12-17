@@ -768,6 +768,22 @@ test("lines that shrink under the offset clamp it, and a valid offset is kept wh
     assertEqual(h.last().first, 1, "everything fits")
 end)
 
+test("a state change does not pull a wheel-scrolled list back to the lit line", function()
+    Fresh()
+    local clock = Clock()
+    local h = Host({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    h.d:OnKey("DOWN"); clock.now = clock.now + 1
+    h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1)
+    assertEqual(h.last().first, 9, "scrolled away from the lit first line")
+    h.d:Refresh("lines")
+    assertEqual(h.last().first, 9, "a refresh leaves it there")
+    h.d:OnKey("DOWN"); clock.now = clock.now + 1
+    assertEqual(h.last().highlight, 2)
+    assertEqual(h.last().first, 2, "a key brings the lit line into view again")
+    clock.done()
+end)
+
 test("a click on a scrolled list picks the line at its real index", function()
     Fresh()
     local h = Host({ lines = NLines(24) })
