@@ -576,6 +576,62 @@ test("golden list: DecodeList reads the covers body as an array of numbers", fun
     assertEqual(capped.rows[30], 30, "last cover")
 end)
 
+test("golden song covers: request tail and DecodeList agree with the file", function()
+    local P = FreshProtocol()
+    local g = golden.songCovers
+    assertEqual(P.LIST_SONG_COVERS, 9, "song covers kind")
+    assertEqual(P.LIST_SEARCH_SONG_COVERS, 10, "search song covers kind")
+    assertEqual(P.MAX_SONG_COVER_ROWS, 30, "max song cover rows")
+    assertEqual(P.CELL_WHOLE, 255, "whole file cell")
+    for _, r in ipairs({ g.request, g.searchRequest }) do
+        assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), "tail")
+    end
+    for _, name in ipairs({ "answer", "answerNone" }) do
+        local a = g[name]
+        local l, err = P.DecodeList(a.bytes)
+        assert(l, err)
+        assertEqual(l.kind, a.kind, name .. " kind")
+        assertEqual(l.status, 0, name .. " status")
+        assertEqual(l.rev, a.rev, name .. " rev")
+        assertEqual(l.item, a.item, name .. " item")
+        assertEqual(l.offset, a.offset, name .. " offset")
+        assertEqual(l.total, a.total, name .. " total")
+        assertEqual(#l.rows, #a.rows, name .. " row count")
+        for i, want in ipairs(a.rows) do
+            assertEqual(l.rows[i].file, want[1], name .. " file " .. i)
+            assertEqual(l.rows[i].cell, want[2], name .. " cell " .. i)
+        end
+    end
+    local stale, err = P.DecodeList(g.answerStale.bytes)
+    assert(stale, err)
+    assertEqual(stale.status, 2, "stale status")
+    assertEqual(#stale.rows, 0, "stale has no rows")
+    local search = {}
+    for i, b in ipairs(g.answer.bytes) do search[i] = b end
+    search[1] = 10
+    local s, err2 = P.DecodeList(search)
+    assert(s, err2)
+    assertEqual(s.kind, 10, "search kind")
+    assertEqual(s.rows[3].cell, 255, "whole file cell is kept")
+end)
+
+test("golden song covers: bad bodies return nil with the reason", function()
+    local P = FreshProtocol()
+    local g = golden.songCovers
+    local l, err = P.DecodeList(g.tooMany.bytes)
+    assertEqual(l, nil, "thirty-one rows")
+    assertEqual(err, "too many rows", "thirty-one rows reason")
+    for _, c in ipairs(g.rejects) do
+        local r, why = P.DecodeList(c.bytes)
+        assertEqual(r, nil, c.name)
+        assertEqual(why, c.error, c.name .. " reason")
+    end
+    -- Every truncation of the good body is refused too.
+    for n = 0, #g.answer.bytes - 1 do
+        assertEqual(P.DecodeList(Slice(g.answer.bytes, 1, n)), nil, "length " .. n)
+    end
+end)
+
 test("golden list: DecodeList reads the tracks body", function()
     local P = FreshProtocol()
     local g = golden.list.tracks
