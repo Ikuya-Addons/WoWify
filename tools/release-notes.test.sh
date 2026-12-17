@@ -17,7 +17,7 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 commit "Add the addon" addon/WoWify/a.lua
 git tag v0.1.0
 out="$(bash "$here/release-notes.sh" v0.1.0)"
-printf '%s\n' "$out" | grep -qx -- '- Add the addon' || fail "first release: $out"
+[ "$out" = "The first release from this repository." ] || fail "first release: $out"
 
 commit "Fix the player" addon/WoWify/a.lua
 commit "Docs only" README.md
