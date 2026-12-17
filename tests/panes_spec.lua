@@ -955,3 +955,109 @@ test("a list without pictures gives plain song rows", function()
         end
     end
 end)
+
+local function SongsOf(count)
+    local rows = {}
+    for i = 1, count do rows[i] = { title = "T" .. i, artist = "A", duration = 60 } end
+    return rows
+end
+
+local function FoldOf(rows, from, to, file)
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = from, to do
+        local copy = {}
+        for k, v in pairs(rows[i]) do copy[k] = v end
+        copy.art, copy.cell = file, i % 16
+        out[i] = copy
+    end
+    return out
+end
+
+local function Detail(rows, songArt)
+    return { mode = "detail", rows = rows, total = #rows, loading = false, failed = false, songArt = songArt }
+end
+
+test("UpdateDisplay builds once and patches a fold of pictures in place", function()
+    local List = FreshList()
+    local built = 0
+    local function build(view) built = built + 1 return List.BuildLibraryRows(view, P) end
+    local c = {}
+    local rows = SongsOf(5000)
+    local first = List.UpdateDisplay(c, Detail(rows, true), true, "k", build)
+    assertEqual(built, 1)
+    local row = first[250]
+    local second, changed = List.UpdateDisplay(c, Detail(FoldOf(rows, 250, 279, 4), true), true, "k", build)
+    assertEqual(built, 1, "nothing built again")
+    assertEqual(rawequal(first, second), true, "the same display table")
+    assertEqual(List.ShouldRebuild(first, second, false), false, "so the pane keeps its provider")
+    assertEqual(rawequal(second[250], row), true, "the same display row")
+    assertEqual(row.art, 4)
+    assertEqual(row.cell, 250 % 16)
+    local n = 0
+    for index in pairs(changed) do
+        n = n + 1
+        assertEqual(index >= 250 and index <= 279, true)
+    end
+    assertEqual(n, 30)
+end)
+
+test("UpdateDisplay rebuilds when the room flips, the length, the mode, the key or a song changes", function()
+    local List = FreshList()
+    local built = 0
+    local function build(view) built = built + 1 return List.BuildLibraryRows(view, P) end
+    local c = {}
+    local rows = SongsOf(10)
+    List.UpdateDisplay(c, Detail(rows, false), true, "k", build)
+    List.UpdateDisplay(c, Detail(rows, true), true, "k", build)
+    assertEqual(built, 2, "songArt flipped with the same rows")
+    List.UpdateDisplay(c, Detail(FoldOf(rows, 1, 3, 2), true), true, "k", build)
+    assertEqual(built, 2, "a fold is patched")
+    List.UpdateDisplay(c, Detail(SongsOf(11), true), true, "k", build)
+    assertEqual(built, 3, "another length")
+    List.UpdateDisplay(c, Detail(SongsOf(11), true), false, "k", build)
+    assertEqual(built, 4, "something else of the view changed")
+    List.UpdateDisplay(c, Detail(SongsOf(11), true), true, "other", build)
+    assertEqual(built, 5, "another list of the same length")
+    local changedSong = SongsOf(11)
+    changedSong[3] = { title = "Else", artist = "A", duration = 60 }
+    local out = List.UpdateDisplay(c, Detail(changedSong, true), true, "other", build)
+    assertEqual(built, 6, "a song that is not the same song")
+    assertEqual(out[3].title, "Else")
+end)
+
+test("RebindChanged re-binds exactly the visible rows that changed", function()
+    local List = FreshList()
+    local frames = {}
+    for i = 95, 104 do
+        local index = i
+        frames[#frames + 1] = { GetElementData = function() return { data = { n = index }, index = index } end }
+    end
+    local scrollBox = {}
+    function scrollBox:ForEachFrame(fn) for _, f in ipairs(frames) do fn(f) end end
+    local bound = {}
+    local ok = List.RebindChanged(scrollBox, { [100] = true, [101] = true, [300] = true },
+        function(_, data, index) bound[#bound + 1] = index .. ":" .. data.n end)
+    assertEqual(ok, true)
+    assertEqual(table.concat(bound, ","), "100:100,101:101", "the visible changed rows, not the one off screen")
+    assertEqual(List.RebindChanged({}, { [1] = true }, function() end), false, "no way to walk the rows")
+end)
+
+test("LoadedRowsUpTo reads no rows for a list it has counted before", function()
+    local List = FreshList()
+    local reads = 0
+    local display = {}
+    for i = 1, 3000 do
+        display[i] = setmetatable({}, { __index = function(_, key)
+            reads = reads + 1
+            if key == "type" then return "track" end
+        end })
+    end
+    display[3001] = { type = "loading" }
+    assertEqual(List.LoadedRowsUpTo(display, 2000), 2000)
+    reads = 0
+    assertEqual(List.LoadedRowsUpTo(display, 2500), 2500)
+    assertEqual(List.LoadedRowsUpTo(display, 99999), 3000, "the status row is not a song")
+    assertEqual(List.LoadedRowsUpTo(display, 0), 0)
+    assertEqual(reads <= 2, true, "no scan the second time")
+end)

@@ -326,9 +326,13 @@ end
 -- no art file.
 local coverSpecs = {}
 
+-- A whole number from 1 to 255: the numbers that name an art file.
+local function IsArtFile(file)
+    return type(file) == "number" and file >= 1 and file <= 255 and file % 1 == 0
+end
+
 function Browser.CoverSpec(file, cell)
-    local path = ns.Player.ArtFilePath(file)
-    if not path then return nil end
+    if not IsArtFile(file) then return nil end
     local protocol = ns.Link and ns.Link.Protocol
     local whole = protocol and protocol.CELL_WHOLE or 255
     local side = protocol and protocol.COVER_SHEET_SIDE or 4
@@ -338,6 +342,8 @@ function Browser.CoverSpec(file, cell)
     local key = file * 256 + cell
     local spec = coverSpecs[key]
     if not spec then
+        local path = ns.Player.ArtFilePath(file)
+        if not path then return nil end
         local left, right, top, bottom = Browser.CellRect(cell, side)
         spec = { path = path, left = left, right = right, top = top, bottom = bottom }
         coverSpecs[key] = spec
@@ -355,14 +361,21 @@ end
 --
 -- Pure: the files named by index `rows` (their `art`) that `known` (a set keyed
 -- by file number) does not hold yet, each once, in row order. Rows without a
--- usable number (nil, 0, out of range) name nothing.
-function Browser.NewArtFiles(rows, known)
+-- usable number (nil, 0, out of range) name nothing. Rows that are the very
+-- same table as row i of `before` (the rows scanned last time) are skipped, and
+-- a row is looked up in `known` and in the files found before it is checked
+-- for being a file number at all, so a scan of rows already seen builds
+-- nothing.
+function Browser.NewArtFiles(rows, known, before)
     local out, seen = {}, {}
     for i = 1, type(rows) == "table" and #rows or 0 do
-        local art = type(rows[i]) == "table" and rows[i].art or nil
-        if ns.Player.ArtFilePath(art) and not known[art] and not seen[art] then
-            seen[art] = true
-            out[#out + 1] = art
+        local row = rows[i]
+        if type(row) == "table" and not (before and before[i] == row) then
+            local art = row.art
+            if art ~= nil and not known[art] and not seen[art] and IsArtFile(art) then
+                seen[art] = true
+                out[#out + 1] = art
+            end
         end
     end
     return out
@@ -381,7 +394,7 @@ end
 local artHighest = 0
 
 local function NoteArt(art)
-    if ns.Player.ArtFilePath(art) and art > artHighest then artHighest = art end
+    if type(art) == "number" and art > artHighest and IsArtFile(art) then artHighest = art end
 end
 
 -- Browser.ArtFilesUsed() -> number
@@ -405,13 +418,16 @@ end
 local function ForgetArtFiles() ForgetFiles(artKnown) end
 
 -- Holds the files `rows` newly name in the holder set `known` (artKnown for the
--- list and search covers, songKnown for the song pictures).
-local function PreloadInto(known, rows)
+-- list and search covers, songKnown for the song pictures). `before` is the
+-- rows scanned last time, whose rows that are still the same tables are not
+-- looked at again.
+local function PreloadInto(known, rows, before)
+    if rows == before then return end
     for i = 1, type(rows) == "table" and #rows or 0 do
         local row = rows[i]
-        if type(row) == "table" then NoteArt(row.art) end
+        if type(row) == "table" and not (before and before[i] == row) then NoteArt(row.art) end
     end
-    local fresh = Browser.NewArtFiles(rows, known)
+    local fresh = Browser.NewArtFiles(rows, known, before)
     if #fresh == 0 then return end
     if not artFrame then
         artFrame = CreateFrame("Frame", nil, UIParent)
@@ -446,9 +462,26 @@ Browser.PreloadArtFiles = PreloadArtFiles
 -- of the list and search covers.
 local songKnown = {}
 
--- Browser.PreloadSongArt(rows) / Browser.ForgetSongArt()
-function Browser.PreloadSongArt(rows) PreloadInto(songKnown, rows) end
-function Browser.ForgetSongArt() ForgetFiles(songKnown) end
+-- The rows of each open list as last scanned, so a list whose rows only gained
+-- pictures is scanned for the rows that changed.
+local songScanned = {}
+
+-- Browser.PreloadSongArt(rows, before) / Browser.ForgetSongArt()
+function Browser.PreloadSongArt(rows, before) PreloadInto(songKnown, rows, before) end
+
+function Browser.ForgetSongArt()
+    ForgetFiles(songKnown)
+    songScanned.library, songScanned.search = nil, nil
+end
+
+-- Browser.SongArtFiles() -> array of file numbers, in order: the files the
+-- song holder keeps loaded now.
+function Browser.SongArtFiles()
+    local files = {}
+    for art in pairs(songKnown) do files[#files + 1] = art end
+    table.sort(files)
+    return files
+end
 
 -- Follows the library in State: every file a row newly names is preloaded, and
 -- a library that goes away takes the preloaded files with it. Works with the
@@ -472,8 +505,14 @@ local function OnSongListChanged(_, state)
         Browser.ForgetSongArt()
         return
     end
-    if library and library.songArt then Browser.PreloadSongArt(library.rows) end
-    if searchOpen and searchOpen.songArt then Browser.PreloadSongArt(searchOpen.rows) end
+    if library and library.songArt then
+        Browser.PreloadSongArt(library.rows, songScanned.library)
+        songScanned.library = library.rows
+    end
+    if searchOpen and searchOpen.songArt then
+        Browser.PreloadSongArt(searchOpen.rows, songScanned.search)
+        songScanned.search = searchOpen.rows
+    end
 end
 
 if ns.State and ns.State.Subscribe then
@@ -634,6 +673,12 @@ local function PaneState(state)
     return ns.Panes.List.PlaylistsPaneState(state, fixtureRunning)
 end
 
+local GetViewKey -- defined with the pane's other callbacks below
+
+local function BuildLibraryRows(view)
+    return ns.Panes.List.BuildLibraryRows(view, ns.Link.Protocol)
+end
+
 local function GetData()
     local state = ns.State.Get()
     local kind = PaneState(state)
@@ -645,15 +690,16 @@ local function GetData()
     end
     local view = ns.Link.Library.View(state)
     local c = libraryCache
-    if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows
-        or c.loading ~= view.loading or c.failed ~= view.failed or c.total ~= view.total
-        or c.songArt ~= view.songArt then
-        c.mode, c.source, c.loading, c.failed, c.total = view.mode, view.rows, view.loading, view.failed, view.total
-        c.songArt = view.songArt
-        c.rows = ns.Panes.List.BuildLibraryRows(view, ns.Link.Protocol)
-    end
-    return c.rows
+    local same = c.mode == view.mode and c.loading == view.loading and c.failed == view.failed
+        and c.total == view.total
+    local rows, changed = ns.Panes.List.UpdateDisplay(c, view, same, GetViewKey(), BuildLibraryRows)
+    c.mode, c.loading, c.failed, c.total = view.mode, view.loading, view.failed, view.total
+    return rows, changed
 end
+
+-- Browser.DisplayRows() -> rows, changed: what the pane is given (see
+-- ns.Panes.List.UpdateDisplay).
+Browser.DisplayRows = GetData
 
 -- True while the library's list is open on screen.
 local function DetailShown()
@@ -824,7 +870,7 @@ local function OnLastVisible(index, data)
     Browser.ReportLastVisible(index, data, list and list.ScrollBox and list.ScrollBox:GetHeight() or 0)
 end
 
-local function GetViewKey()
+function GetViewKey()
     local open = ns.State.Get().openList
     -- A list re-opened at another row after a library change keeps its key, so the
     -- pane keeps its scroll position.
@@ -1116,8 +1162,6 @@ local function ShowPickChips(button, theme)
     return queueWidth + PICK_CHIP_GAP + playWidth
 end
 
--- `picking` is whether a song row offers the Listen Along pick buttons instead
--- of its length.
 -- Browser.BindTrackCover(button, data, coverSize): the picture square of a
 -- song row of a list that has pictures. `button.BrowserCoverSpec` remembers
 -- what the square holds (nil: another kind of row drew it last; false: empty;
@@ -1153,6 +1197,8 @@ function Browser.BindTrackCover(button, data, coverSize)
     button.BrowserCoverSpec = spec
 end
 
+-- `picking` is whether a song row offers the Listen Along pick buttons instead
+-- of its length.
 local function RenderRowFor(button, data, picking)
     EnsureRowTexts(button)
     local theme = ns.Themes.Current()

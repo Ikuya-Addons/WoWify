@@ -1985,3 +1985,17 @@ test("in split view song pictures go on when the index wants nothing", function(
     WowStub.SetTime(GetTime() + 0.5)
     assertEqual(NextOf(ns, L).kind, P.LIST_SONG_COVERS, "again")
 end)
+
+test("a list that stays open across a revision change keeps room for its pictures", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    SongAsk(ns, L, function(r) return SongList(3, r.item, r.offset, 0, Pics(20)) end)
+    assertEqual(ns.State.Get().openList.songArt, true, "marked")
+    ns.State.Set({ libraryRev = 4 })
+    AskIndex(ns, L, { "P1", "P2", "P3" }, 4)
+    Ask(ns, L, function(r) return TrackList(4, r.item, r.offset, 40, TrackRows(1, 40)) end)
+    local open = ns.State.Get().openList
+    assertEqual(open.stale, false, "resolved")
+    assertEqual(open.rows[1].art, nil, "the old pictures are gone")
+    assertEqual(open.songArt, true, "the room stays, so rows do not shift twice")
+end)

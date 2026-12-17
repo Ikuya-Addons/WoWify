@@ -720,9 +720,10 @@ function Library.Apply(list)
             -- only when the list is the same length as before.
             -- The pictures of the old rows are gone with the old revision, and
             -- nothing is remembered for the new one yet: the fresh rows have none.
+            -- The room kept for pictures stays, so the rows shift once per open list.
             PatchOpen({ rows = rows, total = list.total, status = "ok", stale = false,
                 viewKey = list.total == open.total and open.viewKey or false,
-                songArt = false })
+                songArt = open.songArt })
             fresh = nil
         end
     else

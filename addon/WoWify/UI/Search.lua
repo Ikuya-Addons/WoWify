@@ -477,14 +477,20 @@ local function GetData()
     local view = CurrentView()
     if view.mode == "none" or view.mode == "idle" then return EMPTY_ROWS end
     local c = cache
-    if c.rows == nil or c.mode ~= view.mode or c.source ~= view.rows or c.loading ~= view.loading
-        or c.failed ~= view.failed or c.depth ~= view.depth or c.songArt ~= view.songArt then
-        c.mode, c.source, c.loading, c.failed, c.depth = view.mode, view.rows, view.loading, view.failed, view.depth
-        c.songArt = view.songArt
-        c.rows = Search.BuildRows(view)
-    end
-    return c.rows
+    local same = c.mode == view.mode and c.loading == view.loading and c.failed == view.failed
+        and c.depth == view.depth
+    -- The list shown, as a number (no string is built on a state change).
+    local s = ns.State.Get().search
+    local open = s and s.open
+    local key = s and ((s.rev or 0) * 65536 + (open and (tonumber(open.item) or 0) + 1 or 0)) or 0
+    local rows, changed = ns.Panes.List.UpdateDisplay(c, view, same, key, Search.BuildRows)
+    c.mode, c.loading, c.failed, c.depth = view.mode, view.loading, view.failed, view.depth
+    return rows, changed
 end
+
+-- Search.DisplayRows() -> rows, changed: what the pane is given (see
+-- ns.Panes.List.UpdateDisplay).
+Search.DisplayRows = GetData
 
 local function GetViewKey()
     local s = ns.State.Get().search

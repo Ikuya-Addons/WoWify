@@ -527,3 +527,261 @@ test("the Playlists window reports the last visible row under its own name", fun
     Browser.ReportLastVisible(10, {}, 100)
     assertEqual(#calls, 0, "nothing before a library exists")
 end)
+
+-- ============================================================================
+-- Row drawing through RenderRow, display rows and the holder
+-- ============================================================================
+
+local function FakeTexture()
+    local t = { sets = 0, shown = false, hides = 0 }
+    function t:SetTexture(path) self.path, self.sets = path, self.sets + 1 end
+    function t:SetTexCoord(l, r, tp, b) self.coord = table.concat({ l, r, tp, b }, " ") end
+    function t:SetVertexColor() end
+    function t:SetSize() end
+    function t:ClearAllPoints() end
+    function t:SetPoint() end
+    function t:Show() self.shown = true end
+    function t:Hide() self.shown = false end
+    return t
+end
+
+local function FakeRowButton(ns)
+    local frame = CreateFrame("Frame")
+    local button = { texture = FakeTexture() }
+    function button:CreateFontString() return frame:CreateFontString() end
+    function button:CreateTexture() return self.texture end
+    function button:GetWidth() return 300 end
+    function button:SetPoint() end
+    function button:ClearAllPoints() end
+    return button
+end
+
+local function RowRig()
+    local Browser, ns = FreshBrowser()
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Themes.lua"))("WoWify", ns)
+    ns.Widgets = { NaturalTextWidth = function() return 20 end }
+    local button = FakeRowButton(ns)
+    return Browser, ns, button
+end
+
+local function IndexRow(P, art)
+    return { type = "index", item = 0, kind = P.ROW_PLAYLIST, name = "L", sub = "", count = 3, art = art }
+end
+
+local function SongRow(file, cell)
+    return { type = "track", track = 0, title = "T", artist = "A", duration = 60, art = file, cell = cell,
+        room = true }
+end
+
+test("RenderRow draws a song picture, an index cover, the same picture again, none, and another picture", function()
+    local Browser, ns, button = RowRig()
+    local P = ns.Link.Protocol
+    local cover = button.texture
+    local pathOf = ns.Player.ArtFilePath
+
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(cover.path, pathOf(9), "song picture P")
+    assertEqual(cover.coord, "0.25 0.5 0.25 0.5", "its cell")
+    assertEqual(cover.shown, true, "shown")
+    assertEqual(cover.sets, 1)
+
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(cover.sets, 1, "the same picture is not set again")
+
+    Browser.RenderRow(button, IndexRow(P, 7))
+    assertEqual(cover.path, pathOf(7), "an index row shows its own cover")
+    assertEqual(cover.coord, "0 0.25 0 0.25", "its cell of the sheet")
+    assertEqual(cover.shown, true)
+
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(cover.path, pathOf(9), "the song picture is set again after another row used the square")
+    assertEqual(cover.coord, "0.25 0.5 0.25 0.5", "with its own cell")
+    assertEqual(cover.shown, true)
+
+    Browser.RenderRow(button, SongRow(nil, nil))
+    assertEqual(cover.shown, false, "a song still waiting leaves its square empty")
+    assertEqual(cover.path, nil, "and the old picture is let go")
+
+    Browser.RenderRow(button, SongRow(11, 15))
+    assertEqual(cover.path, pathOf(11), "picture Q")
+    assertEqual(cover.coord, "0.75 1 0.75 1", "its cell")
+    assertEqual(cover.shown, true)
+    local sets = cover.sets
+    Browser.RenderRow(button, SongRow(11, 15))
+    assertEqual(cover.sets, sets, "nothing set for an unchanged cover")
+end)
+
+test("RenderRow keeps a song row without room plain, and hides an index cover under it", function()
+    local Browser, ns, button = RowRig()
+    local P = ns.Link.Protocol
+    Browser.RenderRow(button, IndexRow(P, 7))
+    assertEqual(button.texture.shown, true)
+    local plain = SongRow(9, 5)
+    plain.room = false
+    Browser.RenderRow(button, plain)
+    assertEqual(button.texture.shown, false, "no picture for a list without pictures")
+    Browser.RenderRow(button, SongRow(nil, nil))
+    assertEqual(button.texture.shown, false, "empty square")
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(button.texture.shown, true)
+end)
+
+local function DisplayRig()
+    local Browser, ns = FreshBrowser()
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))("WoWify", ns)
+    local rig = { view = nil, Browser = Browser, ns = ns }
+    ns.State = { Get = function() return { libraryRev = 3 } end }
+    ns.Link.Library = { View = function() return rig.view end }
+    return rig
+end
+
+local function SongSource(count)
+    local rows = {}
+    for i = 1, count do rows[i] = { title = "T" .. i, artist = "A", duration = 60 } end
+    return rows
+end
+
+local function Folded(rows, from, to, file)
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = from, to do
+        local copy = {}
+        for k, v in pairs(rows[i]) do copy[k] = v end
+        copy.art, copy.cell = file, i % 16
+        out[i] = copy
+    end
+    return out
+end
+
+local function DetailView(rows, songArt)
+    return { mode = "detail", rows = rows, total = #rows, loading = false, failed = false, songArt = songArt }
+end
+
+test("the Playlists window's rows gain room when the list gets its first picture, whatever the rows table", function()
+    local rig = DisplayRig()
+    local rows = SongSource(10)
+    rig.view = DetailView(rows, false)
+    local before = rig.Browser.DisplayRows()
+    assertEqual(before[1].room, false)
+    rig.view = DetailView(rows, true)
+    local after = rig.Browser.DisplayRows()
+    assertEqual(after[1].room, true, "rebuilt with room")
+    assertEqual(rawequal(before, after), false, "a new table, so the pane repaints")
+end)
+
+test("a fold of pictures into a long list changes its display rows in place and names the changed ones", function()
+    local rig = DisplayRig()
+    local rows = SongSource(5000)
+    rows = Folded(rows, 1, 10, 2)
+    rig.view = DetailView(rows, true)
+    local first = rig.Browser.DisplayRows()
+    local row100, row101 = first[100], first[101]
+    rig.view = DetailView(Folded(rows, 100, 129, 3), true)
+    local second, changed = rig.Browser.DisplayRows()
+    assertEqual(rawequal(first, second), true, "the same display table, so the provider stays")
+    assertEqual(rawequal(second[100], row100), true, "no display row is created")
+    assertEqual(second[100].art, 3)
+    assertEqual(second[100].cell, 100 % 16)
+    assertEqual(second[99].art, nil, "an untouched row")
+    assertEqual(second[1].art, 2, "an earlier picture stays")
+    local n = 0
+    for index in pairs(changed) do
+        n = n + 1
+        assertEqual(index >= 100 and index <= 129, true, "only the folded rows")
+    end
+    assertEqual(n, 30)
+    assertEqual(rawequal(second[101], row101), true)
+    local _, again = rig.Browser.DisplayRows()
+    assertEqual(again, nil, "asked again with nothing new: nothing changed")
+end)
+
+test("a list of the same length with other songs is rebuilt, not patched", function()
+    local rig = DisplayRig()
+    rig.view = DetailView(SongSource(20), true)
+    local first = rig.Browser.DisplayRows()
+    local other = SongSource(20)
+    other[5] = { title = "Another", artist = "A", duration = 60 }
+    rig.view = DetailView(other, true)
+    local second, changed = rig.Browser.DisplayRows()
+    assertEqual(rawequal(first, second), false, "rebuilt")
+    assertEqual(changed, nil)
+    assertEqual(second[5].title, "Another")
+end)
+
+test("CoverSpec builds no path string for a picture it holds", function()
+    local Browser, ns = FreshBrowser()
+    local real, calls = ns.Player.ArtFilePath, 0
+    ns.Player.ArtFilePath = function(file) calls = calls + 1 return real(file) end
+    Browser.CoverSpec(21, 3)
+    assertEqual(calls, 1, "once for a new picture")
+    Browser.CoverSpec(21, 3)
+    Browser.CoverSpec(21, 3)
+    assertEqual(calls, 1, "never again")
+    assertEqual(Browser.CoverSpec(0, 0), nil)
+    assertEqual(Browser.CoverSpec(300, 0), nil)
+    assertEqual(Browser.CoverSpec(2.5, 0), nil)
+end)
+
+local function StateRig()
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Player.lua"))("WoWify", ns)
+    assert(loadfile(base .. "UI/Browser.lua"))("WoWify", ns)
+    return ns
+end
+
+test("a fold into a long list asks for one path per new file and scans only what changed", function()
+    local ns = StateRig()
+    local real, calls = ns.Player.ArtFilePath, 0
+    ns.Player.ArtFilePath = function(file) calls = calls + 1 return real(file) end
+    local rows = SongSource(5000)
+    for i = 1, 5000 do rows[i].art, rows[i].cell = 3 + i % 3, i % 16 end
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 5000, songArt = true } })
+    assertEqual(calls, 3, "one per file of the first scan")
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 5000, songArt = true } })
+    assertEqual(calls, 3, "the same rows again cost nothing")
+    local folded = Folded(rows, 100, 129, 9)
+    ns.State.Set({ openList = { item = 0, rows = folded, total = 5000, songArt = true } })
+    assertEqual(calls, 4, "one more for the one new file")
+    assertEqual(ns.Browser.ArtFilesUsed(), 9)
+    local again = Folded(folded, 200, 229, 9)
+    ns.State.Set({ openList = { item = 0, rows = again, total = 5000, songArt = true } })
+    assertEqual(calls, 4, "a file already held costs nothing")
+end)
+
+test("song files are held only for a list with pictures and let go when both lists close", function()
+    local ns = StateRig()
+    local B = ns.Browser
+    local rows = { { art = 3, cell = 0 }, { art = 7, cell = 1 }, { art = 0, cell = 0 }, {} }
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 4, songArt = false } })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "", "a plain list holds nothing")
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 4, songArt = true } })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "3,7", "files named by the open list")
+    ns.State.Set({ search = { rev = 1, rows = {}, open = { item = 0, rows = { { art = 12, cell = 0 } },
+        songArt = true } } })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "3,7,12", "and by the search's open list")
+    ns.State.Set({ openList = ns.State.CLEAR })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "3,7,12", "one list still open")
+    ns.State.Set({ search = { rev = 1, rows = {} } })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "", "both closed: released")
+    ns.State.Set({ openList = { item = 0, rows = rows, total = 4, songArt = true } })
+    assertEqual(table.concat(B.SongArtFiles(), ","), "3,7", "held again when a list opens again")
+end)
+
+test("RenderRow shows a song's picture again after a heading or a status row used the button", function()
+    local Browser, ns, button = RowRig()
+    local cover = button.texture
+    Browser.RenderRow(button, SongRow(9, 5))
+    Browser.RenderRow(button, { type = "header", text = "Songs" })
+    assertEqual(cover.shown, false, "a heading has no picture")
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(cover.shown, true, "the song picture comes back")
+    assertEqual(cover.path, ns.Player.ArtFilePath(9))
+    assertEqual(cover.coord, "0.25 0.5 0.25 0.5")
+    Browser.RenderRow(button, { type = "loading" })
+    Browser.RenderRow(button, SongRow(9, 5))
+    assertEqual(cover.shown, true)
+end)

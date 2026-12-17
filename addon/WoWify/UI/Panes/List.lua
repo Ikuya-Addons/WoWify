@@ -142,7 +142,34 @@ end
 -- Pure: how many library rows (index or track rows, not headers or status
 -- rows) lie at or before display position `index`. The library counts its
 -- rows without the headers, so the pane converts before reporting.
+--
+-- A display table made only of song rows (an opened list) is counted once and
+-- remembered, so the count for any index afterwards reads no row at all.
+local songCounts = setmetatable({}, { __mode = "k" })
+
+local function SongCount(display)
+    local length = #display
+    local known = songCounts[display]
+    if known and known.length == length then return known.count end
+    local count = 0
+    for i = 1, length do
+        local t = display[i].type
+        if t == "track" then
+            count = count + 1
+        elseif t == "index" or t == "header" then
+            count = nil -- another kind of list: counted row by row
+            break
+        end
+    end
+    songCounts[display] = { length = length, count = count or false }
+    return count
+end
+
 function List.LoadedRowsUpTo(display, index)
+    local songs = SongCount(display)
+    if songs then
+        return math.max(0, math.min(index or 0, songs))
+    end
     local n = 0
     for i = 1, math.min(index or 0, #display) do
         local t = display[i].type
@@ -151,6 +178,93 @@ function List.LoadedRowsUpTo(display, index)
         end
     end
     return n
+end
+
+-- ns.Panes.List.SyncSongRows(display, oldSource, newSource, set, list) -> n | nil
+--
+-- Pure: brings the picture (`art`, `cell`) of the song display rows up to date
+-- with `newSource`, a copy of `oldSource` (same length) in which only some
+-- rows were replaced. Every replaced row that differs in its picture is
+-- updated in place and noted in `set` (display index -> true) and `list` (the
+-- same indexes in order), both emptied first; the number of those rows is
+-- returned. nil, with the display rows no longer to be trusted, when a replaced
+-- row is another song: the caller then builds the rows again.
+function List.SyncSongRows(display, oldSource, newSource, set, list)
+    for k = 1, #list do
+        set[list[k]] = nil
+        list[k] = nil
+    end
+    for i = 1, #newSource do
+        local row = newSource[i]
+        if row ~= oldSource[i] then
+            local shown = display[i]
+            if type(shown) ~= "table" or shown.type ~= "track" or shown.title ~= row.title
+                or shown.artist ~= row.artist or shown.duration ~= row.duration then
+                return nil
+            end
+            if shown.art ~= row.art or shown.cell ~= row.cell then
+                shown.art, shown.cell = row.art, row.cell
+                list[#list + 1] = i
+                set[i] = true
+            end
+        end
+    end
+    return #list
+end
+
+-- ns.Panes.List.UpdateDisplay(cache, view, same, key, build) -> rows, changed
+--
+-- The display rows of a library or search view, kept in `cache` (its rows, its
+-- source rows, its songArt, its key). `same` says that everything else the rows
+-- are made from (mode, status rows, totals) is as it was when they were built,
+-- `key` names the list shown and `build(view)` makes the rows. They are built
+-- again when the view differs in anything but the pictures of its songs; when
+-- a list of the same length only gained pictures, the rows (the very same
+-- table) are updated in place and `changed` is the set of display indexes that
+-- moved (nil when none did), so nothing is built and the pane keeps its data.
+function List.UpdateDisplay(cache, view, same, key, build)
+    local songArt = view.songArt == true
+    local source = cache.source
+    if cache.rows ~= nil and same and view.mode == "detail" and cache.key == key
+        and cache.songArt == songArt and source ~= view.rows
+        and type(source) == "table" and type(view.rows) == "table" and #source == #view.rows then
+        cache.changedSet = cache.changedSet or {}
+        cache.changedList = cache.changedList or {}
+        local count = List.SyncSongRows(cache.rows, source, view.rows, cache.changedSet, cache.changedList)
+        if count then
+            cache.source = view.rows
+            return cache.rows, count > 0 and cache.changedSet or nil
+        end
+    end
+    if cache.rows == nil or not same or source ~= view.rows or cache.songArt ~= songArt then
+        cache.rows = build(view)
+        cache.source = view.rows
+        cache.songArt = songArt
+    end
+    cache.key = key
+    return cache.rows, nil
+end
+
+-- ns.Panes.List.RebindChanged(scrollBox, changed, render) -> bool
+--
+-- Draws again the rows on screen whose display index is in `changed`, each
+-- through `render(button, data, index)`; the rows off screen are drawn when
+-- they scroll in. Returns false when the scroll box cannot walk its rows (the
+-- caller then rebuilds the list).
+function List.RebindChanged(scrollBox, changed, render)
+    -- UNVERIFIED: ScrollBoxListMixin:ForEachFrame(func) walks the frames on
+    -- screen and a frame's GetElementData() returns what the provider holds
+    -- (here { data, index }); guarded, and the pane rebuilds when it is absent.
+    if type(scrollBox) ~= "table" or type(scrollBox.ForEachFrame) ~= "function" then
+        return false
+    end
+    scrollBox:ForEachFrame(function(button)
+        local element = button:GetElementData()
+        if element and changed[element.index] then
+            render(button, element.data, element.index)
+        end
+    end)
+    return true
 end
 
 -- ns.Panes.List.ShouldRebuild(lastData, newData, force) -> bool
@@ -593,6 +707,12 @@ function List.Create(parent, opts)
     -- closure needs it.
     local shownEmptyText = emptyText
 
+    -- A row drawn again where it stands (not a new bind: the button keeps its
+    -- owner, hover and scripts).
+    local function RebindRow(button, rowData, index)
+        if renderRow then renderRow(button, rowData, index, false) end
+    end
+
     function frame:Refresh(force)
         -- Before the rebuild check: the message can change while the (empty)
         -- data table stays the very same one.
@@ -621,8 +741,16 @@ function List.Create(parent, opts)
                 header.update(frame.Header)
             end
         end
-        local data = getData() or {}
-        if not List.ShouldRebuild(lastData, data, force) then
+        -- A second result names the display rows that were changed in place (a
+        -- fold of pictures): the data is the same table, and only the rows on
+        -- screen among them are drawn again.
+        local data, changed = getData()
+        data = data or {}
+        local rebuild = List.ShouldRebuild(lastData, data, force)
+        if not rebuild and changed then
+            rebuild = not List.RebindChanged(frame.ScrollBox, changed, RebindRow)
+        end
+        if not rebuild then
             return
         end
         lastData = data

@@ -309,3 +309,34 @@ test("the Search window reports the last visible row and how many rows show, und
     assertEqual(calls[1][2], math.ceil(100 / ns.Browser.Metrics().rowHeight))
     assertEqual(calls[2][2], "search")
 end)
+
+test("the Search window's rows are patched in place by a fold and rebuilt when the room flips", function()
+    local S, ns = Fresh()
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))("WoWify", ns)
+    local view
+    ns.State = { Get = function() return { search = { rev = 1, open = { item = 0 } } } end }
+    ns.Link.Search = { View = function() return view end }
+    local function detail(rows, songArt)
+        return { mode = "detail", rows = rows, total = #rows, loading = false, failed = false, depth = 0,
+            songArt = songArt }
+    end
+    local rows = {}
+    for i = 1, 40 do rows[i] = { title = "T" .. i, artist = "A", duration = 60 } end
+    view = detail(rows, false)
+    local before = S.DisplayRows()
+    assertEqual(before[1].room, false)
+    view = detail(rows, true)
+    local flipped = S.DisplayRows()
+    assertEqual(flipped[1].room, true)
+    assertEqual(rawequal(before, flipped), false)
+    local folded = {}
+    for i = 1, 40 do folded[i] = rows[i] end
+    folded[7] = { title = "T7", artist = "A", duration = 60, art = 5, cell = 2 }
+    view = detail(folded, true)
+    local patched, changed = S.DisplayRows()
+    assertEqual(rawequal(patched, flipped), true, "the same display table")
+    assertEqual(patched[7].art, 5)
+    assertEqual(patched[7].cell, 2)
+    assertEqual(changed[7], true)
+    assertEqual(changed[8], nil)
+end)
