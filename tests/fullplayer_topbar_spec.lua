@@ -32,6 +32,7 @@ local function NewFrame(kind, parent)
         self.shown = false
         if self.scripts.OnHide then self.scripts.OnHide(self) end
     end
+    function f:GetParent() return self.parent end
     function f:IsShown() return self.shown end
     function f:IsVisible() return self.shown end
     function f:GetWidth() return self.width or 1180 end
@@ -102,6 +103,10 @@ local function Rig(opts)
     assert(loadfile(base .. "State.lua"))("WoWify", main)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", main)
     assert(loadfile(base .. "Link/Search.lua"))("WoWify", main)
+    assert(loadfile(base .. "Link/Recents.lua"))("WoWify", main)
+    assert(loadfile(base .. "Link/Suggest.lua"))("WoWify", main)
+    main.db = rig.db
+    rig.dropdowns = {}
     local ns = {
         L = setmetatable({}, { __index = function(_, k) return k end }),
         Layout = { DEFAULT_WIDTH = 1180 },
@@ -131,6 +136,22 @@ local function Rig(opts)
             State = { Get = function() return rig.state end },
             GetDB = function() return rig.db end,
             Link = main.Link,
+            -- A dropdown that records what the bar forwards to it.
+            Suggest = { Create = function(parent, o)
+                local dd = { parent = parent, opts = o, log = {},
+                    handleEnter = opts.ddEnter, consumeEscape = opts.ddEscape }
+                local function Log(what) dd.log[#dd.log + 1] = what end
+                function dd:OnTextChanged(userInput) Log("text:" .. tostring(userInput)) end
+                function dd:OnFocusGained() Log("focus") end
+                function dd:OnFocusLost() Log("blur") end
+                function dd:OnKey(key) Log("key:" .. tostring(key)); return false end
+                function dd:OnEscape() Log("escape"); return self.consumeEscape == true end
+                function dd:OnEnter() Log("enter"); return self.handleEnter == true end
+                function dd:Close() Log("close") end
+                function dd:Refresh() Log("refresh") end
+                rig.dropdowns[#rig.dropdowns + 1] = dd
+                return dd
+            end },
         },
         Window = {
             OnBuild = function(fn) rig.builders[#rig.builders + 1] = fn end,
@@ -143,8 +164,10 @@ local function Rig(opts)
             Close = function() rig.calls[#rig.calls + 1] = "close" end,
         },
     }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify_FullPlayer/UI/Suggestions.lua"))("WoWify_FullPlayer", ns)
     assert(loadfile(PATH))("WoWify_FullPlayer", ns)
     rig.ns = ns
+    rig.main = main
     rig.top = NewFrame("Frame")
     -- Builds into `top` (the shell may call the builder again on a new region).
     function rig.build(top)
@@ -576,4 +599,215 @@ test("the search box at 820 wide is within bounds and clears the buttons", funct
     local W = Pure().SearchWidth
     assertEqual(W(820), 420, "820")
     assertEqual(W(400) < 420, true, "shrinks when narrow")
+end)
+
+local function Log(dd) return table.concat(dd.log, ",") end
+
+test("the dropdown is made once per build, under the bar's parent and anchored on the search background", function()
+    With(nil, function(rig)
+        local window = NewFrame("Frame")
+        local top = NewFrame("Frame", window)
+        rig.build(top)
+        assertEqual(#rig.dropdowns, 1, "one dropdown")
+        local dd = rig.dropdowns[1]
+        assertEqual(dd.parent, window, "parent is the bar's parent")
+        assertEqual(dd.opts.anchor, rig.box.parent, "anchored on the search background")
+        assertEqual(dd.opts.box, rig.box, "the box")
+        rig.paint(); rig.painters.theme[1]({}); rig.painters.layout[1]()
+        assertEqual(#rig.dropdowns, 1, "painting makes no more")
+        rig.build(NewFrame("Frame", window))
+        assertEqual(#rig.dropdowns, 2, "a new build makes a new one")
+    end)
+end)
+
+test("Enter that the dropdown handles opens nothing and records nothing", function()
+    With({ ddEnter = true }, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box.scripts.OnEnterPressed(rig.box)
+        assertEqual(#rig.gos, 0, "no search")
+        assertEqual(rig.db.recentSearches, nil, "nothing recorded")
+        assertEqual(rig.timers[1].cancelled, false, "the typing timer is left alone")
+    end)
+end)
+
+test("Enter that the dropdown leaves searches once and records the text", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("a||b")
+        rig.box.scripts.OnEnterPressed(rig.box)
+        assertEqual(#rig.gos, 1, "one search")
+        assertEqual(rig.timers[1].cancelled, true, "typing timer cancelled")
+        assertEqual(rig.db.recentSearches[1], "a|b", "recorded as typed")
+    end)
+end)
+
+test("Enter without a connection that can search records nothing", function()
+    With({ canSearch = false }, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box.scripts.OnEnterPressed(rig.box)
+        assertEqual(rig.db.recentSearches, nil, "nothing recorded")
+    end)
+end)
+
+test("a search the typing timer runs is not recorded", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.timers[1].fn()
+        assertEqual(#rig.gos, 1, "searched")
+        assertEqual(rig.db.recentSearches, nil, "not recorded")
+    end)
+end)
+
+test("Escape the dropdown consumed keeps the focus", function()
+    With({ ddEscape = true }, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box.scripts.OnEscapePressed(rig.box)
+        assertEqual(rig.box.focus, true, "focus kept")
+    end)
+end)
+
+test("Escape the dropdown did not consume clears the focus", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        rig.box.scripts.OnEscapePressed(rig.box)
+        assertEqual(rig.box.focus, false, "focus cleared")
+    end)
+end)
+
+test("typing, text set by code and focus changes are forwarded to the dropdown", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        local dd = rig.dropdowns[1]
+        dd.log = {}
+        rig.box:SetFocus()
+        rig.box:Type("ab")
+        rig.box:SetText("abc")
+        rig.box:ClearFocus()
+        assertEqual(Log(dd), "focus,text:true,text:false,blur", "forwarded in order")
+    end)
+end)
+
+test("the arrow scripts and the key script forward their key", function()
+    With(nil, function(rig)
+        rig.build()
+        local dd = rig.dropdowns[1]
+        rig.box.scripts.OnKeyDown(rig.box, "DOWN")
+        rig.box.scripts.OnArrowPressed(rig.box, "UP")
+        assertEqual(Log(dd), "key:DOWN,key:UP", "forwarded")
+    end)
+end)
+
+test("hiding the box, the clear button and the navigation buttons close the dropdown", function()
+    With({ back = true }, function(rig)
+        rig.build(); rig.paint()
+        local dd = rig.dropdowns[1]
+        rig.box:Type("abc")
+        dd.log = {}
+        rig.buttons[1]:Click()
+        assertEqual(Log(dd), "close", "back")
+        dd.log = {}
+        rig.buttons[4]:Click()
+        assertEqual(Log(dd):find("close", 1, true) ~= nil, true, "clear")
+        dd.log = {}
+        rig.box:Hide()
+        assertEqual(Log(dd):find("close", 1, true) ~= nil, true, "hide")
+    end)
+end)
+
+test("the dropdown is enabled only while the search box is shown and a search is possible", function()
+    With(nil, function(rig)
+        rig.build()
+        local o = rig.dropdowns[1].opts
+        assertEqual(o.isEnabled(), false, "before the first paint")
+        rig.paint()
+        assertEqual(o.isEnabled(), true, "shown")
+        rig.state.canSearch = false
+        assertEqual(o.isEnabled(), false, "no search possible")
+    end)
+end)
+
+test("the box going away for lack of a connection closes the dropdown", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        local dd = rig.dropdowns[1]
+        dd.log = {}
+        rig.state.canSearch = false
+        rig.paint()
+        assertEqual(Log(dd):find("close", 1, true) ~= nil, true, "closed")
+    end)
+end)
+
+test("text the painter puts in the box closes the dropdown", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "search", query = "queen" } end
+        rig.build(); rig.paint()
+        assertEqual(Log(rig.dropdowns[1]):find("close", 1, true) ~= nil, true, "closed")
+    end)
+end)
+
+test("the dropdown's lines are the recent searches for an empty box", function()
+    With(nil, function(rig)
+        rig.db.recentSearches = { "queen", "abba" }
+        rig.build(); rig.paint()
+        local lines = rig.dropdowns[1].opts.getLines("", false)
+        assertEqual(lines[1].text, "queen", "newest first")
+        assertEqual(lines[#lines].type, "clear", "clear line last")
+    end)
+end)
+
+test("the dropdown wants Spotify lines for new typed text but not for the text already shown", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "search", query = "abba" } end
+        rig.build(); rig.paint()
+        local o = rig.dropdowns[1].opts
+        assertEqual(o.wantsSpotify("abbas"), true, "new text")
+        assertEqual(o.wantsSpotify("abba"), false, "already shown")
+        assertEqual(o.wantsSpotify("a"), false, "too short")
+        rig.db.searchAsYouType = false
+        assertEqual(o.wantsSpotify("abbas"), false, "setting off")
+    end)
+end)
+
+test("removing one recent line and clearing them edit the saved list", function()
+    With(nil, function(rig)
+        rig.db.recentSearches = { "queen", "abba", "bowie" }
+        rig.build(); rig.paint()
+        local o = rig.dropdowns[1].opts
+        o.onRemove({ type = "recent", text = "abba" })
+        assertEqual(#rig.db.recentSearches, 2, "one removed")
+        o.onClear()
+        assertEqual(rig.db.recentSearches, nil, "cleared")
+    end)
+end)
+
+test("picking a recent line shows its text, drops a pending typed search and searches it", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("ab")
+        rig.dropdowns[1].opts.onPick({ type = "recent", text = "bowie" })
+        assertEqual(rig.timers[1].cancelled, true, "typing timer cancelled")
+        assertEqual(rig.box.text, "bowie", "text shown")
+        assertEqual(#rig.gos, 1, "one search")
+        assertEqual(rig.gos[1].address.query, "bowie", "query")
+        assertEqual(rig.db.recentSearches[1], "bowie", "recorded")
+        assertEqual(rig.box.focus, false, "focus released")
+    end)
+end)
+
+test("picking a library line opens its list and drops a pending typed search", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("road")
+        rig.dropdowns[1].opts.onPick({ type = "library", item = 2, kind = 1, name = "Road Trip" })
+        assertEqual(rig.timers[1].cancelled, true, "typing timer cancelled")
+        assertEqual(#rig.gos, 1, "one navigation")
+        assertEqual(rig.gos[1].address.kind, "list", "list")
+        assertEqual(rig.gos[1].address.item, 2, "item")
+        assertEqual(rig.db.recentSearches, nil, "no recent recorded")
+    end)
 end)

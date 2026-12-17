@@ -69,6 +69,7 @@ end
 local bar
 local back, forward, home, close
 local searchBg, searchIcon, box, hint, clear
+local dropdown -- the suggestion list under the box (the main addon's widget)
 local timer, timerToken
 local shown = {} -- the model last painted
 local scratch = {} -- reused for each new model
@@ -107,7 +108,16 @@ local function UpdateClear()
 end
 
 local function Open(text, opts)
-    ns.Window.Go({ kind = "search", query = text }, opts)
+    return ns.Window.Go({ kind = "search", query = text }, opts)
+end
+
+-- What the page on show searched for, nil when it is not a search.
+local function ShownQuery()
+    return shown.query ~= "" and shown.query or nil
+end
+
+local function CloseDropdown()
+    if dropdown then dropdown:Close() end
 end
 
 -- The pause after typing is over: search for what is in the box now. A timer that was
@@ -121,32 +131,55 @@ end
 
 local function OnTextChanged(_, userInput)
     UpdateClear()
-    if not userInput then return end
-    local current = shown.query ~= "" and shown.query or nil
-    local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), current)
-    CancelTimer()
-    -- "clear" needs nothing more than the cancel above: the main addon empties its
-    -- results here, but this window has no empty-search page (the page logic refuses an
-    -- empty query), so the page stays as it is.
-    if action == "submit" then
-        local token = {}
-        timerToken = token
-        timer = C_Timer.NewTimer(Api().Link.Search.AUTO_DELAY_SECONDS, function() TimerFired(token) end)
+    if userInput then
+        local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), ShownQuery())
+        CancelTimer()
+        -- "clear" needs nothing more than the cancel above: the main addon empties its
+        -- results here, but this window has no empty-search page (the page logic refuses an
+        -- empty query), so the page stays as it is.
+        if action == "submit" then
+            local token = {}
+            timerToken = token
+            timer = C_Timer.NewTimer(Api().Link.Search.AUTO_DELAY_SECONDS, function() TimerFired(token) end)
+        end
     end
+    if dropdown then dropdown:OnTextChanged(userInput) end
 end
 
 local function OnEnterPressed(self)
+    if dropdown and dropdown:OnEnter() then return end
     CancelTimer()
-    Open(BoxText(), { typed = false })
+    local text = BoxText()
+    local ok = Open(text, { typed = false })
+    local Link = Api().Link
+    if Link.Recents.ShouldRecord(Api().State.Get().canSearch, ok, false) then Link.Recents.Record(text) end
     self:ClearFocus()
 end
 
 local function OnEscapePressed(self)
+    -- The first Escape only closes an open list and keeps the focus.
+    if dropdown and dropdown:OnEscape() then return end
     self:ClearFocus()
+end
+
+local function OnEditFocusGained()
+    UpdateClear()
+    if dropdown then dropdown:OnFocusGained() end
+end
+
+local function OnEditFocusLost()
+    UpdateClear()
+    if dropdown then dropdown:OnFocusLost() end
+end
+
+-- Up and Down move the list's highlight; the other keys stay with the box.
+local function OnKey(_, key)
+    if dropdown then dropdown:OnKey(key) end
 end
 
 local function OnBoxHide(self)
     CancelTimer()
+    CloseDropdown()
     self:ClearFocus()
 end
 
@@ -154,8 +187,43 @@ end
 local function Navigating(fn)
     return function()
         CancelTimer()
+        CloseDropdown()
         fn()
     end
+end
+
+-- A line of the list was picked (by the mouse or by Enter): what it says happens, and
+-- a search still waiting for its pause does not take the player somewhere else after.
+local function OnPick(line)
+    CancelTimer()
+    local plan = ns.Suggestions.Plan(line, Api().State.Get().search, Api().Link.Protocol)
+    if not plan then return end
+    if plan.run == "search" then
+        box:SetText(Escape(plan.text)) -- the box shows what was searched
+    end
+    CloseDropdown()
+    ns.Suggestions.Run(plan, Api())
+    box:ClearFocus()
+end
+
+local function MakeDropdown()
+    local api = Api()
+    return api.Suggest.Create(bar:GetParent() or bar, {
+        box = box,
+        anchor = searchBg,
+        isEnabled = function()
+            return shown.searchShown == true and api.State.Get().canSearch == true
+        end,
+        getLines = function(typed, gaveUp)
+            return ns.Suggestions.Lines(api, typed, gaveUp, ShownQuery())
+        end,
+        wantsSpotify = function(typed)
+            return ns.Suggestions.Wants(api, typed, ShownQuery())
+        end,
+        onPick = OnPick,
+        onRemove = function(line) api.Link.Recents.Remove(line.text) end,
+        onClear = function() api.Link.Recents.Clear() end,
+    })
 end
 
 local function Resize()
@@ -201,6 +269,7 @@ function TopBar.Build(regions)
     clear = IconButton(searchBg, "x", L.FULLPLAYER_SEARCH_CLEAR, function()
         CancelTimer()
         box:SetText("")
+        CloseDropdown() -- the focus below opens it again with the recent searches
         box:SetFocus() -- the player keeps typing
         UpdateClear()
     end, CLEAR)
@@ -226,9 +295,14 @@ function TopBar.Build(regions)
     box:SetScript("OnTextChanged", OnTextChanged)
     box:SetScript("OnEnterPressed", OnEnterPressed)
     box:SetScript("OnEscapePressed", OnEscapePressed)
-    box:SetScript("OnEditFocusGained", UpdateClear)
-    box:SetScript("OnEditFocusLost", UpdateClear)
+    box:SetScript("OnEditFocusGained", OnEditFocusGained)
+    box:SetScript("OnEditFocusLost", OnEditFocusLost)
+    -- UNVERIFIED: that OnKeyDown fires for Up and Down on a focused EditBox; OnArrowPressed
+    -- is the second route to the same handler (the list drops a double delivery).
+    box:SetScript("OnKeyDown", OnKey)
+    box:SetScript("OnArrowPressed", OnKey)
     box:SetScript("OnHide", OnBoxHide) -- also when the window or the bar hides
+    dropdown = MakeDropdown()
     searchBg:Hide()
     clear:Hide()
 
@@ -290,6 +364,7 @@ function TopBar.Paint(changed, snapshot)
         searchBg:SetShown(model.searchShown)
         if not model.searchShown then
             CancelTimer()
+            CloseDropdown()
             box:ClearFocus()
         end
     end
@@ -297,6 +372,7 @@ function TopBar.Paint(changed, snapshot)
     if model.searchShown and (queryChanged or hidden) and not box:HasFocus() then
         local text = Escape(model.query)
         if box:GetText() ~= text then box:SetText(text) end
+        CloseDropdown() -- text set by code is not a question to the list
     end
     if hidden or queryChanged then UpdateClear() end
 end
