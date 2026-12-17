@@ -150,7 +150,7 @@ once.
 
 The extension talks only to the companion on your own PC and sends nothing anywhere else. It
 reads what is playing, your queue, and the names of your playlists, albums and their songs, so
-the game can show them. None of it is saved or logged. To show playlist, album and song pictures it
+the game can show them. None of it is saved or logged, apart from the pictures (see Privacy). To show playlist, album and song pictures it
 downloads those pictures from Spotify's own image servers, as Spotify itself does. Other Spicetify
 extensions run inside the same Spotify app and could do whatever this one can.
 
@@ -314,8 +314,10 @@ on your own PC and are off unless you turn them on. Listen along sends the song 
 in it to the players you invited, through the game's own addon messages.
 
 The companion keeps a small settings file and a log on your own PC, under `%APPDATA%\WoWify`.
-If you use the Spicetify link, it also keeps a small folder (`covers`, never more than 8 MB)
-of playlist, album and song pictures so they show sooner next time.
+When it shows pictures from Spotify, in any of the three modes, it also keeps a folder there
+(`covers`, never more than 24 MB) of playlist, album and song pictures so they show sooner next
+time. The pictures used least recently are deleted when the folder is full, and a picture not
+used for 30 days is deleted too. You can delete the folder at any time.
 
 ## Third-party notices
 
