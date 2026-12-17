@@ -141,7 +141,18 @@ local function Rig(opts)
             Register = function(kind, page) rig.registered[kind] = page end,
             ReportViewRows = function(source, n) rig.viewRows[#rig.viewRows + 1] = n; rig.viewSource = source end,
         },
-        Window = { Go = function() end },
+        Window = {
+            Go = function() end,
+            -- A typing session still live is ended by the click (the window's own EndPreview).
+            EndPreview = function()
+                if rig.state and rig.state.suggest then
+                    rig.state.suggest = nil
+                    rig.ended = (rig.ended or 0) + 1
+                    return true
+                end
+                return false
+            end,
+        },
         api = {
             L = setmetatable({}, { __index = function(_, k) return k end }),
             State = { Get = function() return rig.state end },

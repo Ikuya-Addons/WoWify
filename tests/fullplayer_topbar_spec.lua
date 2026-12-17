@@ -96,11 +96,22 @@ local function Rig(opts)
     end })
     rig.db = {}
     if not opts.asYouTypeUnset then rig.db.searchAsYouType = opts.asYouType ~= false end
-    rig.state = { canSearch = opts.canSearch ~= false }
     -- The main addon's own search logic, not a copy of it.
     local main = { Link = {} }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", main)
+    main.State.Set({ canSearch = opts.canSearch ~= false })
+    rig.state = main.State.Get()
+    -- The commands the bar's own typing timer sends through the main addon's search.
+    rig.sent = {}
+    rig.played = {}
+    main.Link.Controls = { Search = function(op, item, text)
+        rig.sent[#rig.sent + 1] = { op = op, item = item, text = text }
+        return true, 0
+    end, SearchPlay = function(rev, item, track, action)
+        rig.played[#rig.played + 1] = { rev = rev, item = item, track = track, action = action }
+        return true
+    end }
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", main)
     assert(loadfile(base .. "Link/Search.lua"))("WoWify", main)
     assert(loadfile(base .. "Link/Recents.lua"))("WoWify", main)
@@ -133,7 +144,8 @@ local function Rig(opts)
             end,
         },
         api = {
-            State = { Get = function() return rig.state end },
+            State = main.State,
+            Browser = { PlayBlocked = function() return nil end },
             GetDB = function() return rig.db end,
             Link = main.Link,
             -- A dropdown that records what the bar forwards to it.
@@ -159,6 +171,12 @@ local function Rig(opts)
             OnTheme = function(fn) rig.painters.theme[#rig.painters.theme + 1] = fn end,
             OnLayout = function(fn) rig.painters.layout[#rig.painters.layout + 1] = fn end,
             Go = function(address, o) rig.gos[#rig.gos + 1] = { address = address, opts = o }; return true end,
+            -- The window's own: ends a typing session that led nowhere.
+            EndPreview = function()
+                rig.ended = (rig.ended or 0) + 1
+                if main.State.Get().suggest then return main.Link.Search.Restore() end
+                return false
+            end,
             Back = function() rig.calls[#rig.calls + 1] = "back" end,
             Forward = function() rig.calls[#rig.calls + 1] = "forward" end,
             Close = function() rig.calls[#rig.calls + 1] = "close" end,
@@ -328,10 +346,59 @@ test("a typed change with as-you-type on schedules one timer, a second cancels t
         assertEqual(rig.timers[1].cancelled, true, "first cancelled")
         assertEqual(rig.timers[2].cancelled, false, "second live")
         rig.timers[2].fn()
-        assertEqual(#rig.gos, 1, "searched once")
-        assertEqual(rig.gos[1].address.query, "abc", "text")
-        assertEqual(rig.gos[1].opts.typed, true, "typed")
-        assertEqual(rig.gos[1].opts.replace, true, "replace")
+        assertEqual(#rig.gos, 0, "the typing timer does not navigate")
+        assertEqual(#rig.sent, 1, "searched once")
+        assertEqual(rig.sent[1].text, "abc", "text")
+        assertEqual(rig.state.suggest.query, "abc", "held for the list")
+        assertEqual(rig.state.search, nil, "the page's set is untouched")
+    end)
+end)
+
+test("the typing timer sends a typed pipe collapsed and leaves the page where it is", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("a||b")
+        rig.timers[1].fn()
+        assertEqual(rig.sent[1].text, "a|b", "collapsed")
+        assertEqual(#rig.gos, 0, "no navigation")
+    end)
+end)
+
+test("losing focus drops the pending search and puts the page's set back", function()
+    With(nil, function(rig)
+        rig.state.search = { query = "abba", rev = 3, depth = 0, status = "ok", total = 1,
+            rows = { { kind = 5, name = "N", sub = "", count = 1 } } }
+        rig.build(); rig.paint()
+        rig.box:Type("queen")
+        rig.timers[1].fn()
+        rig.sent = {}
+        rig.box:ClearFocus()
+        assertEqual(rig.ended ~= nil, true, "the window was told")
+        assertEqual(rig.state.suggest, nil, "preview ended")
+        assertEqual(#rig.sent, 1, "the shown query is asked for again")
+        assertEqual(rig.sent[1].text, "abba", "the page's query")
+        rig.box:Type("queen")
+        rig.box:ClearFocus()
+        assertEqual(rig.timers[#rig.timers].cancelled, true, "a pending timer is dropped by the focus loss")
+    end)
+end)
+
+test("picking a Spotify line promotes the typed set before the plan acts", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        rig.box:Type("queen")
+        rig.timers[1].fn()
+        -- The companion answered the typed search: one artist.
+        rig.state.suggest = { query = "queen", rev = 5, depth = 0, status = "ok", total = 1,
+            rows = { { kind = 5, name = "Song", sub = "", count = 1 } } }
+        local dd = rig.dropdowns[1]
+        rig.sent = {}
+        dd.opts.onPick({ type = "spotify", kind = 5, item = 0, name = "Song", sub = "" })
+        assertEqual(rig.state.suggest, nil, "promoted")
+        assertEqual(rig.state.search.query, "queen", "the page's set is the list's")
+        assertEqual(#rig.played, 1, "the song plays")
+        assertEqual(rig.played[1].rev, 5, "from the set the line came from")
+        assertEqual(#rig.sent, 0, "no command for the promotion or the focus loss that follows")
     end)
 end)
 
@@ -532,12 +599,12 @@ test("the page the typing timer opened leaves the box and its focus alone", func
         rig.build(); rig.paint()
         rig.box:Type("abc")
         rig.timers[1].fn()
-        assertEqual(#rig.gos, 1, "searched")
+        assertEqual(#rig.sent, 1, "searched")
         rig.ns.nav.Current = function() return { kind = "search", query = "abc" } end
         rig.paint()
         assertEqual(rig.box.text, "abc", "text kept")
         assertEqual(rig.box.focus, true, "focus kept")
-        assertEqual(#rig.gos, 1, "no second search")
+        assertEqual(#rig.sent, 1, "no second search")
     end)
 end)
 
@@ -656,7 +723,7 @@ test("a search the typing timer runs is not recorded", function()
         rig.build(); rig.paint()
         rig.box:Type("abc")
         rig.timers[1].fn()
-        assertEqual(#rig.gos, 1, "searched")
+        assertEqual(#rig.sent, 1, "searched")
         assertEqual(rig.db.recentSearches, nil, "not recorded")
     end)
 end)

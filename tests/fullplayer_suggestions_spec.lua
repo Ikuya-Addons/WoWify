@@ -99,6 +99,20 @@ test("typed text lists local matches then the Spotify lines of the arrived resul
     assertEqual(#lines, 4, "one local and three Spotify lines")
 end)
 
+test("the Spotify lines are the typed search's set while one is live, not the page's", function()
+    local rig = Rig()
+    rig.main.State.Set({ search = ArrivedSearch(rig.P, "road"), suggest = ArrivedSearch(rig.P, "abba") })
+    local lines = rig.S.Lines(rig.api, "abba", false)
+    local spotify = 0
+    for i = 1, #lines do
+        if lines[i].type == "spotify" then spotify = spotify + 1 end
+    end
+    assertEqual(spotify, 3, "the typed set's lines")
+    assertEqual(rig.S.Wants(rig.api, "abba"), false, "nothing more to wait for")
+    rig.main.State.Set({ suggest = rig.main.State.CLEAR })
+    assertEqual(rig.S.Wants(rig.api, "abba"), true, "the page's set is another text")
+end)
+
 test("results of an older text are not shown and the wait line takes their place", function()
     local rig = Rig()
     rig.main.State.Set({ search = ArrivedSearch(rig.P, "abb") })

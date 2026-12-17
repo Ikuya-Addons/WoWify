@@ -374,6 +374,19 @@ test("suggestions list the library matches before Spotify's results", function()
     assertEqual(lines[4].item, 1, "a Spotify line is the result row minus one")
 end)
 
+test("suggestions read the typed search's set while one is live, and the window's own otherwise", function()
+    local S = Fresh()
+    local state = Typed({ canSearch = true }, "ab", "ok", { Row(P.ROW_SONG, "Shown") })
+    state.suggest = { query = "abba", rev = 2, depth = 0, status = "ok", total = 1,
+        rows = { Row(P.ROW_ARTIST, "Abba") } }
+    local lines = S.SuggestLines(state, "abba", { asYouType = true })
+    assertEqual(Types(lines), "spotify", "the typed set's line")
+    assertEqual(lines[1].name, "Abba")
+    assertEqual(S.WantsSpotify(state, "abba", true), false, "nothing to wait for")
+    state.suggest = nil
+    assertEqual(S.WantsSpotify(state, "abba", true), true, "the window's set is another text")
+end)
+
 test("suggestions are empty while the player cannot search", function()
     local S = Fresh()
     local state = { canSearch = false, library = Library() }

@@ -391,18 +391,20 @@ local function SetRows(depth, title)
 end
 
 -- A new result set was asked for: the rows go and it shows as loading until it arrives.
-local function BeginSet(query, depth, title)
+-- `key` is where the set begins: "search" (what the page shows) or "suggest" (the list's).
+local function BeginSet(query, depth, title, key)
+    key = key or "search"
     local set = { query = query, title = title, rev = 0, status = "loading", total = 0, rows = {}, depth = depth }
-    State().Set({ search = set })
+    State().Set({ [key] = set })
     Answer(function()
-        if State().Get().search ~= set then return end
+        if State().Get()[key] ~= set then return end
         if run.failSets then
-            State().Set({ search = CopyWith(set, { status = "failed" }) })
+            State().Set({ [key] = CopyWith(set, { status = "failed" }) })
             return
         end
         run.rev = run.rev + 1
         local rows = SetRows(depth, title)
-        State().Set({ search = CopyWith(set, { rev = run.rev, status = "ok", total = #rows, rows = rows }),
+        State().Set({ [key] = CopyWith(set, { rev = run.rev, status = "ok", total = #rows, rows = rows }),
             searchRev = run.rev })
     end)
 end
@@ -412,14 +414,45 @@ local function Patch(changes)
     if old then State().Set({ search = CopyWith(old, changes) }) end
 end
 
-function FixtureSearch.Submit(text)
+-- The set the list under the box reads: the typed search's while one is live.
+function FixtureSearch.Live(state) return state.suggest or state.search end
+
+-- A typed search's set becomes the page's.
+function FixtureSearch.Promote()
+    local s = State().Get().suggest
+    if not s then return false end
+    State().Set({ search = s, suggest = State().CLEAR })
+    return true
+end
+
+-- A typing session that led nowhere ends: the page's set is asked for again.
+function FixtureSearch.Restore()
+    if not State().Get().suggest then return false end
+    State().Set({ suggest = State().CLEAR })
+    local s = State().Get().search
+    if s then BeginSet(s.query, 0, nil) end
+    return true
+end
+
+function FixtureSearch.Submit(text, _, typed)
     local P = Proto()
     text = P.ClipSearchText(tostring(text or ""))
     if text == "" then
+        if typed and State().Get().suggest then return FixtureSearch.Restore() end
         if State().Get().search ~= nil then State().Set({ search = State().CLEAR }) end
+        if State().Get().suggest ~= nil then State().Set({ suggest = State().CLEAR }) end
         return true
     end
     if State().Get().canSearch ~= true then return false, "search is not available" end
+    if typed then
+        BeginSet(text, 0, nil, "suggest")
+        return true
+    end
+    local g = State().Get().suggest
+    if g and g.query == text and (g.status == "ok" or g.status == "loading") then
+        return FixtureSearch.Promote()
+    end
+    State().Set({ suggest = State().CLEAR })
     BeginSet(text, 0, nil)
     return true
 end

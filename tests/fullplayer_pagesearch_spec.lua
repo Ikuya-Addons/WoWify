@@ -111,6 +111,15 @@ local function Rig(opts)
         Page = { Register = function(kind, page) rig.registered[kind] = page end },
         Window = {
             Go = function(address) rig.gos[#rig.gos + 1] = address; return true end,
+            -- A typing session still live is ended by the click (the window's own EndPreview).
+            EndPreview = function()
+                if rig.state and rig.state.suggest then
+                    rig.state.suggest = nil
+                    rig.ended = (rig.ended or 0) + 1
+                    return true
+                end
+                return false
+            end,
             GetLayout = function() return rig.layout end,
         },
         api = {
@@ -321,6 +330,20 @@ test("a double click on a song plays it through Search.Play and a single click d
         button.ownerList = nil
         button.hooks.OnDoubleClick(button)
         assertEqual(#rig.plays, 1)
+    end)
+end)
+
+test("a double click while a typing session is live ends it and plays nothing", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local button = rig.button(data[3])
+        o.renderRow(button, data[3], 3)
+        rig.state.suggest = { query = "q", rev = 9, depth = 0, status = "ok", total = 0, rows = {} }
+        button.hooks.OnDoubleClick(button)
+        assertEqual(#rig.plays, 0, "the rows are a picture: nothing is played")
+        assertEqual(rig.ended, 1, "the typing session ended")
     end)
 end)
 

@@ -410,10 +410,34 @@ end
 
 local opening = false -- the first page of an open is part of the open's record
 
+-- Typing in the search box only fills its suggestion list: the main addon holds the
+-- list's result set while the page still shows the one it had. Going anywhere but to a
+-- query page puts that set back first (a query page's own steps promote or replace it).
+local function LeavePreview(method, address)
+    if method == "Open" and address and address.kind == "search" then return end
+    local api = Api()
+    if api.State.Get().suggest then api.Link.Search.Restore() end
+end
+
+-- Window.EndPreview() -> whether a typing session was ended: the page on show is put
+-- back (a search page, an artist's page or an opened list is entered again), for a click
+-- inside the page, the box losing focus or the window hiding.
+function Window.EndPreview()
+    local api = Api()
+    if not api.State.Get().suggest then return false end
+    if not api.Link.Search.Restore() then return false end
+    if ns.pages then ns.pages:Reenter() end
+    if frame and frame:IsShown() then
+        Window.Changed(nil, api.State.Get())
+    end
+    return true
+end
+
 local function Navigate(method, address, ...)
     if not opening and ns.Timing and ns.Timing.IsOn() then
         ns.Timing.Begin("page", address and address.kind or nil)
     end
+    LeavePreview(method, address)
     local pages = ns.pages
     local ok, reason = pages[method](pages, address, ...)
     if frame and frame:IsShown() then

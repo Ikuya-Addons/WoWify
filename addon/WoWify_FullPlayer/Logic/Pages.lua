@@ -152,6 +152,11 @@ local function SearchStep(self, pending)
         local a = pending.address
         local state = api.State.Get()
         local s = state.search
+        -- A typed search is live: the models' set is the dropdown's and `search` is only
+        -- a picture of what the window showed. A query page does not look at the picture;
+        -- the search sent for it (promoting the dropdown's set when it is the same query)
+        -- puts a real one in its place.
+        if state.suggest and not pending.sent and a.kind == "search" then s = nil end
         if pending.sent and ((state.searchNotice or 0) ~= pending.notice or not s or s.status == "idle") then
             return "gone", L("FULLPLAYER_SEARCH_LOST")
         end
@@ -430,6 +435,18 @@ local function Walk(self, step, undo)
         return false, reason
     end
     return true
+end
+
+-- Enters the page on show again, without touching the history: after a typing session
+-- that led nowhere the main addon's search is the query's results again (see
+-- Link.Search.Restore), and an artist's page or an opened list is reached from there by
+-- the same steps as a first visit. Nothing for a page that is not a search.
+function Methods:Reenter()
+    local a = self.nav:Current()
+    if not (a and SEARCH_KINDS[a.kind]) then return false end
+    self.serial = self.serial + 1
+    local ok = Enter(self, Copy(a), a)
+    return ok == true
 end
 
 function Methods:Back()

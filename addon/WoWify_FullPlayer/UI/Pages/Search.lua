@@ -210,6 +210,8 @@ local function PlaySong(item)
     -- Held rows stand in for rows the live model has not sent yet: the command would name a row of
     -- another revision.
     if type(item) ~= "number" or lastStatus ~= "rows" then return end
+    -- The rows are a picture while a typing session is live: it ends, the page loads again.
+    if ns.Window.EndPreview() then return end
     local browser = Api().Browser
     local blocked = browser.PlayBlocked()
     if blocked then
@@ -398,6 +400,7 @@ end
 
 local function OnLastVisible(position, data)
     if not shown or lastStatus ~= "rows" then return end
+    if ns.Window.EndPreview() then return end
     -- Under this window's own name, so the small player's windows never reset its wait.
     Api().Link.Search.SetLastVisible(PageSearch.LoadedUpTo(data, position), "full")
 end

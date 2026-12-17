@@ -111,11 +111,6 @@ local function Open(text, opts)
     return ns.Window.Go({ kind = "search", query = text }, opts)
 end
 
--- What the page on show searched for, nil when it is not a search.
-local function ShownQuery()
-    return shown.query ~= "" and shown.query or nil
-end
-
 local function CloseDropdown()
     if dropdown then dropdown:Close() end
 end
@@ -126,17 +121,19 @@ local function TimerFired(token)
     if token ~= timerToken then return end
     timer, timerToken = nil, nil
     if not (shown.searchShown and box:IsVisible()) then return end
-    Open(BoxText(), { typed = true, replace = true })
+    -- Typing fills only the suggestion list: the page stays as it is until Enter, the
+    -- search button's equivalent or a picked line.
+    Api().Link.Search.Submit(BoxText(), false, true)
 end
 
 local function OnTextChanged(_, userInput)
     UpdateClear()
     if userInput then
-        local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), ShownQuery())
+        local live = Api().Link.Search.Live(Api().State.Get())
+        local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), live and live.query or nil)
         CancelTimer()
-        -- "clear" needs nothing more than the cancel above: the main addon empties its
-        -- results here, but this window has no empty-search page (the page logic refuses an
-        -- empty query), so the page stays as it is.
+        -- "clear" needs nothing more than the cancel above: text too short to search changes
+        -- nothing, and the list has no Spotify lines for it.
         if action == "submit" then
             local token = {}
             timerToken = token
@@ -169,6 +166,11 @@ end
 
 local function OnEditFocusLost()
     UpdateClear()
+    -- A search still waiting for its pause is dropped, and a typing session that led
+    -- nowhere ends: the page's own set is put back. A pick or Enter has promoted or
+    -- searched already, so this does nothing then.
+    CancelTimer()
+    ns.Window.EndPreview()
     if dropdown then dropdown:OnFocusLost() end
 end
 
@@ -181,6 +183,7 @@ local function OnBoxHide(self)
     CancelTimer()
     CloseDropdown()
     self:ClearFocus()
+    ns.Window.EndPreview()
 end
 
 -- Navigation by the buttons drops a search still waiting for its pause.
@@ -196,6 +199,9 @@ end
 -- a search still waiting for its pause does not take the player somewhere else after.
 local function OnPick(line)
     CancelTimer()
+    -- A Spotify line came from the set the main addon holds for the list: that set
+    -- becomes the page's before the plan acts on it.
+    if type(line) == "table" and line.type == "spotify" then Api().Link.Search.Promote() end
     local plan = ns.Suggestions.Plan(line, Api().State.Get().search, Api().Link.Protocol)
     if not plan then return end
     if plan.run == "search" then
@@ -268,6 +274,7 @@ function TopBar.Build(regions)
 
     clear = IconButton(searchBg, "x", L.FULLPLAYER_SEARCH_CLEAR, function()
         CancelTimer()
+        ns.Window.EndPreview() -- what was typed led nowhere: the page's own set is put back
         box:SetText("")
         box:SetFocus() -- the player keeps typing
         -- A box that already has focus fires no focus event: tell the list, which

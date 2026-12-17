@@ -137,20 +137,38 @@ local function ForgetRequests()
     if songCovers then songCovers:Reset() end
 end
 
--- Replaces the search with a copy that has `changes` applied (NIL clears).
+-- THE LIVE SET. The companion holds one result set. Normally it is the one the
+-- window shows (`search`); while the player types it is the one fetched for the
+-- dropdown (`suggest`), and `search` stays exactly as it was, a picture only.
+-- Everything that reads or writes "the set" below goes to the live key.
+local function LiveKey(state)
+    return (state or ns.State.Get()).suggest and "suggest" or "search"
+end
+
+-- Search.Live(state) -> the set the companion holds: suggest while typing, else search.
+function Search.Live(state)
+    return state.suggest or state.search
+end
+
+local function SetLive(set)
+    ns.State.Set({ [LiveKey()] = set })
+end
+
+-- Replaces the live set with a copy that has `changes` applied (NIL clears).
 local function Patch(changes)
-    local old = ns.State.Get().search
+    local key = LiveKey()
+    local old = ns.State.Get()[key]
     if not old then return end
     local new = {}
     for k, v in pairs(old) do new[k] = v end
     for k, v in pairs(changes) do
         if v == NIL then new[k] = nil else new[k] = v end
     end
-    ns.State.Set({ search = new })
+    ns.State.Set({ [key] = new })
 end
 
 local function PatchOpen(changes)
-    local s = ns.State.Get().search
+    local s = Search.Live(ns.State.Get())
     if not (s and s.open) then return end
     local open = {}
     for k, v in pairs(s.open) do open[k] = v end
@@ -169,7 +187,9 @@ end
 function Search.Reset()
     ForgetRequests()
     pending, heldSet = nil, nil
-    if ns.State.Get().search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+    local state = ns.State.Get()
+    if state.search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+    if state.suggest ~= nil then ns.State.Set({ suggest = ns.State.CLEAR }) end
 end
 
 -- ---- Commands waiting for their revisions (pure) -------------------------------
@@ -221,13 +241,15 @@ end
 
 -- A new result set was asked for by a command that went out: the rows go and the
 -- search shows as loading until the companion announces the new revision.
--- `withdrawn` is how many earlier commands the new one replaced unsent.
-local function BeginSet(query, depth, title, withdrawn)
+-- `withdrawn` is how many earlier commands the new one replaced unsent. `key` is
+-- where the set begins: "search" (the window shows it) or "suggest" (the dropdown's).
+local function BeginSet(query, depth, title, withdrawn, key)
     local now = GetTime()
+    key = key or "search"
     if pending then
         pending = Search.AddCommand(pending, now, withdrawn)
     else
-        local old = ns.State.Get().search
+        local old = Search.Live(ns.State.Get())
         if old and old.rev ~= 0 and old.status ~= "idle" then
             heldSet = { query = old.query, title = old.title, depth = old.depth or 0 }
         else
@@ -236,9 +258,62 @@ local function BeginSet(query, depth, title, withdrawn)
         pending = Search.NewPending(ns.State.Get().searchRev or 0, now)
     end
     ForgetRequests()
-    ns.State.Set({ search = { query = query, title = title, rev = 0, status = "loading", total = 0,
+    ns.State.Set({ [key] = { query = query, title = title, rev = 0, status = "loading", total = 0,
         rows = {}, depth = depth } })
     Poke()
+end
+
+-- Search.Promote() -> true when a typed search's set became what the window shows
+-- (nothing is sent: the companion already holds it); false when there is none.
+function Search.Promote()
+    local state = ns.State.Get()
+    if not state.suggest then return false end
+    coverSettle = COVER_SETTLE_FAST_SECONDS
+    ns.State.Set({ search = state.suggest, suggest = ns.State.CLEAR })
+    Poke()
+    return true
+end
+
+-- Search.Restore() -> true when it ended a typing session that led nowhere: the
+-- companion's set was replaced for the dropdown, so what the window shows is asked
+-- for again (or the companion's set is dropped when nothing was shown). False,
+-- changing nothing, when no typed search is live.
+function Search.Restore()
+    local state = ns.State.Get()
+    if not state.suggest then return false end
+    local P = Protocol()
+    local shown = state.search
+    ns.State.Set({ suggest = ns.State.CLEAR })
+    if not shown or shown.status == "idle" then
+        ForgetRequests()
+        pending, heldSet = nil, nil
+        -- Whether the companion hears this does not matter to what is shown.
+        ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, "")
+        return true
+    end
+    local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, shown.query)
+    if not ok then
+        -- Rows that cannot be acted on are never left on screen.
+        ForgetRequests()
+        pending, heldSet = nil, nil
+        ns.State.Set({ search = { query = shown.query, rev = 0, status = "idle", total = 0, rows = {},
+            depth = 0 } })
+        return true
+    end
+    BeginSet(shown.query, 0, nil, withdrawn)
+    coverSettle = COVER_SETTLE_FAST_SECONDS
+    return true
+end
+
+-- The stale guard: while a typed search is live the rows of `search` are a picture
+-- of rows the companion no longer holds. True (after restoring) when a view's call
+-- must do nothing.
+local function Stale()
+    if ns.State.Get().suggest then
+        Search.Restore()
+        return true
+    end
+    return false
 end
 
 -- Sends a query. Text is clipped to what the link carries; empty text clears the
@@ -250,26 +325,48 @@ function Search.Submit(text, escaped, typed)
     text = P.ClipSearchText(Search.Unescape(text, escaped))
     local state = ns.State.Get()
     if text == "" then
+        if typed and state.suggest then
+            Search.Restore()
+            return true
+        end
         local had = (state.searchRev or 0) ~= 0
         ForgetRequests()
         pending, heldSet = nil, nil
         if state.search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
+        if state.suggest ~= nil then ns.State.Set({ suggest = ns.State.CLEAR }) end
         if had then
             -- Whether the companion hears this does not matter to what is shown.
             ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, "")
         end
         return true
     end
+    if typed then
+        -- Typing changes only the dropdown: the set begins in `suggest`.
+        local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
+        if not ok then return false, withdrawn end
+        BeginSet(text, 0, nil, withdrawn, "suggest")
+        coverSettle = COVER_SETTLE_SECONDS
+        return true
+    end
+    local g = state.suggest
+    if g then
+        if g.query == text and (g.status == "ok" or g.status == "loading") then
+            Search.Promote()
+            return true
+        end
+    end
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
     if not ok then return false, withdrawn end
+    if g then ns.State.Set({ suggest = ns.State.CLEAR }) end
     BeginSet(text, 0, nil, withdrawn)
-    coverSettle = typed and COVER_SETTLE_SECONDS or COVER_SETTLE_FAST_SECONDS
+    coverSettle = COVER_SETTLE_FAST_SECONDS
     return true
 end
 
 -- Opens the artist page of result row `item` (0-based) as a new result set.
 function Search.OpenArtist(item)
     local P = Protocol()
+    if Stale() then return false, "results changed" end
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
     if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
@@ -284,6 +381,7 @@ end
 -- another release of an artist's page.
 function Search.Open(item)
     local P = Protocol()
+    if Stale() then return false, "results changed" end
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
     if not row or not (P.IsAlbumRow(row.kind) or row.kind == P.ROW_PLAYLIST) then return false, "no such list" end
@@ -300,6 +398,7 @@ end
 -- returns to the results before it (the companion is told). False when there is
 -- nowhere to go back to.
 function Search.Back()
+    if Stale() then return false, "results changed" end
     local s = ns.State.Get().search
     if not s then return false, "nothing to go back from" end
     if s.open then
@@ -326,6 +425,10 @@ end
 -- TRACK_ID_SECONDS. A second ask replaces the first, whose callback gets nil.
 function Search.TrackID(item, track, callback)
     if type(callback) ~= "function" then return end
+    if Stale() then
+        callback(nil)
+        return
+    end
     local state = ns.State.Get()
     local s = state.search
     track = track or 0
@@ -355,6 +458,7 @@ end
 -- Plays or queues (Protocol.SEARCH_ACT_*) result row `item`, or song `track` of
 -- the row's opened list, from the result set the rows on screen came from.
 function Search.Play(item, track, action)
+    if Stale() then return false, "results changed" end
     local s = ns.State.Get().search
     if not s or (s.rev or 0) == 0 then return false, "no results" end
     return ns.Link.Controls.SearchPlay(s.rev, item, track, action)
@@ -366,6 +470,7 @@ end
 -- then a copy that has them (the held table is never changed). True, or false
 -- with nothing changed.
 function Search.RestoreOpen(open, rev)
+    if Stale() then return false end
     local s = ns.State.Get().search
     if type(open) ~= "table" or not s or rev ~= s.rev then return false end
     local row = s.rows[(tonumber(open.item) or -1) + 1]
@@ -392,6 +497,7 @@ end
 -- showing one list each report under their own name, and a report equal to
 -- that window's previous one asks nothing new of the song pictures.
 function Search.SetLastVisible(index, reporter)
+    if Stale() then return false end
     lastVisible = tonumber(index) or 0
     local s = ns.State.Get().search
     local tracker = lastVisible >= 1 and s and s.open and Tracker()
@@ -401,6 +507,7 @@ end
 -- How many rows of an opened list the window shows at once; the pictures asked
 -- for ahead of time are those of this many rows each side of the last one.
 function Search.SetViewRows(count)
+    if Stale() then return false end
     count = tonumber(count)
     viewRows = (count and count >= 1) and math.floor(count) or DEFAULT_VIEW_ROWS
 end
@@ -480,7 +587,7 @@ function Search.NextRequest(now, state, windowVisible, busy)
         shownAt = nil
         return nil
     end
-    local s = state.search
+    local s = Search.Live(state)
     if not s then return nil end
     local rev = state.searchRev or 0
     if pending ~= nil then
@@ -496,42 +603,58 @@ function Search.NextRequest(now, state, windowVisible, busy)
             noticeCount = noticeCount + 1
             local was = heldSet
             heldSet = nil
-            if rev == 0 then
-                ns.State.Set({ search = { query = was and was.query or "", rev = 0, status = "idle",
-                    total = 0, rows = {}, depth = 0 } })
+            if state.suggest then
+                -- A typed search never arrived: the dropdown has nothing, the window
+                -- still shows what it showed (and the companion still holds it).
+                ns.State.Set({ suggest = ns.State.CLEAR, searchNotice = noticeCount })
+                s = ns.State.Get().search
+                if not s then return nil end
             else
-                ns.State.Set({ search = { query = was and was.query or "", title = was and was.title,
-                    rev = rev, status = "loading", total = 0, rows = {}, depth = was and was.depth or 0 } })
+                if rev == 0 then
+                    ns.State.Set({ search = { query = was and was.query or "", rev = 0, status = "idle",
+                        total = 0, rows = {}, depth = 0 } })
+                else
+                    ns.State.Set({ search = { query = was and was.query or "", title = was and was.title,
+                        rev = rev, status = "loading", total = 0, rows = {}, depth = was and was.depth or 0 } })
+                end
+                ns.State.Set({ searchNotice = noticeCount })
+                s = ns.State.Get().search
             end
-            ns.State.Set({ searchNotice = noticeCount })
-            s = ns.State.Get().search
         end
     end
+    local key = LiveKey()
+    local previewing = key == "suggest"
     if rev == 0 then
         -- The companion holds no set (any more): nothing to show or to ask.
         if s.status ~= "idle" then
             ForgetRequests()
-            ns.State.Set({ search = { query = s.query, rev = 0, status = "idle", total = 0, rows = {},
-                depth = 0 } })
+            SetLive({ query = s.query, rev = 0, status = "idle", total = 0, rows = {}, depth = 0 })
         end
         return nil
     end
+    -- An idle set is nothing to fetch for, whatever the companion announces (it
+    -- may still hold a set the window never asked for).
+    if s.status == "idle" then return nil end
     if s.rev ~= rev then
         -- Another set than the one held: the rows go and are fetched again.
         ForgetRequests()
-        ns.State.Set({ search = { query = s.query, title = s.title, rev = rev, status = "loading",
-            total = 0, rows = {}, depth = s.depth or 0 } })
-        s = ns.State.Get().search
+        SetLive({ query = s.query, title = s.title, rev = rev, status = "loading",
+            total = 0, rows = {}, depth = s.depth or 0 })
+        s = Search.Live(ns.State.Get())
     end
     if busy or (retryAt and now < retryAt) then return nil end
     local P = Protocol()
     if s.status == "failed" then return nil end
+    if previewing and s.status ~= "loading" then return nil end -- the first page is all it is given
     if s.status == "loading" or #s.rows < s.total then
         -- A set asked for outright wants its covers with its rows, which saves
         -- a request; one sent while typing asks for them only once it has settled.
         local item = coverSettle == COVER_SETTLE_FAST_SECONDS and P.SEARCH_WITH_COVERS or 0
+        if previewing then item = 0 end
         return { kind = P.LIST_SEARCH, rev = rev, item = item, offset = #s.rows }
     end
+    -- Typing never burns covers or art files, nor asks for an opened list's songs.
+    if previewing then return nil end
     local open = s.open
     if open then
         if open.status == "failed" then return nil end
@@ -693,7 +816,7 @@ function Search.Apply(list)
         end
         return true
     end
-    local s = state.search
+    local s = Search.Live(state)
     if not s then return false, "no search" end
     if list.rev ~= state.searchRev or s.rev ~= list.rev then return false, "another search" end
     if songKind then

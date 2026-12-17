@@ -18,7 +18,7 @@ ns.Suggestions = Suggestions
 function Suggestions.Wants(api, typed)
     local state = api.State.Get()
     local Link = api.Link
-    return Link.Suggest.Wanted(state.search, typed, Link.Search.AsYouTypeOn(api.GetDB()), state.canSearch)
+    return Link.Suggest.Wanted(Link.Search.Live(state), typed, Link.Search.AsYouTypeOn(api.GetDB()), state.canSearch)
 end
 
 -- Suggestions.Lines(api, typed, gaveUp) -> lines. None without a Spotify connection
@@ -33,7 +33,7 @@ function Suggestions.Lines(api, typed, gaveUp)
         typed = typed,
         recents = Link.Recents.Get(),
         libraryRows = library and library.rows or nil,
-        spotify = Link.Suggest.SpotifyInput(state.search, typed, wanted, gaveUp, nil),
+        spotify = Link.Suggest.SpotifyInput(Link.Search.Live(state), typed, wanted, gaveUp, nil),
     })
 end
 

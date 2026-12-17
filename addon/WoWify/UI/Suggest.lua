@@ -221,7 +221,8 @@ function Controller:Watch(on)
     if on and not self.unsub then
         local a = ns.State.Subscribe("search", self.onChange)
         local b = ns.State.Subscribe("library", self.onChange)
-        self.unsub = function() a(); b() end
+        local c = ns.State.Subscribe("suggest", self.onChange)
+        self.unsub = function() a(); b(); c() end
     elseif not on and self.unsub then
         self.unsub()
         self.unsub = nil

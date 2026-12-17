@@ -204,12 +204,20 @@ local SOURCES = {
             return pending
         end,
         Play = function(item, track)
+            -- The rows are a picture while a typing session is live: it ends, the page loads again.
+            if ns.Window.EndPreview() then return true end
             local Link = Api().Link
             return Link.Search.Play(item, track, Link.Protocol.SEARCH_ACT_PLAY)
         end,
         Ready = function(state) return state.search ~= nil end,
-        SetLastVisible = function(count) Api().Link.Search.SetLastVisible(count, REPORTER) end,
-        SetViewRows = function(count) Api().Link.Search.SetViewRows(count) end,
+        SetLastVisible = function(count)
+            if ns.Window.EndPreview() then return end
+            Api().Link.Search.SetLastVisible(count, REPORTER)
+        end,
+        SetViewRows = function(count)
+            if ns.Window.EndPreview() then return end
+            Api().Link.Search.SetViewRows(count)
+        end,
         CacheKey = function(state, address)
             local s = state.search
             return (s and s.rev or 0) * 65536 + (tonumber(address.item) or 0)

@@ -139,7 +139,7 @@ end
 -- still on its way).
 function Search.WantsSpotify(state, typed, asYouType)
     if type(state) ~= "table" then return false end
-    return ns.Link.Suggest.Wanted(state.search, typed, asYouType, state.canSearch)
+    return ns.Link.Suggest.Wanted(ns.Link.Search.Live(state), typed, asYouType, state.canSearch)
 end
 
 -- Search.SuggestLines(state, typed, opts) -> the lines under the box
@@ -158,7 +158,7 @@ function Search.SuggestLines(state, typed, opts)
         typed = typed,
         recents = opts.recents,
         libraryRows = state.library and state.library.rows or nil,
-        spotify = ns.Link.Suggest.SpotifyInput(state.search, typed, wanted, opts.gaveUp, skip),
+        spotify = ns.Link.Suggest.SpotifyInput(ns.Link.Search.Live(state), typed, wanted, opts.gaveUp, skip),
     })
 end
 
@@ -524,6 +524,9 @@ local function OnSuggestPick(line)
         ns.Browser.Show()
         ns.Link.Session.Poke()
     elseif action.run ~= "choose" then
+        -- The line came from the set the companion holds for the dropdown: that
+        -- set becomes the window's before the row's action acts on it.
+        Link().Promote()
         RunRowAction(action.run, { type = "index", item = action.item }, nil)
     end
     box:ClearFocus()
@@ -744,12 +747,15 @@ local function OnTextChanged(_, userInput)
     if userInput then
         local state = ns.State.Get()
         local text = BoxText()
-        local action = Link().AutoAction(SettingAsYouType(), text, state.search and state.search.query)
-        if action then
+        local live = Link().Live(state)
+        local action = Link().AutoAction(SettingAsYouType(), text, live and live.query)
+        -- Text too short to search changes nothing: the window keeps what it shows, the
+        -- dropdown has no Spotify lines for it, and a focus loss puts the set back.
+        if action == "submit" then
             local mine = typingSeq
             C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
                 if mine == typingSeq and window and window:IsShown() then
-                    Submit(action == "clear" and "" or box:GetText(), true)
+                    Submit(box:GetText(), true)
                 end
             end)
         end
@@ -770,9 +776,11 @@ local function BuildInput()
         tooltip = ns.L.WOWIFY_SEARCH_CLEAR_TIP,
         onClick = function()
             if dd then dd:Close() end
+            -- Clearing ends the typing session (Submit("") drops the dropdown's set),
+            -- before the focus loss below could restore the window's.
+            Submit("")
             box:SetText("")
             box:ClearFocus()
-            Submit("")
         end,
     })
     -- The same as Enter in the box, for the mouse.
@@ -825,6 +833,10 @@ local function BuildInput()
     end)
     box:SetScript("OnEditFocusLost", function()
         UpdateInput()
+        -- A typing session that led nowhere: the window's own set is put back. A
+        -- pick or Enter has promoted or searched already, so this does nothing then.
+        typingSeq = typingSeq + 1
+        Link().Restore()
         if dd then dd:OnFocusLost() end
     end)
     box:SetScript("OnTextChanged", OnTextChanged)
@@ -970,6 +982,7 @@ local function EnsureBuilt()
         actionSeq = actionSeq + 1 -- a play or queue check still waiting is dropped
         if dd then dd:Close() end
         box:ClearFocus()
+        Link().Restore()
         if unsubscribe then
             unsubscribe()
             unsubscribe = nil

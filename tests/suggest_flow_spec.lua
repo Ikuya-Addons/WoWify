@@ -47,7 +47,7 @@ local function NewDriver(library)
 
     function d.Lines()
         local wanted = Search.AsYouTypeOn(ns.db) and #d.typed >= Search.AUTO_MIN_CHARS
-        local spotify = Suggest.SpotifyInput(ns.State.Get().search, d.typed, wanted, d.gaveUp)
+        local spotify = Suggest.SpotifyInput(Search.Live(ns.State.Get()), d.typed, wanted, d.gaveUp)
         return Suggest.Build({ typed = d.typed, recents = Recents.Get(),
             libraryRows = d.library, spotify = spotify })
     end
@@ -97,7 +97,8 @@ local function NewDriver(library)
         C_Timer.After(Search.AUTO_DELAY_SECONDS, function()
             if mine ~= d.token then return end
             local state = ns.State.Get()
-            local current = state.search and state.search.query or nil
+            local live = Search.Live(state)
+            local current = live and live.query or nil
             if Search.ShouldAutoSubmit(Search.AsYouTypeOn(ns.db), d.typed, current) then
                 Search.Submit(d.typed, false, true)
             end
@@ -154,8 +155,39 @@ test("four keystrokes send one search after the pause and record nothing", funct
     WowStub.AdvanceTime(Search.AUTO_DELAY_SECONDS)
     assertEqual(#sent, 1, "one request for four keystrokes")
     assertEqual(sent[1].text, "abba", "the last text")
-    assertEqual(ns.State.Get().search.query, "abba", "shown as the current search")
+    assertEqual(ns.State.Get().suggest.query, "abba", "held for the dropdown")
+    assertEqual(ns.State.Get().search, nil, "the window shows nothing new")
     assertEqual(#Recents.Get(), 0, "typing records nothing")
+end)
+
+test("a picked Spotify line promotes first, and losing focus afterwards sends no second search", function()
+    Fresh()
+    local d = NewDriver()
+    TypeLetters(d, "abba")
+    WowStub.AdvanceTime(Search.AUTO_DELAY_SECONDS)
+    Arrive(1, { "Quill One", "Quill Two" })
+    assertEqual(#sent, 1, "one search while typing")
+    -- The pick acts on mouse down: the host promotes, then the focus loss restores.
+    assertEqual(Search.Promote(), true, "the pick promotes")
+    assertEqual(ns.State.Get().search.query, "abba", "the window shows the picked set")
+    assertEqual(Search.Restore(), false, "the focus loss has nothing to restore")
+    assertEqual(#sent, 1, "no second search")
+end)
+
+test("losing focus after typing alone restores what the window showed", function()
+    Fresh()
+    local d = NewDriver()
+    d.typed = "abb"
+    Search.Submit("abb", false, false)
+    Arrive(1, { "Quill One" })
+    local before = ns.State.Get().search
+    TypeLetters(d, "abba")
+    WowStub.AdvanceTime(Search.AUTO_DELAY_SECONDS)
+    assertEqual(ns.State.Get().search, before, "the window did not change while typing")
+    sent = {}
+    assertEqual(Search.Restore(), true, "restored on focus loss")
+    assertEqual(#sent, 1, "the shown query is asked for again")
+    assertEqual(sent[1].text, "abb", "the shown query")
 end)
 
 test("results of an older text are not shown for the text now typed", function()
