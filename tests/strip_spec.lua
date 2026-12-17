@@ -94,7 +94,7 @@ local function assertEqual(actual, expected, message)
 end
 
 local golden = ParseJSON(ReadFile(
-    WOWIFY_REPO_ROOT .. "/companion/internal/protocol/testdata/golden.json"))
+    WOWIFY_REPO_ROOT .. "/../companion/internal/protocol/testdata/golden.json"))
 
 local function Fresh()
     WowStub.Reset()

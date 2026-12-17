@@ -27,7 +27,7 @@ controls, such as a browser tab or another music player.
 - [Getting started](#getting-started)
 - [Commands](#commands)
 - [Spotify extras (optional)](#spotify-extras-optional)
-- [Full Player (optional)](#full-player-optional)
+- [Full Player](#full-player)
 - [Listen along](#listen-along)
 - [Themes](#themes)
 - [Updates](#updates)
@@ -48,9 +48,9 @@ controls, such as a browser tab or another music player.
   for songs, artists, albums and playlists, and start any of them from the game.
 - Listen along. Invite a friend, your group or your guild to hear what you hear, each on their
   own Spotify.
-- The Full Player (optional). A large window with your library down the side, pages for
-  playlists, albums, artists and search, and a panel for the playing song, the queue and the
-  lyrics.
+- The Full Player. A large window with your library down the side, pages for playlists,
+  albums, artists and search, and a panel for the playing song, the queue and the lyrics. It
+  comes with the addon and loads only when you open it.
 - Three layouts (compact, standard, expanded), a size slider and three themes (Azeroth,
   Parchment, Minimal). You can also set your own colours.
 - A minimap button and an entry in the game's addon menu.
@@ -74,8 +74,8 @@ app.
 
 ## Getting started
 
-1. Download `wowify-companion.exe` from the
-   [latest release](https://github.com/ikuyaa/WoWify/releases/latest) and start it.
+1. Download `IkuyaAddonCompanion.exe` from the
+   [latest release](https://github.com/Ikuya-Addons/companion/releases/latest) and start it.
 2. The first time, it opens a setup window and finds your game folder. Press `Install addon`.
    If you would rather copy the addon into the game's `Interface\AddOns` folder yourself,
    choose `I will install it myself` and the companion waits for it.
@@ -87,6 +87,10 @@ After setup the companion lives in the tray. Click its icon to open the window a
 
 The companion's window needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11
 normally already have. The link to the game works without it.
+
+If you still have the older `wowify-companion.exe` (v0.1.6 or older), it cannot update itself
+to the new program. Download `IkuyaAddonCompanion.exe` once, by hand, and start it. Your
+settings, autostart and Spotify sign-in carry over.
 
 <p align="center">
   <img src="screenshots/companion-settings.png" alt="The companion window's Settings page" width="380">
@@ -101,7 +105,7 @@ normally already have. The link to the game works without it.
 | `/wowify layout compact` | Switch layout: `compact`, `standard` or `expanded` |
 | `/wowify scale 1.2` | Set the player's size, from 0.5 to 1.5 |
 | `/wowify lock` | Lock or unlock dragging |
-| `/wowify full` | Open the Full Player, when it is installed |
+| `/wowify full` | Open the Full Player |
 | `/wowify host` | Start a listen along |
 | `/wowify invite group` | Invite your `group`, your `guild`, or a player by name |
 | `/wowify leave` | Leave a listen along (`/wowify end` when you are the host) |
@@ -157,19 +161,16 @@ extensions run inside the same Spotify app and could do whatever this one can.
 To remove it, press Remove extension in the companion window and run the commands it shows.
 To stop using it without removing it, turn the switch off.
 
-## Full Player (optional)
+## Full Player
 
 The Full Player is a second, larger window. It has your library on the left, a page in the
-middle, and on the right a panel that shows the playing song, the queue or the lyrics. It is a
-separate addon that loads only when you open it.
+middle, and on the right a panel that shows the playing song, the queue or the lyrics. It is
+its own addon folder (`WoWify_FullPlayer`) that comes with the WoWify addon, in the same
+download and with the same version. The game loads it only when you first open its window.
 
 <p align="center">
   <img src="screenshots/addon-full-player.png" alt="The Full Player: library on the left, an album page in the middle, the queue on the right" width="820">
 </p>
-
-To install it, press `Install` on the Full Player row of the companion's Updates page, then
-restart the game. `Install` is greyed until the WoWify addon is installed and matches the
-release. `Remove` on the same row takes the Full Player away again.
 
 Open it with the expand button on the player, with `/wowify full`, or with a key you choose in
 the game's key bindings.
@@ -248,26 +249,25 @@ full size). Pick a theme in the addon settings, or set your own colours.
 The companion checks for an update when it starts and then once a day. Each check is one
 anonymous request to GitHub. You can also check from the Updates page.
 
-The Updates page has one row for each part: the companion, the WoWify addon and the Full
-Player addon. A row shows what is installed and whether a newer version is out. It has its own
-button (`Install` or `Update`) and its own switch that lets that part update by itself. All
-three switches are off by default. `Update all` runs every part that has an update, one after
-another, and stops at the first one that fails. The Full Player row also has `Remove`.
+The Updates page has two rows: the companion and the WoWify addon. The Full Player comes with
+the addon, so it has no row of its own. A row shows what is installed and whether a newer
+version is out. It has its own button (`Install` or `Update`) and its own switch that lets that
+part update by itself. Both switches are off by default. `Update all` runs every part that has
+an update, one after another, and stops at the first one that fails.
 
-The companion changes an addon only when you press its button or when that part's switch is
-on. An addon updates by itself only while the game is closed. The companion's own update also
-waits until nothing is playing. After an addon changes, the companion tells you whether to
-type `/reload` or restart the game. If you install the addon yourself, its row still shows its
-version.
+The companion and the addon have their own version numbers, which have nothing to do with each
+other.
 
-If the addon in the game is older or newer than the companion, the window and the tray menu
-say so. The Full Player's button is greyed, with the reason, when the WoWify addon is behind
-or newer than the release.
+The companion changes the addon only when you press its button or when its switch is on. It
+writes both addon folders, `WoWify` and `WoWify_FullPlayer`, in the same step. An addon updates
+by itself only while the game is closed. The companion's own update also waits until nothing is
+playing. After the addon changes, the companion tells you whether to type `/reload` or restart
+the game. If you install the addon yourself, its row still shows its version.
 
 ## If the player says "not connected"
 
-- Check that the companion is running. Look for the WoWify icon in the Windows tray, including
-  the hidden-icons area, and hover it to see what it is waiting for.
+- Check that the companion is running. Look for the Ikuya Addons Companion icon in the Windows
+  tray, including the hidden-icons area, and hover it to see what it is waiting for.
 - If the tray says it is waiting for the addon, type `/reload` in game.
 - If cover art does not show after a first install or an update, type `/reload` once.
 - If the tray says the addon was not found, the companion could not find your game folder. Set
@@ -283,6 +283,10 @@ Spotify is playing.
 
 The companion sits in the tray and passes that information across. While the game is closed it
 does nothing and uses almost no memory or processor time.
+
+The companion is its own project, at
+[github.com/Ikuya-Addons/companion](https://github.com/Ikuya-Addons/companion), and is built to
+serve more than one addon. WoWify is the first.
 
 ## Is it safe for my account?
 
@@ -300,8 +304,9 @@ game. It:
 WoWify has no accounts and collects nothing. These are all the places the companion can
 contact:
 
-- **GitHub**, always: to look for and download WoWify's updates, without signing in. If you
-  install or update Spicetify from the companion, its files come from GitHub too.
+- **GitHub**, always: to look for and download updates of the companion and the addon, without
+  signing in. If you install or update Spicetify from the companion, its files come from GitHub
+  too.
 - **lrclib.net**, only while **Online lyrics** is on (off by default): when Spotify has no
   lyrics for a song, the companion looks it up there, sending the song's title, artist, album
   and length.
@@ -313,12 +318,12 @@ Nothing else is contacted. The Native and Spicetify connections are links betwee
 on your own PC and are off unless you turn them on. Listen along sends the song and your place
 in it to the players you invited, through the game's own addon messages.
 
-The companion keeps a small settings file and a log on your own PC, under `%APPDATA%\WoWify`.
-When it shows pictures from Spotify, in any of the three modes, it also keeps a folder there
-(`covers`, never more than 24 MB) of playlist, album and song pictures so they show sooner next
-time. The pictures used least recently are deleted when the folder is full, and a picture not
-used for 30 days is deleted too. **Keep pictures on this PC** in the companion's settings turns
-this off and deletes the folder.
+The companion keeps a small settings file and a log on your own PC, under
+`%APPDATA%\IkuyaAddonCompanion`. When it shows pictures from Spotify, in any of the three
+modes, it also keeps a folder there (`covers`, never more than 24 MB) of playlist, album and
+song pictures so they show sooner next time. The pictures used least recently are deleted when
+the folder is full, and a picture not used for 30 days is deleted too. **Keep pictures on this
+PC** in the companion's settings turns this off and deletes the folder.
 
 ## Third-party notices
 

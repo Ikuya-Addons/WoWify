@@ -1,0 +1,203 @@
+name: Release
+
+# Publishes the GitHub release for a version tag: one archive holding the WoWify
+# addon and the Full Player addon, a checksum file and its signature. The tag
+# is the addons' version.
+#
+# The companion installs an addon only from a release whose checksums are
+# signed with the key it was built with, so this needs the same secret
+# WOWIFY_SIGNING_KEY as the companion's own repository, and it must never
+# change. The signing tool comes from that repository.
+#
+# The "Addon sites" workflow publishes to the addon sites and does not create
+# the GitHub release, so the two never race.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+# One run per tag: a re-pushed or re-run tag waits instead of racing.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # Same Lua specs CI runs, same interpreter and command, before anything is built.
+  lua:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ikuya-Addons/companion
+          path: _companion
+          persist-credentials: false
+      - name: Put the companion beside this repository
+        run: ln -s "$GITHUB_WORKSPACE/_companion" "$GITHUB_WORKSPACE/../companion"
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Lua specs
+        run: lua5.1 tests/run.lua "$PWD" tests/*_spec.lua
+
+  release:
+    needs: lua
+    # Windows runner: 7z is preinstalled, and the steps are PowerShell.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Only for its signing tool (cmd/signsums).
+      - uses: actions/checkout@v4
+        with:
+          repository: Ikuya-Addons/companion
+          path: _companion
+          persist-credentials: false
+
+      - name: Check the tag
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw "Release tags must look like v1.2.3 (three numbers). Got '$tag'."
+          }
+          "VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: _companion/go.mod
+          cache-dependency-path: _companion/go.sum
+
+      - name: Read the signing key
+        working-directory: _companion
+        env:
+          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+        run: |
+          if (-not $env:WOWIFY_SIGNING_KEY) {
+            throw 'The secret WOWIFY_SIGNING_KEY is not set.'
+          }
+          $pub = go run ./cmd/signsums pubkey
+          if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'WOWIFY_SIGNING_KEY is not a usable key.' }
+
+      - name: Package the addons
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'out') | Out-Null
+          Copy-Item addon/WoWify (Join-Path $stage 'WoWify') -Recurse
+          Copy-Item addon/WoWify_FullPlayer (Join-Path $stage 'WoWify_FullPlayer') -Recurse
+
+          # No runtime link or cover folder, no dev-only harnesses, no packager
+          # file and no art sources in the package.
+          $main = Join-Path $stage 'WoWify'
+          Remove-Item (Join-Path $main 'linkdata') -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $main 'art') -Recurse -Force -ErrorAction SilentlyContinue
+          foreach ($rel in 'UI/WidgetsHarness.lua', 'UI/PanesHarness.lua', '.pkgmeta') {
+            Remove-Item (Join-Path $main $rel) -Force -ErrorAction SilentlyContinue
+          }
+          $full = Join-Path $stage 'WoWify_FullPlayer'
+          Remove-Item (Join-Path $full 'UI/Harness.lua') -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $full 'media/src') -Recurse -Force -ErrorAction SilentlyContinue
+
+          # Both addons carry the tag's version.
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          $tocs = 'WoWify/WoWify.toc', 'WoWify/WoWify_Camelot.toc',
+            'WoWify_FullPlayer/WoWify_FullPlayer.toc', 'WoWify_FullPlayer/WoWify_FullPlayer_Camelot.toc'
+          foreach ($name in $tocs) {
+            $path = Join-Path $stage $name
+            $text = [IO.File]::ReadAllText($path)
+            $new = [regex]::Replace($text, '(?m)^## Version:[^\r\n]*', "## Version: $env:VERSION")
+            if ($new -eq $text -and $text -notmatch "(?m)^## Version: $([regex]::Escape($env:VERSION))\s*$") {
+              throw "$name has no '## Version:' line"
+            }
+            [IO.File]::WriteAllText($path, $new, $utf8)
+          }
+
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          Push-Location $stage
+          try {
+            7z a -tzip $zip WoWify WoWify_FullPlayer | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+          } finally { Pop-Location }
+
+      - name: Check the archive layout
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Join-Path $env:RUNNER_TEMP "out/WoWify-$env:VERSION.zip"
+          $za = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $bad = @($za.Entries | Where-Object {
+              $_.FullName.Contains('\') -or
+              -not ($_.FullName.StartsWith('WoWify/') -or $_.FullName.StartsWith('WoWify_FullPlayer/')) -or
+              $_.FullName -match '(?i)^WoWify/(linkdata|art)(/|$)' -or
+              $_.FullName -match '(?i)(^|/)linkdata(/|$)' -or
+              $_.FullName -eq 'WoWify_FullPlayer/UI/Harness.lua' -or
+              $_.FullName.StartsWith('WoWify_FullPlayer/media/src/')
+            })
+            if ($bad.Count -gt 0) {
+              $bad | ForEach-Object { Write-Error "Bad entry: $($_.FullName)" }
+              throw 'The addon archive layout is wrong.'
+            }
+            foreach ($need in 'WoWify/WoWify.toc', 'WoWify_FullPlayer/WoWify_FullPlayer.toc') {
+              if (-not ($za.Entries | Where-Object { $_.FullName -eq $need })) {
+                throw "$need is missing from the archive."
+              }
+            }
+          } finally { $za.Dispose() }
+
+      - name: Write checksums
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          $name = "WoWify-$env:VERSION.zip"
+          $h = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash.ToLower()
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::WriteAllText((Join-Path $out 'checksums.txt'), "$h  $name`n", $utf8)
+          Get-Content (Join-Path $out 'checksums.txt')
+
+      - name: Sign the checksums
+        working-directory: _companion
+        env:
+          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+        run: |
+          $sums = Join-Path $env:RUNNER_TEMP 'out/checksums.txt'
+          go run ./cmd/signsums sign $sums
+          if ($LASTEXITCODE -ne 0) { throw 'signing the checksums failed' }
+          go run ./cmd/signsums verify $sums
+          if ($LASTEXITCODE -ne 0) { throw 'the signature does not verify' }
+
+      # Git Bash on the runner, so the notes script runs the same as in CI. The
+      # subjects are only printed into a file, never evaluated.
+      - name: Write the release notes
+        shell: bash
+        run: bash tools/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          $tag = $env:GITHUB_REF_NAME
+          # Draft first, so a failed upload never leaves a public release with
+          # missing assets; publish only after every upload succeeded.
+          $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+          gh release create $tag --draft --title $tag --notes-file $notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          $names = "WoWify-$env:VERSION.zip", 'checksums.txt', 'checksums.txt.sig'
+          foreach ($name in $names) {
+            gh release upload $tag (Join-Path $out $name) --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $name" }
+          }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }

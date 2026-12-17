@@ -5,62 +5,36 @@ on:
   pull_request:
 
 jobs:
-  go:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: companion/go.mod
-      - run: cd companion && go vet ./...
-      - run: cd companion && go test ./...
-      # Known vulnerabilities the build can reach, the Go standard library's
-      # included: a failure here usually means the toolchain line in go.mod
-      # needs the newest patch release.
-      - run: cd companion && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - uses: golangci/golangci-lint-action@v8
-        with:
-          version: v2.16.0
-          working-directory: companion
-
-  extension:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node --test "spicetify/*.test.js"
-
   release-scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Addon version and release notes scripts
-        run: bash tools/addon-version.test.sh
+      - name: Release notes script
+        run: bash tools/release-notes.test.sh
 
   lua:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Runs the Lua half of the golden-vector suite (see
-      # companion/internal/protocol/testdata/golden.json). tests/run.lua is plain Lua 5.1
-      # (io.open, io.stderr, os.exit) and every path it builds is joined with
-      # a forward slash, so it runs here unchanged; tools/test.ps1 resolves
-      # the same interpreter name as a last resort, so the two cannot end up
-      # pinned to different Luas.
+      # The Lua specs read the protocol test vectors the companion's own tests
+      # read (internal/protocol/testdata/golden.json in its repository), so
+      # both sides are checked against the same file. They look for the
+      # companion beside this repository, where it sits on a developer's
+      # machine; the link below puts it there.
+      - uses: actions/checkout@v4
+        with:
+          repository: Ikuya-Addons/companion
+          path: _companion
+      - name: Put the companion beside this repository
+        run: ln -s "$GITHUB_WORKSPACE/_companion" "$GITHUB_WORKSPACE/../companion"
+      # tests/run.lua is plain Lua 5.1 (io.open, io.stderr, os.exit) and every
+      # path it builds is joined with a forward slash, so it runs here
+      # unchanged; tools/test.ps1 resolves the same interpreter name as a last
+      # resort, so the two cannot end up pinned to different Luas.
       - name: Install Lua 5.1
         run: sudo apt-get update && sudo apt-get install -y lua5.1
       - name: Lua specs
         run: lua5.1 tests/run.lua "$PWD" tests/*_spec.lua
-      - name: Determine luacheck args
-        id: luacheck_args
-        run: |
-          if [ -d "spike" ]; then
-            echo "args=addon tests spike --config .luacheckrc" >> $GITHUB_OUTPUT
-          else
-            echo "args=addon tests --config .luacheckrc" >> $GITHUB_OUTPUT
-          fi
       - uses: lunarmodules/luacheck@v1
         with:
-          args: ${{ steps.luacheck_args.outputs.args }}
+          args: addon tests --config .luacheckrc

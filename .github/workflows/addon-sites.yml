@@ -1,0 +1,25 @@
+name: Addon sites
+
+# The addon sites (CurseForge, Wago, WoWInterface). Started by hand for now: the
+# project is not listed on them yet. To publish from tags, add
+#   push:
+#     tags:
+#       - 'v*'
+# under "on:".
+on:
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and release
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
