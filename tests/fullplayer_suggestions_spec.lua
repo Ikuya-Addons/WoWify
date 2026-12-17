@@ -18,6 +18,7 @@ local function Rig(opts)
     WowStub.Reset()
     WowStub.SetTime(100)
     local main = { Link = {} }
+    assert(loadfile(MAIN .. "Locales/enUS.lua"))("WoWify", main)
     assert(loadfile(MAIN .. "State.lua"))("WoWify", main)
     assert(loadfile(MAIN .. "Link/Protocol.lua"))("WoWify", main)
     assert(loadfile(MAIN .. "Link/Search.lua"))("WoWify", main)

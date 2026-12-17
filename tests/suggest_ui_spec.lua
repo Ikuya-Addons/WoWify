@@ -76,7 +76,9 @@ local function Host(over)
     h.wants = over.wants == true
     h.over = false
     h.view = {
-        Render = function(lines, highlight) h.renders[#h.renders + 1] = { lines = lines, highlight = highlight } end,
+        Render = function(lines, highlight, first, rederive)
+            h.renders[#h.renders + 1] = { lines = lines, highlight = highlight, first = first, rederive = rederive }
+        end,
         Hide = function() h.hides = h.hides + 1 end,
         MouseOver = function() return h.over end,
     }
@@ -618,6 +620,183 @@ test("a theme token is the only colour source: the file holds no colour literal"
     assertEqual(source:find("OnUpdate", 1, true) == nil, true, "no OnUpdate")
 end)
 
+-- ---- Scrolling: the pure helpers and the controller's first-shown index ----
+
+local function NLines(n)
+    local out = {}
+    for i = 1, n do out[i] = { type = "recent", text = "term " .. i } end
+    return out
+end
+
+test("the mouse wheel moves the list two lines a notch and stops at both ends", function()
+    local S = Fresh()
+    assertEqual(S.WHEEL_LINES, 2, "two lines a notch")
+    assertEqual(S.WheelFirst(5, 1, 24), 3, "up (delta +1) shows earlier lines")
+    assertEqual(S.WheelFirst(1, 1, 24), 1, "stops at the top")
+    assertEqual(S.WheelFirst(2, 1, 24), 1, "a notch from the second line stops at the top")
+    assertEqual(S.WheelFirst(1, -1, 24), 3, "down shows later lines")
+    assertEqual(S.WheelFirst(16, -1, 24), 17, "stops at the last full page: 24 lines, 8 shown, first is 17")
+    assertEqual(S.WheelFirst(17, -1, 24), 17, "and stays there")
+    assertEqual(S.WheelFirst(3, -3, 24), 9, "a faster wheel moves further")
+end)
+
+test("fewer lines than fit never scroll", function()
+    local S = Fresh()
+    assertEqual(S.WheelFirst(1, -1, 8), 1, "exactly a page")
+    assertEqual(S.WheelFirst(1, -1, 3), 1, "three lines")
+    assertEqual(S.WheelFirst(1, -1, 0), 1, "none")
+    assertEqual(S.ClampFirst(4, 6), 1, "a stale offset is clamped")
+    assertEqual(S.KeepInView(1, 5, 6), 1, "the highlight is already in view")
+    assertEqual(S.Mark(8, 1), nil, "no position mark")
+    assertEqual(S.Mark(3, 1), nil, "no position mark for three lines")
+end)
+
+test("a lit line is kept in view by scrolling the least that is needed", function()
+    local S = Fresh()
+    assertEqual(S.KeepInView(1, 8, 24), 1, "the last visible line")
+    assertEqual(S.KeepInView(1, 9, 24), 2, "one past the bottom scrolls one line")
+    assertEqual(S.KeepInView(5, 4, 24), 4, "one above the top scrolls one line")
+    assertEqual(S.KeepInView(5, 8, 24), 5, "inside the page nothing moves")
+    assertEqual(S.KeepInView(5, 0, 24), 5, "no highlight, nothing moves")
+    assertEqual(S.KeepInView(17, 24, 24), 17, "the last line")
+    assertEqual(S.KeepInView(1, 24, 24), 17, "Up from the top wraps to the last line, shown at the bottom")
+end)
+
+test("a click on visible row r with first line o is line o + r - 1", function()
+    local S = Fresh()
+    assertEqual(S.ClickIndex(1, 3), 3, "unscrolled")
+    assertEqual(S.ClickIndex(9, 1), 9, "the first row of a scrolled list")
+    assertEqual(S.ClickIndex(9, 8), 16, "the last row")
+end)
+
+test("the position mark shows the visible part: its size and place for 9, 16 and 24 lines", function()
+    local S = Fresh()
+    local track = ns.Link.Suggest.MAX_VISIBLE * S.LINE_HEIGHT
+    local top, height = S.Mark(9, 1)
+    assertEqual(height, 199, "9 lines: 8/9 of the track")
+    assertEqual(top, 0, "at the top")
+    top, height = S.Mark(9, 2)
+    assertEqual(top + height, track, "the last page reaches the bottom")
+    top, height = S.Mark(16, 1)
+    assertEqual(height, 112, "16 lines: half the track")
+    assertEqual(top, 0)
+    top = S.Mark(16, 5)
+    assertEqual(top, 56, "halfway down for the middle page")
+    top, height = S.Mark(16, 9)
+    assertEqual(top + height, track, "16 lines, last page")
+    top, height = S.Mark(24, 1)
+    assertEqual(height, 75, "24 lines: a third of the track")
+    assertEqual(top, 0)
+    top, height = S.Mark(24, 17)
+    assertEqual(top + height, track, "24 lines, last page")
+    top = S.Mark(24, 9)
+    assertEqual(top, 75, "the middle page")
+    assertEqual(S.MARK_WIDTH, 2, "two pixels wide")
+end)
+
+test("the first shown line follows the highlight and goes back to the top on new text", function()
+    Fresh()
+    local clock = Clock()
+    local h = Host({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    assertEqual(h.last().first, 1, "starts at the top")
+    for _ = 1, 9 do h.d:OnKey("DOWN"); clock.now = clock.now + 1 end
+    assertEqual(h.last().highlight, 9)
+    assertEqual(h.last().first, 2, "the ninth line scrolls one")
+    for _ = 1, 15 do h.d:OnKey("DOWN"); clock.now = clock.now + 1 end
+    assertEqual(h.last().highlight, 24)
+    assertEqual(h.last().first, 17, "the last line shows at the bottom")
+    h.d:OnKey("DOWN"); clock.now = clock.now + 1
+    assertEqual(h.last().highlight, 0, "past the last line, none")
+    assertEqual(h.last().first, 17, "the list stays where it is")
+    h.d:OnKey("DOWN"); clock.now = clock.now + 1
+    assertEqual(h.last().highlight, 1, "and then the first line")
+    assertEqual(h.last().first, 1, "which is brought into view")
+    h.d:OnKey("UP"); clock.now = clock.now + 1
+    h.d:OnKey("UP"); clock.now = clock.now + 1
+    assertEqual(h.last().highlight, 24, "Up from none wraps to the last line")
+    assertEqual(h.last().first, 17, "shown at the bottom")
+    h.box.text = "tt"
+    h.d:OnTextChanged(true)
+    assertEqual(h.last().first, 1, "new text goes back to the top")
+    clock.done()
+end)
+
+test("the wheel scrolls the list and asks the view to find the line under the pointer", function()
+    Fresh()
+    local h = Host({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    h.d:OnWheel(-1)
+    assertEqual(h.last().first, 3, "one notch down")
+    assertEqual(h.last().rederive, true, "the hover is looked up again")
+    h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1)
+    h.d:OnWheel(-1)
+    assertEqual(h.last().first, 17, "the end")
+    local renders = #h.renders
+    h.d:OnWheel(-1)
+    assertEqual(#h.renders, renders, "nothing is drawn when the list cannot move")
+    h.d:OnWheel(1)
+    assertEqual(h.last().first, 15, "back up")
+end)
+
+test("the wheel does nothing on a closed list or one that fits", function()
+    Fresh()
+    local h = Host({ lines = NLines(5) })
+    h.d:OnFocusGained()
+    local renders = #h.renders
+    h.d:OnWheel(-1)
+    assertEqual(#h.renders, renders, "five lines fit")
+    local closed = Host({ lines = NLines(20) })
+    closed.d:OnWheel(-1)
+    assertEqual(#closed.renders, 0, "closed")
+end)
+
+test("lines that shrink under the offset clamp it, and a valid offset is kept when lines change", function()
+    Fresh()
+    local h = Host({ lines = NLines(24) })
+    h.d:OnFocusGained()
+    h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1); h.d:OnWheel(-1)
+    assertEqual(h.last().first, 9)
+    h.lines = NLines(20)
+    h.d:Refresh()
+    assertEqual(h.last().first, 9, "still valid: kept")
+    h.lines = NLines(10)
+    h.d:Refresh()
+    assertEqual(h.last().first, 3, "10 lines, 8 shown: the last full page starts at 3")
+    h.lines = NLines(5)
+    h.d:Refresh()
+    assertEqual(h.last().first, 1, "everything fits")
+end)
+
+test("a click on a scrolled list picks the line at its real index", function()
+    Fresh()
+    local h = Host({ lines = NLines(24) })
+    h.d:OnFocusGained()
+    h.d:OnWheel(-1); h.d:OnWheel(-1)
+    local first = h.last().first
+    h.d:ClickLine(ns.Suggest.ClickIndex(first, 3))
+    assertEqual(h.picks[1].text, "term " .. (first + 2), "row 3 of the scrolled list")
+end)
+
+test("the x on a scrolled recent line removes that line", function()
+    Fresh()
+    local h = Host({ lines = NLines(24) })
+    h.d:OnFocusGained()
+    h.d:OnWheel(-1); h.d:OnWheel(-1)
+    h.d:RemoveLine(ns.Suggest.ClickIndex(h.last().first, 2))
+    assertEqual(h.removes[1].text, "term " .. (h.last().first + 1), "row 2 of the scrolled list")
+end)
+
+test("closing the list puts it back at the top", function()
+    Fresh()
+    local h = Host({ lines = NLines(24) })
+    h.d:OnFocusGained()
+    h.d:OnWheel(-1)
+    h.d:Close()
+    h.d:OnFocusGained()
+    assertEqual(h.last().first, 1)
+end)
+
 test("a line is named and captioned the way its row is in the lists", function()
     local S = Fresh()
     local P = ns.Link.Protocol
@@ -636,6 +815,20 @@ test("a line is named and captioned the way its row is in the lists", function()
     assertEqual(name, "Band")
     assertEqual(caption, ns.Browser.RowTexts({ type = "index", search = true, kind = P.ROW_ARTIST,
         name = "Band", sub = "", count = 0 }).bottom)
+end)
+
+test("a library or Spotify line is captioned by its label, and without one by its row's second line", function()
+    local S = Fresh()
+    local P = ns.Link.Protocol
+    local _, caption = S.LineTexts({ type = "spotify", item = 0, kind = P.ROW_SONG, name = "Dancing Queen",
+        sub = "ABBA", count = 230, label = "Song - ABBA" })
+    assertEqual(caption, "Song - ABBA", "the label, not the artist alone")
+    _, caption = S.LineTexts({ type = "library", item = 0, kind = P.ROW_PLAYLIST, name = "Mix", sub = "me",
+        count = 3, label = "Playlist - me" })
+    assertEqual(caption, "Playlist - me", "a library line too")
+    _, caption = S.LineTexts({ type = "spotify", item = 0, kind = P.ROW_SONG, name = "Dancing Queen", sub = "ABBA",
+        count = 230 })
+    assertEqual(caption, "ABBA", "a line made without a label keeps the row's caption")
 end)
 
 test("a line's picture is its stored cover cell, the heart for Liked Songs, the glass for a recent search", function()
@@ -720,16 +913,17 @@ local Methods = { Frame = {}, Texture = {}, FontString = {} }
 
 local function Common(kind)
     local m = Methods[kind]
-    function m.SetPoint(_, point, rel, relPoint, x, y)
+    function m.SetPoint(self, point, rel, relPoint, x, y)
         Check(ANCHORS[point], "SetPoint point " .. tostring(point))
         Check(type(rel) == "table", "SetPoint relativeTo")
         if relPoint ~= nil then Check(ANCHORS[relPoint], "SetPoint relativePoint") end
         if x ~= nil then Numbers("SetPoint", x, y) end
+        self.pointX, self.pointY = x, y
     end
     function m.ClearAllPoints() end
     function m.SetSize(_, w, h) Numbers("SetSize", w, h) end
-    function m.SetWidth(_, w) Numbers("SetWidth", w) end
-    function m.SetHeight(_, h) Numbers("SetHeight", h) end
+    function m.SetWidth(self, w) Numbers("SetWidth", w); self.width = w end
+    function m.SetHeight(self, h) Numbers("SetHeight", h); self.height = h end
     function m.Show(self) SetShownFlag(self, true) end
     function m.Hide(self) SetShownFlag(self, false) end
     function m.IsShown(self) return self.shown end
@@ -770,6 +964,10 @@ do
     function f.EnableMouse(self, enabled)
         Check(type(enabled) == "boolean", "EnableMouse")
         self.mouseEnabled = enabled
+    end
+    function f.EnableMouseWheel(self, enabled)
+        Check(type(enabled) == "boolean", "EnableMouseWheel")
+        self.wheelEnabled = enabled
     end
     function f.IsVisible(self) return Visible(self) end
     function f.IsMouseOver(self) return self.mouseOver == true end
@@ -979,7 +1177,105 @@ end)
 test("a list longer than the limit shows no more than the limit", function()
     local h = ViewRig({ lines = Recents(10) })
     h.d:OnFocusGained()
-    assertEqual(#h.dropdown().children, ns.Link.Suggest.MAX_LINES)
+    assertEqual(#h.dropdown().children, ns.Link.Suggest.MAX_VISIBLE)
+    h.done()
+end)
+
+test("the dropdown is as tall as its lines up to eight, with the position mark only beyond that", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    assertEqual(#dd.children, 8, "eight row frames, made once")
+    assertEqual(dd.height, ns.Suggest.Height(8), "the height of eight lines")
+    assertEqual(dd.Mark.shown, true, "more lines than fit: a mark")
+    assertEqual(dd.Mark.height, 75, "a third of the track")
+    h.lines = NLines(5)
+    h.d:Refresh()
+    assertEqual(dd.height, ns.Suggest.Height(5), "the height of five lines")
+    assertEqual(dd.Mark.shown, false, "no mark when everything fits")
+    h.lines = NLines(8)
+    h.d:Refresh()
+    assertEqual(dd.Mark.shown, false, "no mark for exactly eight")
+    h.done()
+end)
+
+test("the wheel over the dropdown is taken by it and scrolls the rows it shows", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    assertEqual(dd.wheelEnabled, true, "the dropdown takes the wheel, so it does not reach the page under it")
+    assertEqual(type(dd.scripts.OnMouseWheel), "function")
+    dd.scripts.OnMouseWheel(dd, -1)
+    for i = 1, 8 do assertEqual(dd.children[i].Name.text, "term " .. (i + 2), "row " .. i) end
+    dd.scripts.OnMouseWheel(dd, -1); dd.scripts.OnMouseWheel(dd, -1); dd.scripts.OnMouseWheel(dd, -1)
+    dd.scripts.OnMouseWheel(dd, -1); dd.scripts.OnMouseWheel(dd, -1); dd.scripts.OnMouseWheel(dd, -1)
+    dd.scripts.OnMouseWheel(dd, -1)
+    assertEqual(dd.children[1].Name.text, "term 17", "the last page")
+    assertEqual(dd.children[8].Name.text, "term 24")
+    assertEqual(-dd.Mark.pointY - ns.Suggest.PAD, 149, "the mark is at the bottom")
+    dd.scripts.OnMouseWheel(dd, 1)
+    assertEqual(dd.children[1].Name.text, "term 15", "and back up")
+    h.done()
+end)
+
+test("a scrolled list with fewer lines hides the rows it no longer needs", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    dd.scripts.OnMouseWheel(dd, -1)
+    h.lines = NLines(3)
+    h.d:Refresh()
+    assertEqual(dd.children[1].Name.text, "term 1", "back at the top")
+    assertEqual(Visible(dd.children[3]), true)
+    for i = 4, 8 do assertEqual(dd.children[i].shown, false, "row " .. i .. " hidden") end
+    h.done()
+end)
+
+test("the lit line is drawn on the row it is on after a scroll", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    for _ = 1, 10 do h.d:OnKey("DOWN"); h.clock.now = h.clock.now + 1 end
+    assertEqual(h.d.keys.highlight, 10)
+    -- 10 lit: first is 3, so it is the eighth row.
+    assertEqual(dd.children[8].Name.text, "term 10")
+    assertEqual(dd.children[8].Hover.shown, true, "lit")
+    assertEqual(dd.children[1].Hover.shown, false, "the old first row is not")
+    dd.scripts.OnMouseWheel(dd, 1)
+    assertEqual(dd.children[8].Name.text, "term 8", "scrolled up one notch: first is 1")
+    assertEqual(dd.children[8].Hover.shown, false, "term 8 is not the lit line")
+    assertEqual(dd.children[2].Hover.shown, false, "and the lit line is below the page: no row is lit")
+    h.done()
+end)
+
+test("a press on a scrolled row picks the line at first + row, and so does its x", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    dd.scripts.OnMouseWheel(dd, -1)
+    dd.scripts.OnMouseWheel(dd, -1)
+    local row = dd.children[3]
+    row.scripts.OnMouseDown(row, "LeftButton")
+    assertEqual(h.picks[1].text, "term 7", "first is 5, row 3 is line 7")
+    h.lines = NLines(24)
+    h.d:OnFocusGained()
+    dd.scripts.OnMouseWheel(dd, -1)
+    local x = dd.children[2].Remove
+    x.scripts.OnMouseDown(x, "LeftButton")
+    assertEqual(h.removes[1].text, "term 4", "first is 3, row 2 is line 4")
+    h.done()
+end)
+
+test("a wheel notch looks the pointer up again, and the line under it is the lit one", function()
+    local h = ViewRig({ lines = NLines(24), text = "t" })
+    h.d:OnFocusGained()
+    local dd = h.dropdown()
+    dd.children[1].over = true
+    dd.children[3].mouseOver = true
+    dd.scripts.OnMouseWheel(dd, -1)
+    assertEqual(dd.children[1].Hover.shown, false, "no longer under the pointer")
+    assertEqual(dd.children[3].Hover.shown, true, "the row the pointer is on")
+    assertEqual(dd.children[3].Name.text, "term 5")
     h.done()
 end)
 

@@ -18,6 +18,7 @@ local function Fresh()
     WowStub.SetTime(100)
     ns = { Link = {} }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/SongCovers.lua"))("WoWify", ns)

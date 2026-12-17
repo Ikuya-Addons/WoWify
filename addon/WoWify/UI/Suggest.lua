@@ -58,6 +58,7 @@ local COVER_INSET = 6 -- from the left edge of a line to its picture
 local TEXT_GAP = 6
 local MAX_CAPTION_WIDTH = 140
 local REMOVE_SIZE = 20
+local MARK_INSET = 2 -- from the dropdown's right edge to the position mark
 local GLASS_TEXTURE = "Interface/Common/UI-Searchbox-Icon"
 local GLASS_SIZE = 12
 local GLASS_OFFSET_X, GLASS_OFFSET_Y = 2, -2 -- the glass is drawn up and left of the middle of its file
@@ -70,6 +71,62 @@ local GLASS_OFFSET_X, GLASS_OFFSET_Y = 2, -2 -- the glass is drawn up and left o
 function Suggest.Height(count)
     if count == 0 then return 0 end
     return count * Suggest.LINE_HEIGHT + 2 * Suggest.PAD
+end
+
+-- SCROLLING. The list holds up to ns.Link.Suggest.MAX_LINES lines and shows
+-- ns.Link.Suggest.MAX_VISIBLE at once, from line `first` (1-based) on. The count
+-- shown at once is the builder's, read when needed, never copied.
+Suggest.WHEEL_LINES = 2   -- lines a wheel notch moves
+Suggest.MARK_WIDTH = 2    -- the position mark's width, in screen pixels
+Suggest.MARK_MIN_HEIGHT = 8
+
+local function PageSize()
+    return ns.Link.Suggest.MAX_VISIBLE
+end
+
+-- Suggest.MaxFirst(count) -> the first line of the last full page (1 when it all fits).
+function Suggest.MaxFirst(count)
+    return math.max(1, (count or 0) - PageSize() + 1)
+end
+
+-- Suggest.ClampFirst(first, count) -> `first` brought into 1 .. MaxFirst(count).
+function Suggest.ClampFirst(first, count)
+    return math.max(1, math.min(first or 1, Suggest.MaxFirst(count)))
+end
+
+-- Suggest.WheelFirst(first, delta, count) -> the first line after a wheel move of
+-- `delta` notches (positive: the wheel rolled up, showing earlier lines).
+function Suggest.WheelFirst(first, delta, count)
+    return Suggest.ClampFirst((first or 1) - delta * Suggest.WHEEL_LINES, count)
+end
+
+-- Suggest.KeepInView(first, highlight, count) -> the first line that keeps line
+-- `highlight` (0 for none) on the page, moving the page by the least needed.
+function Suggest.KeepInView(first, highlight, count)
+    first = Suggest.ClampFirst(first, count)
+    if not highlight or highlight < 1 then return first end
+    if highlight < first then return highlight end
+    local last = first + PageSize() - 1
+    if highlight > last then return Suggest.ClampFirst(highlight - PageSize() + 1, count) end
+    return first
+end
+
+-- Suggest.ClickIndex(first, row) -> the line a press on visible row `row` (1-based) means.
+function Suggest.ClickIndex(first, row)
+    return (first or 1) + row - 1
+end
+
+-- Suggest.Mark(count, first) -> top, height (pixels, from the top of the line area)
+-- of the position mark, or nil when every line fits. The track is the lines' own
+-- height; the bar is the share of the lines that is shown, at the matching place.
+function Suggest.Mark(count, first)
+    local page = PageSize()
+    if (count or 0) <= page then return nil end
+    local track = page * Suggest.LINE_HEIGHT
+    local height = math.max(Suggest.MARK_MIN_HEIGHT, math.floor(track * page / count + 0.5))
+    local maxFirst = Suggest.MaxFirst(count)
+    local at = (Suggest.ClampFirst(first, count) - 1) / (maxFirst - 1)
+    return math.floor((track - height) * at + 0.5), height
 end
 
 -- Suggest.CloseCheck(hasFocus, mouseOver, checks) -> "keep" | "recheck" | "close"
@@ -123,7 +180,7 @@ function Suggest.LineTexts(line)
     if kind == "searching" then return ns.L.WOWIFY_SUGGEST_SEARCHING, "" end
     if kind == "clear" then return ns.L.WOWIFY_SUGGEST_CLEAR, "" end
     local texts = ns.Browser.RowTexts(AsRow(line))
-    return texts.top, texts.bottom
+    return texts.top, line.label or texts.bottom
 end
 
 -- Suggest.PictureFor(line) -> path, kind, left, right, top, bottom | nil
@@ -157,6 +214,7 @@ function Suggest.NewController(opts, view)
         opts = opts, view = view,
         keys = ns.Link.SuggestKeys.New(),
         lines = NO_LINES, selectable = 0,
+        first = 1, -- the first line shown (see SCROLLING)
         shown = false, gaveUp = false,
         token = 0, queued = false,
     }, Controller)
@@ -234,7 +292,7 @@ function Controller:Sync()
     local keys = self.keys
     if keys.open then
         self.shown = true
-        self.view.Render(self.lines, keys.highlight)
+        self.view.Render(self.lines, keys.highlight, self.first)
     elseif self.shown then
         self.shown = false -- before Hide: the frame's own OnHide asks
         self.view.Hide()
@@ -258,12 +316,28 @@ function Controller:Refresh(event, typed)
     self.lines = lines
     self.selectable = ns.Link.Suggest.SelectableCount(lines)
     self:Step(event or "lines", self.selectable)
+    -- New text or a new focus starts at the top; otherwise the page stays where it is
+    -- while it is still valid, and the lit line is kept on it.
+    if event == "text" or event == "focus" then self.first = 1 end
+    self.first = Suggest.KeepInView(self.first, self.keys.highlight, #lines)
     self:Sync()
+end
+
+-- OnWheel(delta): a mouse wheel notch over the dropdown (positive: rolled up).
+-- Moves the page WHEEL_LINES lines a notch, within the lines there are; the view is
+-- told to look up which line is under the pointer, as the rows have new content.
+function Controller:OnWheel(delta)
+    if not self.keys.open then return end
+    local first = Suggest.WheelFirst(self.first, delta, #self.lines)
+    if first == self.first then return end
+    self.first = first
+    self.view.Render(self.lines, self.keys.highlight, first, true)
 end
 
 function Controller:Close()
     self.token = self.token + 1
     self:Step("blur", 0)
+    self.first = 1
     self.lines, self.selectable = NO_LINES, 0
     self:Sync()
     self:CancelGiveUp()
@@ -292,6 +366,7 @@ function Controller:OnKey(key)
     self.lastAt, self.lastKey = now, arrow
     if self.keys.open then
         self:Step(arrow, self.selectable)
+        self.first = Suggest.KeepInView(self.first, self.keys.highlight, #self.lines)
         self:Sync()
         return true
     end
@@ -466,6 +541,12 @@ local function BindRow(row, line, theme, lit)
     if isRecent then rightEdge = -(COVER_INSET + REMOVE_SIZE) end
 
     local captionText = row.Caption
+    if caption ~= "" then
+        -- A long label ("Playlist - owner") is cut to the caption's most; measured
+        -- without a width left over from the line this row showed before.
+        captionText:SetWidth(0)
+        caption = ns.Widgets.Truncate(caption, MAX_CAPTION_WIDTH, captionText)
+    end
     captionText:SetText(caption)
     row.Name:SetText(name)
     row.Name:ClearAllPoints()
@@ -487,7 +568,7 @@ end
 -- The frames are made on the first Render. Returns the view the controller
 -- draws through (its `controller` field is set by Create).
 local function NewView(parent, opts)
-    local view = {}
+    local view = { first = 1 } -- first: the line the top row shows (the controller's, as last drawn)
     local frame
     local rows = {}
 
@@ -524,7 +605,9 @@ local function NewView(parent, opts)
 
         -- Acts on the mouse going down: see the header.
         row:SetScript("OnMouseDown", function(self, button)
-            if button == "LeftButton" and view.controller then view.controller:ClickLine(self.index) end
+            if button == "LeftButton" and view.controller then
+                view.controller:ClickLine(Suggest.ClickIndex(view.first, self.index))
+            end
         end)
         row:SetScript("OnEnter", function(self)
             self.over = true
@@ -536,7 +619,9 @@ local function NewView(parent, opts)
             PaintRowHover(self)
         end)
         remove:SetScript("OnMouseDown", function(_, button)
-            if button == "LeftButton" and view.controller then view.controller:RemoveLine(row.index) end
+            if button == "LeftButton" and view.controller then
+                view.controller:RemoveLine(Suggest.ClickIndex(view.first, row.index))
+            end
         end)
         remove:SetScript("OnEnter", function(self)
             local theme_ = ns.Themes.Current()
@@ -570,8 +655,22 @@ local function NewView(parent, opts)
         frame.Bg = frame:CreateTexture(nil, "BACKGROUND")
         frame.Bg:SetAllPoints(frame)
         frame.Border = MakeBorder(frame)
+        -- The wheel over the dropdown scrolls it and goes no further (a frame that takes
+        -- the wheel is not passed over for the list or page under it).
+        -- UNVERIFIED: EnableMouseWheel / OnMouseWheel on this client, and that the row
+        -- buttons (mouse on, wheel off) leave the wheel to this frame.
+        frame:EnableMouseWheel(true)
+        frame:SetScript("OnMouseWheel", function(_, delta)
+            if view.controller then view.controller:OnWheel(delta) end
+        end)
+        -- The position mark: drawn only while there are more lines than fit.
+        frame.Mark = frame:CreateTexture(nil, "OVERLAY")
+        ns.Widgets.SetHairline(frame.Mark, "w", Suggest.MARK_WIDTH)
+        frame.Mark:Hide()
         ns.Widgets.AttachThemeAutoRestyle(frame, function(theme)
             local bg, edge = theme.barBg, theme.buttonBorder
+            local mark = theme.textMuted
+            frame.Mark:SetColorTexture(mark.r, mark.g, mark.b, mark.a)
             frame.Bg:SetColorTexture(bg.r, bg.g, bg.b, bg.a)
             for _, line in ipairs(frame.Border) do
                 line:SetColorTexture(edge.r, edge.g, edge.b, edge.a)
@@ -582,17 +681,24 @@ local function NewView(parent, opts)
         end)
     end
 
-    function view.Render(lines, highlight)
+    -- Binds the lines first .. first + MAX_VISIBLE - 1 to the row frames (made once) and
+    -- hides the rows that are not needed. `rederive`: the rows have new content under a
+    -- pointer that did not move (a wheel notch), so which row it is over is asked again.
+    function view.Render(lines, highlight, first, rederive)
         if not frame then Build() end
         local theme = ns.Themes.Current()
-        local count = math.min(#lines, ns.Link.Suggest.MAX_LINES)
+        local total = #lines
+        first = Suggest.ClampFirst(first, total)
+        view.first = first
+        local count = math.min(total - first + 1, ns.Link.Suggest.MAX_VISIBLE)
         for i = 1, count do
             local row = rows[i]
             if not row then
                 row = MakeRow(i)
                 rows[i] = row
             end
-            BindRow(row, lines[i], theme, i == highlight)
+            if rederive then row.over = CursorOver(row) end
+            BindRow(row, lines[first + i - 1], theme, first + i - 1 == highlight)
             row:Show()
         end
         for i = count + 1, #rows do
@@ -600,6 +706,15 @@ local function NewView(parent, opts)
             rows[i]:Hide()
         end
         frame:SetHeight(Suggest.Height(count))
+        local top, height = Suggest.Mark(total, first)
+        if top then
+            frame.Mark:ClearAllPoints()
+            frame.Mark:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -MARK_INSET, -(Suggest.PAD + top))
+            frame.Mark:SetHeight(height)
+            frame.Mark:Show()
+        else
+            frame.Mark:Hide()
+        end
         if not frame:IsShown() then frame:Show() end
     end
 

@@ -5,16 +5,46 @@ local _, ns = ...
 --   { type = "recent", text }
 --   { type = "library", item, kind, name, sub, art, count }   item: 0-based row of the library index
 --   { type = "spotify", item, kind, name, sub, art, count }   item: 0-based row of the search result
+-- (both with `label`: what the line is, then its sub, see Suggest.Label)
 --   { type = "searching" }                                     always last, cannot be picked
 --   { type = "clear" }                                         last when present
 local Suggest = {}
 ns.Link = ns.Link or {}
 ns.Link.Suggest = Suggest
 
-Suggest.MAX_LINES = 8
+Suggest.MAX_VISIBLE = 8  -- lines the dropdown shows at once; the rest scroll
+Suggest.MAX_LINES = 24   -- lines Build returns at most
 Suggest.MAX_RECENT_MATCHES = 3
-Suggest.MAX_LIBRARY_MATCHES = 3
-Suggest.MAX_RECENTS_SHOWN = 7
+Suggest.MAX_LIBRARY_MATCHES = 5
+Suggest.MAX_RECENTS_SHOWN = 10
+
+local LABEL_SEPARATOR = " - " -- the detail header's (Browser.DetailMeta)
+
+-- Suggest.Label(kind, sub) -> what a line is, then its sub when it has one:
+-- "Artist", "Song - <artist>", "Album - <artist>", "Playlist - <owner>". An artist
+-- and Liked Songs get their kind word alone. Plain concatenation: the texts have
+-- been escaped for display and are never read as patterns.
+function Suggest.Label(kind, sub)
+    local L, P = ns.L, ns.Link.Protocol
+    local word, alone
+    if kind == P.ROW_ARTIST then
+        word, alone = L.WOWIFY_SEARCH_ARTIST, true
+    elseif kind == P.ROW_SONG then
+        word = L.WOWIFY_SEARCH_SONG
+    elseif kind == P.ROW_COMPILATION then
+        word = L.WOWIFY_PANE_PLAYLISTS_KIND_COMPILATION
+    elseif P.IsAlbumRow(kind) then
+        word = L.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM
+    elseif kind == P.ROW_LIKED then
+        word, alone = L.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST, true
+    elseif kind == P.ROW_PLAYLIST then
+        word = L.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST
+    else
+        return ""
+    end
+    if alone or type(sub) ~= "string" or sub == "" then return word end
+    return word .. LABEL_SEPARATOR .. sub
+end
 Suggest.LIBRARY_SCAN_LIMIT = 1000
 Suggest.GIVE_UP_SECONDS = 8
 
@@ -66,7 +96,20 @@ end
 
 local function ResultLine(kind, item, row)
     return { type = kind, item = item, kind = row.kind, name = row.name,
-        sub = row.sub, art = row.art, count = row.count }
+        sub = row.sub, art = row.art, count = row.count, label = Suggest.Label(row.kind, row.sub) }
+end
+
+-- The kind family a playlist or album line is compared within; nil for any other.
+local function Family(kind)
+    local P = ns.Link.Protocol
+    if kind == P.ROW_PLAYLIST then return "playlist" end
+    if P.IsAlbumRow(kind) then return "album" end
+    return nil
+end
+
+-- The key a library line is known by to the duplicate rule: family, name and sub as shown.
+local function DuplicateKey(family, name, sub)
+    return family .. "\1" .. tostring(name) .. "\1" .. tostring(sub or "")
 end
 
 function Suggest.Build(input)
@@ -100,6 +143,7 @@ function Suggest.Build(input)
     -- Names that came over the link are escaped for display (each | doubled).
     local escaped = typed:gsub("|", "||")
     local escapedQuery = lower(escaped)
+    local listed -- library playlists and albums already in the list, for the duplicate rule
     local rows = input.libraryRows
     if rows then
         local P = ns.Link.Protocol
@@ -115,7 +159,13 @@ function Suggest.Build(input)
         Ordered(found)
         for i = 1, math.min(#found, Suggest.MAX_LIBRARY_MATCHES) do
             local index = found[i].index
-            lines[#lines + 1] = ResultLine("library", index - 1, rows[index])
+            local row = rows[index]
+            lines[#lines + 1] = ResultLine("library", index - 1, row)
+            local family = Family(row.kind)
+            if family then
+                listed = listed or {}
+                listed[DuplicateKey(family, row.name, row.sub)] = true
+            end
         end
     end
 
@@ -127,11 +177,13 @@ function Suggest.Build(input)
             for i = 1, #list do
                 if #lines >= MAX then break end
                 local row = list[i]
-                if not (skip and skip[row.kind]) then
+                local family = listed and Family(row.kind)
+                local repeated = family and listed[DuplicateKey(family, row.name, row.sub)]
+                if not (repeated or (skip and skip[row.kind])) then
                     lines[#lines + 1] = ResultLine("spotify", i - 1, row)
                 end
             end
-        elseif spotify.wanted == true and spotify.gaveUp ~= true then
+        elseif spotify.wanted == true and spotify.gaveUp ~= true and #lines < MAX then
             lines[#lines + 1] = { type = "searching" }
         end
     end
