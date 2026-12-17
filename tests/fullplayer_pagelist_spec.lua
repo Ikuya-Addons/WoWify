@@ -895,7 +895,7 @@ test("the page is rebuilt when the pictures start, the length, the mode or the l
         rebuilds = rig.rebuilds
         rig.state.title = "Song 5"
         rig.paint({ title = true })
-        assertEqual(rig.rebuilds, rebuilds + 1, "the playing mark moved")
+        assertEqual(rig.rebuilds, rebuilds, "the playing mark moves in place, nothing is rebuilt")
         rebuilds = rig.rebuilds
         rig.address = { kind = "list", item = 4 }
         rig.page.Show(rig.address, { columns = 3 })
@@ -955,5 +955,100 @@ test("a list opened from search tells the Search model how many rows the page sh
         o.onLastVisible(2, o.getData())
         assertEqual(rig.searchViewRows[#rig.searchViewRows], 8, "400 units of 52")
         assertEqual(#rig.viewRows, 0, "not the library's count")
+    end)
+end)
+
+test("a button that changed owner and came back shows the song picture again", function()
+    With(nil, function(rig)
+        rig.view = PictureView(4, { { 2, 5 } })
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        -- A button the way the pane meets it: no owner yet, and the pane hides its regions
+        -- when the owner changes.
+        local button = rig.button(rows[1])
+        button.ownerList = nil
+        rawset(button, "Hover", false); rawset(button, "Pressed", false); rawset(button, "Divider", false)
+        function button:GetRegions() return self.FLCover, self.FLTitle end
+        local bind = rig.paneList.BindButtonToList
+        o.renderRow(button, rows[1], 1, bind(button, rig.list))
+        assertEqual(button.FLCover.shown, true)
+        bind(button, { another = true }) -- the sidebar takes it: every region is hidden
+        assertEqual(button.FLCover.shown, false)
+        o.renderRow(button, rows[1], 1, bind(button, rig.list))
+        assertEqual(button.FLCover.shown, true, "the picture is back")
+        assertEqual(button.FLCover.texture, "art2")
+    end)
+end)
+
+test("the Title heading follows the text start when the list gains pictures, once", function()
+    With(nil, function(rig)
+        rig.view = { mode = "detail", rows = Songs(6), loading = false, failed = false, total = 6 }
+        rig.build()
+        local heading
+        for _, child in ipairs(rig.parent.children) do
+            for _, region in ipairs(child.children or {}) do
+                if region.text == "FULLPLAYER_COL_TITLE" then heading = region end
+            end
+        end
+        local points = {}
+        function heading:ClearAllPoints() points[#points + 1] = "clear" end
+        function heading:SetPoint(_, _, _, x) points[#points + 1] = x end
+        rig.paint(nil)
+        assertEqual(#points, 0, "a list without pictures leaves it where it was")
+        rig.view = PictureView(6, { { 2, 1 } })
+        rig.paint({ openList = true })
+        assertEqual(points[1], "clear")
+        assertEqual(points[2], rig.ns.PageList.TextLeft(true))
+        rig.view = Fold(rig.view, { [2] = { 3, 4 } })
+        rig.paint({ openList = true })
+        assertEqual(#points, 2, "not again while the room stays")
+        rig.view = { mode = "detail", rows = Songs(6), loading = false, failed = false, total = 6 }
+        rig.paint({ openList = true })
+        assertEqual(points[4], rig.ns.PageList.TextLeft(false), "back where it was")
+    end)
+end)
+
+test("another song playing moves the playing marker in two rows of a long list and builds nothing", function()
+    With(nil, function(rig)
+        rig.view = PictureView(5000, {})
+        rig.state.title, rig.state.artist = "Song 2", "Artist"
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local tables = {}
+        for i = 1, #data do tables[i] = data[i] end
+        local on = {}
+        for _, index in ipairs({ 1, 2, 3, 4 }) do
+            local b = rig.button(data[index])
+            function b:GetElementData() return { data = data[index], index = index } end
+            o.renderRow(b, data[index], index)
+            rig.list.ScrollBox.frames[#rig.list.ScrollBox.frames + 1] = b
+            on[index] = b
+        end
+        assertEqual(on[2].FLTitle.textColour, 6, "song 2 is playing")
+        local rebuilds, songs = rig.rebuilds, 0
+        local build = rig.ns.Rows.Songs
+        rig.ns.Rows.Songs = function(...) songs = songs + 1; return build(...) end
+        rig.state.title = "Song 4"
+        rig.paint({ title = true })
+        assertEqual(songs, 0, "no row is built")
+        assertEqual(rig.rebuilds, rebuilds, "the provider is kept")
+        assertEqual(o.getData(), data, "the same rows")
+        for i = 1, #data do
+            if data[i] ~= tables[i] then error("row " .. i .. " is a new table") end
+        end
+        assertEqual(data[2].isPlaying, false)
+        assertEqual(data[4].isPlaying, true)
+        assertEqual(#rig.rebinds, 2, "two visible rows drawn again")
+        assertEqual(on[2].FLTitle.textColour, 4, "the old one lost its accent")
+        assertEqual(on[4].FLTitle.textColour, 6, "the new one has it")
+        rig.rebinds = {}
+        rig.state.title = "Not in the list"
+        rig.paint({ title = true })
+        assertEqual(data[4].isPlaying, false)
+        assertEqual(#rig.rebinds, 1)
+        rig.paint({ title = true })
+        assertEqual(#rig.rebinds, 1, "nothing moves when nothing changed")
     end)
 end)

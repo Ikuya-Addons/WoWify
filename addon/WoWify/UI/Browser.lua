@@ -505,6 +505,8 @@ local function OnSongListChanged(_, state)
         Browser.ForgetSongArt()
         return
     end
+    if not library then songScanned.library = nil end
+    if not searchOpen then songScanned.search = nil end
     if library and library.songArt then
         Browser.PreloadSongArt(library.rows, songScanned.library)
         songScanned.library = library.rows
@@ -1199,8 +1201,10 @@ end
 
 -- `picking` is whether a song row offers the Listen Along pick buttons instead
 -- of its length.
-local function RenderRowFor(button, data, picking)
+local function RenderRowFor(button, data, picking, isFirstBind)
     EnsureRowTexts(button)
+    -- A button that changed owner has had every region hidden by the pane: the square holds nothing.
+    if isFirstBind then button.BrowserCoverSpec = nil end
     local theme = ns.Themes.Current()
     local texts = Browser.RowTexts(data)
     local top, bottom, right = button.BrowserTop, button.BrowserBottom, button.BrowserRight
@@ -1283,16 +1287,17 @@ local function RenderRowFor(button, data, picking)
         texts.layout == "two" and StringWidth(bottom) or 0, RowBoxWidth(button, reserve, left))
 end
 
-local function RenderRow(button, data)
-    RenderRowFor(button, data, pick ~= nil)
+local function RenderRow(button, data, _, isFirstBind)
+    RenderRowFor(button, data, pick ~= nil, isFirstBind)
 end
 
 -- Browser.RenderRow(button, data, picking): draws one display row (index rows with a
 -- cover, tracks, headings, status rows) the way the Playlists window does, for
 -- another window built on the list pane. `picking` true draws a song row with
--- the two pick buttons (Browser.PickZoneFor places a click on them).
-function Browser.RenderRow(button, data, picking)
-    RenderRowFor(button, data, picking == true)
+-- the two pick buttons (Browser.PickZoneFor places a click on them). `isFirstBind` is the list
+-- pane's fourth argument: true when the button just came from another owner.
+function Browser.RenderRow(button, data, picking, isFirstBind)
+    RenderRowFor(button, data, picking == true, isFirstBind == true)
 end
 
 -- Sizes other windows built like this one share, in UI units.

@@ -252,9 +252,11 @@ end
 -- they scroll in. Returns false when the scroll box cannot walk its rows (the
 -- caller then rebuilds the list).
 function List.RebindChanged(scrollBox, changed, render)
-    -- UNVERIFIED: ScrollBoxListMixin:ForEachFrame(func) walks the frames on
-    -- screen and a frame's GetElementData() returns what the provider holds
-    -- (here { data, index }); guarded, and the pane rebuilds when it is absent.
+    -- ScrollBoxListMixin:ForEachFrame(func) walks the frames on screen (func gets the
+    -- frame and its element data) and a frame's GetElementData() returns what the
+    -- provider holds (here { data, index }). Both are verified against the client's
+    -- FrameXML source for the mainline family, not yet run in game on Forever; the
+    -- guard stays, and the pane rebuilds when ForEachFrame is absent.
     if type(scrollBox) ~= "table" or type(scrollBox.ForEachFrame) ~= "function" then
         return false
     end

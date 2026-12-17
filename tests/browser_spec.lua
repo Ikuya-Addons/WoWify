@@ -785,3 +785,19 @@ test("RenderRow shows a song's picture again after a heading or a status row use
     Browser.RenderRow(button, SongRow(9, 5))
     assertEqual(cover.shown, true)
 end)
+
+test("RenderRow shows a song's picture again when the pane hid the square for a new owner", function()
+    local Browser, ns, button = RowRig()
+    local cover = button.texture
+    Browser.RenderRow(button, SongRow(9, 5), false, true)
+    assertEqual(cover.shown, true, "drawn")
+    -- Another pane took the button: the list pane hides every region it does not manage.
+    cover:Hide()
+    Browser.RenderRow(button, SongRow(9, 5), false, true)
+    assertEqual(cover.shown, true, "drawn again on the first bind for this owner")
+    assertEqual(cover.path, ns.Player.ArtFilePath(9))
+    assertEqual(cover.coord, "0.25 0.5 0.25 0.5")
+    local sets = cover.sets
+    Browser.RenderRow(button, SongRow(9, 5), false, false)
+    assertEqual(cover.sets, sets, "a later bind of the same picture still sets nothing")
+end)

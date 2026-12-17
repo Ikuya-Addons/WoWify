@@ -789,7 +789,9 @@ local function EnsureBuilt()
     list = ns.Panes.List.Create(body, {
         rowHeight = m.rowHeight,
         getData = GetData,
-        renderRow = function(button, data) ns.Browser.RenderRow(button, data, Picking()) end,
+        renderRow = function(button, data, _, isFirstBind)
+            ns.Browser.RenderRow(button, data, Picking(), isFirstBind)
+        end,
         onClick = OnRowClick,
         onRightClick = OnRowRightClick,
         isClickable = IsRowClickable,

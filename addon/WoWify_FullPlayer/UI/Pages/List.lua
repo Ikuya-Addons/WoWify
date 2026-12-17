@@ -127,6 +127,7 @@ local shownAt = 0 -- GetTime() of the last show
 local fontEpoch = 0 -- changes with the theme: rows set their fonts again
 local model = EMPTY -- the display rows
 local pendingChanged = nil -- the display rows patched in place since the list last drew them
+local shownRoom = false -- whether the title heading stands where a list with pictures puts its text
 local rowsCache = {} -- what UpdateDisplay keeps of the display rows
 local current = { kind = nil, item = nil } -- the address on show
 local lastStatus, shownStatus
@@ -399,8 +400,10 @@ local function BindCover(button, data)
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
-local function RenderRowBody(button, data)
+local function RenderRowBody(button, data, isFirstBind)
     EnsureFields(button)
+    -- A button that changed owner has had every region hidden by the pane: the square holds nothing.
+    if isFirstBind then button.FLCoverSpec = nil end
     ns.Skin.QuietRow(button)
     local c = Colours()
     if button.FLFontEpoch ~= fontEpoch then
@@ -452,15 +455,15 @@ local function RenderRowBody(button, data)
 end
 
 -- Times one bind while Logic/Timing.lua is on; the body is RenderRowBody.
-local function RenderRow(button, data)
+local function RenderRow(button, data, _, isFirstBind)
     local timing = ns.Timing
     if timing and timing.IsOn() then
         local from = timing.Now()
-        RenderRowBody(button, data)
+        RenderRowBody(button, data, isFirstBind)
         timing.Bind("list", timing.Now() - from)
         return
     end
-    RenderRowBody(button, data)
+    RenderRowBody(button, data, isFirstBind)
 end
 
 local function IsClickable(data)
@@ -479,10 +482,44 @@ end
 
 local function GetData() return model, pendingChanged end
 
+-- Moves the playing marker of the display rows to the song now playing, in place: only the rows
+-- whose marker changes are touched. Returns the set of display indexes that changed (this one
+-- merged with `patched`, the set a fold of pictures made, when there is one), or `patched`.
+local function PatchPlaying(rows, title, artist, patched)
+    local set = rowsCache.playSet or {}
+    local moved = rowsCache.playList or {}
+    rowsCache.playSet, rowsCache.playList = set, moved
+    for k = 1, #moved do
+        set[moved[k]] = nil
+        moved[k] = nil
+    end
+    for i = 1, #rows do
+        local row = rows[i]
+        if row.type == "track" then
+            local want = title ~= nil and row.title == title and row.artist == artist
+            if row.isPlaying ~= want then
+                row.isPlaying = want
+                moved[#moved + 1] = i
+                set[i] = true
+            end
+        end
+    end
+    if #moved == 0 then return patched end
+    if patched then
+        for i in pairs(patched) do
+            if not set[i] then
+                set[i] = true
+                moved[#moved + 1] = i
+            end
+        end
+    end
+    return set
+end
+
 -- Forgets the rows, what was drawn of them and what the page last painted (a new Build).
 local function ForgetRows()
     model, shownStatus, lastStatus = EMPTY, nil, nil
-    pendingChanged, rowsCache = nil, {}
+    pendingChanged, rowsCache, shownRoom = nil, {}, false
 end
 local function GetEmptyText() return "" end -- the host says it
 local function BuildRows(view) return ns.Rows.Songs(view, playing) end
@@ -744,6 +781,8 @@ end
 function List.Hide()
     shown = false
     if not built then return end
+    -- A hidden page holds no rows: the next show paints them again.
+    ForgetRows()
     ns.Page.ReportViewRows("list", 0)
     if GameTooltip then
         local owner = GameTooltip:GetOwner()
@@ -768,13 +807,22 @@ function List.Paint(changed, state, _, status, view)
         playing.title, playing.artist = state.title, state.artist
         local same = rowsCache.status == status and rowsCache.loading == view.loading
             and rowsCache.failed == view.failed and rowsCache.total == view.total
-            and rowsCache.title == state.title and rowsCache.artist == state.artist
         local rows, patched = Api().Panes.List.UpdateDisplay(rowsCache, view, same,
             source.CacheKey(state, current), BuildRows)
         rowsCache.status, rowsCache.loading, rowsCache.failed, rowsCache.total =
             status, view.loading, view.failed, view.total
+        if rows ~= model then
+            force = true
+        elseif rowsCache.title ~= state.title or rowsCache.artist ~= state.artist then
+            patched = PatchPlaying(rows, state.title, state.artist, patched)
+        end
         rowsCache.title, rowsCache.artist = state.title, state.artist
-        if rows ~= model then force = true end
+        local room = view.songArt == true
+        if room ~= shownRoom then
+            shownRoom = room
+            titleHead:ClearAllPoints()
+            titleHead:SetPoint("LEFT", columnsRow, "LEFT", PageList.TextLeft(room), 0)
+        end
         model, pendingChanged = rows, patched
     else
         model, pendingChanged = EMPTY, nil
