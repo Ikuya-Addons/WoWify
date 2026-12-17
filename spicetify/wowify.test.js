@@ -1548,7 +1548,9 @@ test("coverFor resolves a kept song, refuses an unknown one and still serves lib
   const libCovers = { "spotify:playlist:p": "https://i.scdn.co/image/lib" };
   const maps = [{ s: "S" }];
   assert.deepStrictEqual(h.coverFor({ uri: TRACK_A }, lib, libCovers, maps, store), { ok: true, address: "https://i.scdn.co/image/song" });
-  assert.deepStrictEqual(h.coverFor({ uri: TRACK_B }, lib, libCovers, maps, store), { ok: false, error: "unknown list" });
+  assert.deepStrictEqual(h.coverFor({ uri: TRACK_B }, lib, libCovers, maps, store), { ok: false, error: "unknown song" });
+  assert.deepStrictEqual(h.coverFor({ uri: "spotify:track:short" }, lib, libCovers, maps, store), { ok: false, error: "unknown list" });
+  assert.deepStrictEqual(h.coverFor({ uri: "spotify:album:abc" }, lib, libCovers, maps, store), { ok: false, error: "unknown list" });
   assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:p" }, lib, libCovers, maps, store), { ok: true, address: "https://i.scdn.co/image/lib" });
   assert.deepStrictEqual(h.coverFor({ uri: "s" }, lib, libCovers, [{ s: "S" }], undefined), { ok: true, address: "S" });
 });
