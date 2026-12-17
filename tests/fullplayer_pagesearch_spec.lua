@@ -69,7 +69,8 @@ local function Rig(opts)
     opts = opts or {}
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer"),
         GetCursorPosition = rawget(_G, "GetCursorPosition") }
-    local rig = { gos = {}, plays = {}, visible = {}, preloads = 0, pokes = 0, registered = {}, timers = {},
+    local rig = { gos = {}, plays = {}, visible = {}, reporters = {}, preloads = 0, pokes = 0, registered = {},
+        timers = {},
         cursor = 0, refreshes = 0, tickers = {}, creates = 0 }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rawset(_G, "C_Timer", {
@@ -138,7 +139,10 @@ local function Rig(opts)
                         rig.plays[#rig.plays + 1] = { item, track, action }
                         return true
                     end,
-                    SetLastVisible = function(n) rig.visible[#rig.visible + 1] = n end,
+                    SetLastVisible = function(n, reporter)
+                        rig.visible[#rig.visible + 1] = n
+                        rig.reporters[#rig.reporters + 1] = reporter
+                    end,
                 },
             },
             Panes = { List = { SCROLLBAR_GUTTER = 18, Create = function(parent, o)
@@ -411,6 +415,8 @@ test("the last visible row reports loaded result rows, a strip counting every ti
         rig.paint(nil, "loading")
         o.onLastVisible(2, o.getData())
         assertEqual(#rig.visible, before, "nothing is reported without rows")
+        for i = 1, #rig.reporters do assertEqual(rig.reporters[i], "full", "report " .. i) end
+        assertEqual(#rig.reporters, before, "every report named its reporter")
     end)
 end)
 

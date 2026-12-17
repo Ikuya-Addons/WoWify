@@ -487,6 +487,7 @@ function FixtureSearch.RestoreOpen(open, rev)
 end
 
 function FixtureSearch.SetLastVisible(index) run.searchLastVisible = tonumber(index) or 0 end
+function FixtureSearch.SetViewRows(count) run.searchViewRows = tonumber(count) or 0 end
 
 -- ---- controls -------------------------------------------------------------
 

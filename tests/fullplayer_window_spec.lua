@@ -111,7 +111,7 @@ local function NewRig(options)
 
     local api
     api = {
-        apiVersion = options.apiVersion or 2,
+        apiVersion = options.apiVersion or 3,
         Player = {
             SetSuppressed = function(on, seconds) Call("SetSuppressed", on, seconds) end,
             GetRect = function() return nil end,
@@ -293,6 +293,13 @@ T("a main addon of another api version registers nothing and says so once", func
     assertEqual(rig.Count("Register"), 0, "registered")
     assertEqual(#rig.printed, 1, "printed once")
     assertEqual(rig.printed[1], "WoWify and WoWify - Full Player are different versions. Update both.", "text")
+end)
+
+T("the previous api version is refused too", function()
+    local rig = NewRig({ apiVersion = 2 })
+    rig.Load()
+    assertEqual(rig.Count("Register"), 0, "registered")
+    assertEqual(#rig.printed, 1, "printed once")
 end)
 
 T("a missing main addon registers nothing and says so", function()

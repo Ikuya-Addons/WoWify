@@ -64,7 +64,50 @@ local function Rig(opts)
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip"),
         GetTime = rawget(_G, "GetTime") }
     local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked,
-        libraryCalls = 0, searchPlays = {}, searchVisible = {}, now = 100 }
+        libraryCalls = 0, searchPlays = {}, searchVisible = {}, now = 100, reporters = {}, searchViewRows = {},
+        specs = {}, rebuilds = 0, rebinds = {} }
+    -- The main addon's own list pane helpers (the pure ones), with a stand-in Create that
+    -- follows Refresh the way the real pane does: a rebuild for a force or a new data
+    -- table, else only the rows on screen that the second result of getData names.
+    local main = {}
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))("WoWify", main)
+    rig.paneList = main.Panes.List
+    rig.paneList.LoadedRowsUpTo = function(display, index)
+        local n = 0
+        for i = 1, math.min(index or 0, #display) do
+            if display[i].type == "track" then n = n + 1 end
+        end
+        return n
+    end
+    rig.paneList.Create = function(parent, o)
+        if rig.failCreate then error("no list") end
+        local f = NewFrame("Frame", parent)
+        local lastData
+        f.opts = o
+        f.ScrollBox = NewFrame("Frame", f)
+        f.ScrollBox.height = 400
+        f.ScrollBox.frames = {}
+        function f.ScrollBox:ForEachFrame(fn)
+            for _, b in ipairs(self.frames) do fn(b) end
+        end
+        function f:Refresh(force)
+            rig.refreshes = (rig.refreshes or 0) + 1
+            local data, changed = o.getData()
+            if force or data ~= lastData then
+                lastData = data
+                rig.rebuilds = rig.rebuilds + 1
+                return
+            end
+            if changed then
+                rig.paneList.RebindChanged(f.ScrollBox, changed, function(button, d, index)
+                    rig.rebinds[#rig.rebinds + 1] = index
+                    o.renderRow(button, d, index, false)
+                end)
+            end
+        end
+        rig.list = f
+        return f
+    end
     rawset(_G, "GetTime", function() return rig.now end)
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewFrame(kind, parent) end)
     rawset(_G, "GameTooltip", {
@@ -109,6 +152,14 @@ local function Rig(opts)
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
                 CoverCell = function() return 0, 1, 0, 1 end,
+                -- One table per (file, cell), as the main addon hands them out.
+                CoverSpec = function(file, cell)
+                    if type(file) ~= "number" or file < 1 then return nil end
+                    local key = file * 256 + (cell or 255)
+                    rig.specs[key] = rig.specs[key]
+                        or { path = "art" .. file, left = cell or 0, right = 1, top = 0, bottom = 1 }
+                    return rig.specs[key]
+                end,
                 FormatTrackCount = function(n) return n .. " songs" end,
                 PlayBlocked = function() return rig.blocked end,
                 BlockedNotice = function() return "locked by host" end,
@@ -122,9 +173,10 @@ local function Rig(opts)
                 end },
                 Library = {
                     View = function() rig.libraryCalls = rig.libraryCalls + 1; return rig.view end,
-                    SetLastVisible = function(n)
+                    SetLastVisible = function(n, reporter)
                         rig.libraryCalls = rig.libraryCalls + 1
                         rig.lastVisible[#rig.lastVisible + 1] = n
+                        rig.reporters[#rig.reporters + 1] = reporter
                     end,
                 },
                 Search = {
@@ -133,27 +185,14 @@ local function Rig(opts)
                         rig.searchPlays[#rig.searchPlays + 1] = { item, track, action }
                         return true
                     end,
-                    SetLastVisible = function(n) rig.searchVisible[#rig.searchVisible + 1] = n end,
+                    SetLastVisible = function(n, reporter)
+                        rig.searchVisible[#rig.searchVisible + 1] = n
+                        rig.reporters[#rig.reporters + 1] = reporter
+                    end,
+                    SetViewRows = function(n) rig.searchViewRows[#rig.searchViewRows + 1] = n end,
                 },
             },
-            Panes = { List = {
-                LoadedRowsUpTo = function(display, index)
-                    local n = 0
-                    for i = 1, math.min(index or 0, #display) do
-                        if display[i].type == "track" then n = n + 1 end
-                    end
-                    return n
-                end,
-                Create = function(parent, o)
-                    if rig.failCreate then error("no list") end
-                    local f = NewFrame("Frame", parent)
-                    f.opts = o
-                    f.ScrollBox = NewFrame("Frame", f)
-                    f.ScrollBox.height = 400
-                    function f:Refresh() rig.refreshes = (rig.refreshes or 0) + 1 end
-                    rig.list = f
-                    return f
-                end } },
+            Panes = { List = rig.paneList },
         },
     }
     assert(loadfile(ROOT .. "Logic/Rows.lua"))("WoWify_FullPlayer", ns)
@@ -691,5 +730,230 @@ test("a failed build leaves the page unbuilt: handlers do nothing", function()
         rig.paint(nil)
         rig.page.Hide()
         assertEqual(rig.refreshes, refreshes)
+    end)
+end)
+
+-- ---- song pictures ---------------------------------------------------------------------
+
+-- Rows of a list that has pictures: `art` is a file number, 0 for "answered, none", nil for "not
+-- answered"; a whole new rows table each call, like a fold of pictures makes.
+local function PictureView(n, pictures)
+    local rows = {}
+    for i = 1, n do
+        local r = { title = "Song " .. i, artist = "Artist", duration = 125 }
+        if pictures[i] then r.art, r.cell = pictures[i][1], pictures[i][2] end
+        rows[i] = r
+    end
+    return { mode = "detail", rows = rows, loading = false, failed = false, total = n, songArt = true }
+end
+
+-- A fold: the same list, `pictures` of its rows replaced by rows that carry a picture.
+local function Fold(view, pictures)
+    local rows = {}
+    for i = 1, #view.rows do rows[i] = view.rows[i] end
+    for i, p in pairs(pictures) do
+        local old = view.rows[i]
+        rows[i] = { title = old.title, artist = old.artist, duration = old.duration, art = p[1], cell = p[2] }
+    end
+    return { mode = "detail", rows = rows, loading = view.loading, failed = view.failed, total = view.total,
+        songArt = view.songArt }
+end
+
+-- Counts the texture calls of a button's picture square.
+local function CountCalls(cover)
+    local counts = { texture = 0, coords = 0 }
+    local setTexture, setCoords = cover.SetTexture, cover.SetTexCoord
+    cover.SetTexture = function(self, t) counts.texture = counts.texture + 1; return setTexture(self, t) end
+    cover.SetTexCoord = function(self, ...) counts.coords = counts.coords + 1; return setCoords(self, ...) end
+    return counts
+end
+
+test("the text starts further right only when the list has pictures, by the square and its gap", function()
+    local PageList = Pure()
+    assertEqual(PageList.TextLeft(false), 56, "as before")
+    assertEqual(PageList.TextLeft(nil), 56, "no room is no room")
+    assertEqual(PageList.TextLeft(true), 56 + PageList.COVER_ROW + PageList.COVER_GAP)
+    assertEqual(PageList.COVER_ROW, 52 - 2 * PageList.COVER_PAD, "the row height less the padding")
+end)
+
+test("rows carry the picture and whether the list has room for it", function()
+    With(nil, function(rig)
+        rig.view = PictureView(3, { { 2, 5 }, { 0, 0 } })
+        rig.build(); rig.paint(nil)
+        local rows = rig.list.opts.getData()
+        assertEqual(rows[1].art, 2); assertEqual(rows[1].cell, 5); assertEqual(rows[1].room, true)
+        assertEqual(rows[2].art, 0)
+        assertEqual(rows[3].art, nil); assertEqual(rows[3].room, true, "a row not answered keeps its square")
+        rig.view = { rows = Songs(2), loading = false, failed = false }
+        rig.paint({ openList = true })
+        assertEqual(rig.list.opts.getData()[1].room, false)
+    end)
+end)
+
+test("a song row draws its picture once and sets nothing while the same picture is bound again", function()
+    With(nil, function(rig)
+        rig.view = PictureView(4, { { 2, 5 }, { 2, 6 }, { 0, 0 } })
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLAnchorKey, "trackRoom")
+        assertEqual(button.FLCover.shown, true)
+        assertEqual(button.FLCover.texture, "art2")
+        local counts = CountCalls(button.FLCover)
+        o.renderRow(button, rows[1], 1)
+        o.renderRow(button, rows[1], 1)
+        assertEqual(counts.texture, 0, "no SetTexture for an unchanged picture")
+        assertEqual(counts.coords, 0, "no SetTexCoord for an unchanged picture")
+        o.renderRow(button, rows[2], 2)
+        assertEqual(counts.texture, 0, "another cell of the same file keeps the texture")
+        assertEqual(counts.coords, 1, "and moves the coordinates")
+    end)
+end)
+
+test("a recycled row never keeps the previous song's picture", function()
+    With(nil, function(rig)
+        rig.view = PictureView(5, { { 2, 5 }, { 0, 0 } })
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLCover.shown, true)
+        o.renderRow(button, rows[2], 2)
+        assertEqual(button.FLCover.shown, false, "answered, no picture: the square stays empty")
+        assertEqual(rawget(button.FLCover, "texture"), nil)
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLCover.shown, true)
+        o.renderRow(button, rows[3], 3)
+        assertEqual(button.FLCover.shown, false, "not answered yet")
+        assertEqual(rawget(button.FLCover, "texture"), nil)
+        o.renderRow(button, rows[1], 1)
+        o.renderRow(button, { type = "loading" }, 6)
+        assertEqual(button.FLCover.shown, false, "a status row has no picture")
+        assertEqual(button.FLAnchorKey, "status")
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLCover.texture, "art2", "and the picture is drawn again when it returns")
+    end)
+end)
+
+test("a list with no pictures draws rows as before: no square, text at the old place", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local rows = o.getData()
+        local button = rig.button(rows[1])
+        o.renderRow(button, rows[1], 1)
+        assertEqual(button.FLAnchorKey, "track")
+        assertEqual(button.FLCover.shown, false)
+        assertEqual(rawget(button.FLCover, "texture"), nil)
+    end)
+end)
+
+test("a fold of pictures patches the rows and draws again only the visible rows that changed", function()
+    With(nil, function(rig)
+        rig.view = PictureView(6, { { 2, 1 } })
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local rebuilds = rig.rebuilds
+        local on = {}
+        for _, index in ipairs({ 1, 2, 3 }) do
+            local b = rig.button(data[index])
+            function b:GetElementData() return { data = data[index], index = index } end
+            o.renderRow(b, data[index], index)
+            rig.list.ScrollBox.frames[#rig.list.ScrollBox.frames + 1] = b
+            on[index] = b
+        end
+        rig.view = Fold(rig.view, { [2] = { 3, 4 }, [5] = { 3, 4 } })
+        rig.paint({ openList = true })
+        assertEqual(o.getData(), data, "the very same rows")
+        assertEqual(rig.rebuilds, rebuilds, "the data provider is not built again")
+        assertEqual(#rig.rebinds, 1, "row 5 is off screen, rows 1 and 3 did not change")
+        assertEqual(rig.rebinds[1], 2)
+        assertEqual(on[2].FLCover.texture, "art3")
+        assertEqual(data[5].art, 3, "the row off screen holds the picture for when it scrolls in")
+        assertEqual(on[1].FLCover.texture, "art2")
+    end)
+end)
+
+test("the page is rebuilt when the pictures start, the length, the mode or the list changes", function()
+    With(nil, function(rig)
+        rig.view = { mode = "detail", rows = Songs(6), loading = false, failed = false, total = 6 }
+        rig.build(); rig.paint(nil)
+        local data = rig.list.opts.getData()
+        local rebuilds = rig.rebuilds
+        rig.view = PictureView(6, { { 2, 1 } })
+        rig.paint({ openList = true })
+        assertEqual(rig.list.opts.getData() ~= data, true, "songArt flipped: new rows")
+        assertEqual(rig.rebuilds, rebuilds + 1)
+        rebuilds = rig.rebuilds
+        rig.view = PictureView(7, { { 2, 1 } })
+        rig.paint({ openList = true })
+        assertEqual(rig.rebuilds, rebuilds + 1, "another length")
+        rebuilds = rig.rebuilds
+        rig.state.title = "Song 5"
+        rig.paint({ title = true })
+        assertEqual(rig.rebuilds, rebuilds + 1, "the playing mark moved")
+        rebuilds = rig.rebuilds
+        rig.address = { kind = "list", item = 4 }
+        rig.page.Show(rig.address, { columns = 3 })
+        rig.state.openList = { item = 4 }
+        rig.view = Fold(rig.view, { [3] = { 4, 4 } })
+        rig.paint({ openList = true })
+        assertEqual(rig.rebuilds, rebuilds + 1, "another list shown")
+        rebuilds = rig.rebuilds
+        rig.view = Fold(rig.view, { [1] = { 4, 5 } })
+        rig.view.total = 9
+        rig.paint({ openList = true })
+        assertEqual(rig.rebuilds, rebuilds + 1, "another total")
+    end)
+end)
+
+test("a row of another song in a fold builds the rows again", function()
+    With(nil, function(rig)
+        rig.view = PictureView(4, { { 2, 1 } })
+        rig.build(); rig.paint(nil)
+        local data, rebuilds = rig.list.opts.getData(), rig.rebuilds
+        local next = Fold(rig.view, { [2] = { 3, 3 } })
+        next.rows[2].title = "Another"
+        rig.view = next
+        rig.paint({ openList = true })
+        assertEqual(rig.list.opts.getData() ~= data, true)
+        assertEqual(rig.rebuilds, rebuilds + 1)
+        assertEqual(rig.list.opts.getData()[2].title, "Another")
+    end)
+end)
+
+test("the Full Player reports every last visible row under its own name", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        o.onLastVisible(3, o.getData())
+        o.onLastVisible(4, o.getData())
+        assertEqual(#rig.reporters, 2)
+        for i = 1, #rig.reporters do assertEqual(rig.reporters[i], "full", "report " .. i) end
+    end)
+    With(nil, function(rig)
+        SearchRig(rig)
+        rig.build()
+        rig.page.Paint(nil, rig.state, rig.address, "rows", rig.page.View(rig.state, rig.address))
+        local o = rig.list.opts
+        o.onLastVisible(2, o.getData())
+        assertEqual(#rig.reporters, 1)
+        assertEqual(rig.reporters[1], "full", "a list opened from search")
+    end)
+end)
+
+test("a list opened from search tells the Search model how many rows the page shows", function()
+    With(nil, function(rig)
+        SearchRig(rig)
+        rig.build()
+        rig.page.Paint(nil, rig.state, rig.address, "rows", rig.page.View(rig.state, rig.address))
+        local o = rig.list.opts
+        o.onLastVisible(2, o.getData())
+        assertEqual(rig.searchViewRows[#rig.searchViewRows], 8, "400 units of 52")
+        assertEqual(#rig.viewRows, 0, "not the library's count")
     end)
 end)

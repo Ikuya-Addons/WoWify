@@ -398,7 +398,8 @@ end
 
 local function OnLastVisible(position, data)
     if not shown or lastStatus ~= "rows" then return end
-    Api().Link.Search.SetLastVisible(PageSearch.LoadedUpTo(data, position))
+    -- Under this window's own name, so the small player's windows never reset its wait.
+    Api().Link.Search.SetLastVisible(PageSearch.LoadedUpTo(data, position), "full")
 end
 
 local function GetData() return model end

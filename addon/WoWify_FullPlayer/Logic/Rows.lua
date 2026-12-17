@@ -77,17 +77,21 @@ function Rows.Tiles(tiles, columns)
 end
 
 -- Rows.Songs(view, playing) -> rows of an opened list
---   { type = "track", track, title, artist, duration, isPlaying }   `track` is 0-based
+--   { type = "track", track, title, artist, duration, isPlaying, art, cell, room }
+--   `track` is 0-based; `art` (nil: not answered, 0: none, else the art file) and `cell`
+--   are the song's picture; `room` is whether the list has pictures, so the row keeps its square
 --   then { type = "loading" } / { type = "failed" }
 -- `playing` is { title, artist } of the current song, or nil.
 function Rows.Songs(view, playing)
     local out = {}
     local src = view.rows or {}
+    local room = view.songArt == true
     local pt, pa = playing and playing.title, playing and playing.artist
     for i = 1, #src do
         local r = src[i]
         out[#out + 1] = { type = "track", track = i - 1, title = r.title, artist = r.artist,
-            duration = r.duration, isPlaying = pt ~= nil and r.title == pt and r.artist == pa }
+            duration = r.duration, isPlaying = pt ~= nil and r.title == pt and r.artist == pa,
+            art = r.art, cell = r.cell, room = room }
     end
     if view.failed then
         out[#out + 1] = { type = "failed" }

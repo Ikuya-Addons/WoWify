@@ -6,7 +6,7 @@
 local _, ns = ...
 
 WoWify = {
-    apiVersion = 2,
+    apiVersion = 3,
     State = ns.State,
     Link = ns.Link,
     Themes = ns.Themes,

@@ -109,6 +109,23 @@ test("a song is playing when title and artist both match", function()
     assertEqual(Rows.Songs(view, {})[1].isPlaying, false)
 end)
 
+test("song rows carry the picture and the room for it, and nothing else changes without pictures", function()
+    local Rows = Fresh()
+    local view = { songArt = true, rows = {
+        { title = "T", artist = "A", duration = 60, art = 3, cell = 7 },
+        { title = "U", artist = "B", art = 0 },
+        { title = "V", artist = "C" } } }
+    local rows = Rows.Songs(view, nil)
+    assertEqual(rows[1].art, 3); assertEqual(rows[1].cell, 7); assertEqual(rows[1].room, true)
+    assertEqual(rows[2].art, 0); assertEqual(rows[2].room, true)
+    assertEqual(rows[3].art, nil); assertEqual(rows[3].room, true, "unanswered rows keep the square")
+    local plain = Rows.Songs({ rows = { { title = "T", artist = "A", duration = 60 } } }, nil)[1]
+    assertEqual(plain.room, false)
+    assertEqual(plain.art, nil); assertEqual(plain.cell, nil)
+    assertEqual(plain.title, "T"); assertEqual(plain.duration, 60); assertEqual(plain.track, 0)
+    assertEqual(Rows.Songs({ songArt = "yes", rows = { { title = "T" } } }, nil)[1].room, false, "only true counts")
+end)
+
 test("songs end with loading or failed as the view says", function()
     local Rows = Fresh()
     local rows = Rows.Songs({ rows = { { title = "T", artist = "A" } }, loading = true }, nil)

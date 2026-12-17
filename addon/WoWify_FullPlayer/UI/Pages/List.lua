@@ -50,8 +50,12 @@ local LENGTH_WIDTH = 56
 local LINE_GAP = 2
 local PLAY_ICON_ROW = 16
 local DOUBLE_CLICK_SECONDS = 0.3 -- the second click of a double click on a tile lands here
+local COVER_PAD = 6 -- a song's picture square to the row's top and bottom
+local COVER_ROW = ROW_HEIGHT - 2 * COVER_PAD -- the square's side
+local COVER_GAP = 8 -- the square to the title
 local EMPTY = {}
 local BODY_TOP = BAND_HEIGHT + PLAY_ROW
+local REPORTER = "full" -- this window's name for the library's and search's last-visible reports
 
 -- ============================================================================
 -- Pure parts
@@ -66,6 +70,15 @@ function PageList.ShouldRepaint(changed, kind)
     if kind == "searchList" then return changed.search ~= nil end
     return changed.openList ~= nil or changed.library ~= nil or changed.libraryRev ~= nil
         or changed.libraryFailed ~= nil
+end
+
+PageList.COVER_PAD, PageList.COVER_ROW, PageList.COVER_GAP = COVER_PAD, COVER_ROW, COVER_GAP
+
+-- Where a song row's title and artist start: right of the number column, and right of the
+-- picture's square too when the list has pictures (`room`), so no row shifts as they arrive.
+function PageList.TextLeft(room)
+    if room == true then return TEXT_LEFT + COVER_ROW + COVER_GAP end
+    return TEXT_LEFT
 end
 
 -- The word for what a list is, in the main addon's own words; `strings` is its string table.
@@ -113,6 +126,8 @@ local shown = false -- on show: a hidden page paints and reports nothing
 local shownAt = 0 -- GetTime() of the last show
 local fontEpoch = 0 -- changes with the theme: rows set their fonts again
 local model = EMPTY -- the display rows
+local pendingChanged = nil -- the display rows patched in place since the list last drew them
+local rowsCache = {} -- what UpdateDisplay keeps of the display rows
 local current = { kind = nil, item = nil } -- the address on show
 local lastStatus, shownStatus
 local shownHeader = {} -- the header texts last drawn
@@ -154,7 +169,8 @@ end
 local pending = { rows = EMPTY, loading = true, failed = false }
 
 -- { View(state, address), Play(item, track), Ready(state), SetLastVisible(count),
---   SetViewRows(count) or nil, ViewKey(state, address) }
+--   SetViewRows(count) or nil, ViewKey(state, address), CacheKey(state, address) }
+-- `SetLastVisible` reports under this window's own name; `CacheKey` is a number naming the list shown.
 local SOURCES = {
     list = {
         View = function(state, address)
@@ -166,10 +182,12 @@ local SOURCES = {
         end,
         Play = function(item, track) return Api().Link.Controls.PlayList(item, track) end,
         Ready = function(state) return (state.libraryRev or 0) ~= 0 end,
-        SetLastVisible = function(count) Api().Link.Library.SetLastVisible(count) end,
+        SetLastVisible = function(count) Api().Link.Library.SetLastVisible(count, REPORTER) end,
         -- Through the host: the sidebar says how many rows it shows too, and the larger one wins.
         SetViewRows = function(count) ns.Page.ReportViewRows("list", count) end,
         ViewKey = function(state, address) return PageList.ViewKey(state.openList, address) end,
+        -- The list shown, as one number: the library's revision and the index row.
+        CacheKey = function(state, address) return (state.libraryRev or 0) * 65536 + (tonumber(address.item) or 0) end,
     },
     searchList = {
         View = function(state, address)
@@ -189,7 +207,12 @@ local SOURCES = {
             return Link.Search.Play(item, track, Link.Protocol.SEARCH_ACT_PLAY)
         end,
         Ready = function(state) return state.search ~= nil end,
-        SetLastVisible = function(count) Api().Link.Search.SetLastVisible(count) end,
+        SetLastVisible = function(count) Api().Link.Search.SetLastVisible(count, REPORTER) end,
+        SetViewRows = function(count) Api().Link.Search.SetViewRows(count) end,
+        CacheKey = function(state, address)
+            local s = state.search
+            return (s and s.rev or 0) * 65536 + (tonumber(address.item) or 0)
+        end,
         ViewKey = function(state, address)
             local s = state.search
             return tostring(s and s.rev or 0) .. ":" .. tostring(address and address.item)
@@ -296,6 +319,12 @@ local function EnsureFields(button)
     button.FLIcon = button:CreateTexture(nil, "OVERLAY")
     button.FLIcon:SetSize(PLAY_ICON_ROW, PLAY_ICON_ROW)
     ns.Skin.SetIcon(button.FLIcon, "play")
+    -- The song's album picture: a fixed square at the title column's start, shown only for
+    -- a row that has one (see BindCover).
+    button.FLCover = button:CreateTexture(nil, "ARTWORK")
+    button.FLCover:SetSize(COVER_ROW, COVER_ROW)
+    button.FLCover:SetPoint("LEFT", button, "LEFT", TEXT_LEFT, 0)
+    button.FLCover:Hide()
     button.FLTitle = button:CreateFontString(nil, "OVERLAY")
     button.FLTitle:SetJustifyH("LEFT")
     button.FLTitle:SetWordWrap(false)
@@ -322,8 +351,9 @@ local function Anchor(button, key, fn)
     fn()
 end
 
-local function AnchorTrack(button)
-    Anchor(button, "track", function()
+local function AnchorTrack(button, room)
+    local left = PageList.TextLeft(room)
+    Anchor(button, room and "trackRoom" or "track", function()
         local half = LINE_GAP / 2
         button.FLNum:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
         button.FLNum:SetWidth(NUM_WIDTH)
@@ -331,9 +361,9 @@ local function AnchorTrack(button)
         button.FLLength:SetPoint("RIGHT", button, "RIGHT", -NUM_PAD, 0)
         button.FLLength:SetWidth(LENGTH_WIDTH)
         local right = -(NUM_PAD + LENGTH_WIDTH + 8)
-        button.FLTitle:SetPoint("BOTTOMLEFT", button, "LEFT", TEXT_LEFT, half)
+        button.FLTitle:SetPoint("BOTTOMLEFT", button, "LEFT", left, half)
         button.FLTitle:SetPoint("BOTTOMRIGHT", button, "RIGHT", right, half)
-        button.FLArtist:SetPoint("TOPLEFT", button, "LEFT", TEXT_LEFT, -half)
+        button.FLArtist:SetPoint("TOPLEFT", button, "LEFT", left, -half)
         button.FLArtist:SetPoint("TOPRIGHT", button, "RIGHT", right, -half)
     end)
 end
@@ -343,6 +373,29 @@ local function AnchorStatus(button)
         button.FLTitle:SetPoint("LEFT", button, "LEFT", NUM_PAD, 0)
         button.FLTitle:SetPoint("RIGHT", button, "RIGHT", -NUM_PAD, 0)
     end)
+end
+
+-- The picture square of a row. `button.FLCoverSpec` remembers what the square holds (nil: not
+-- drawn yet; false: empty; else the main addon's one spec table of that picture), so binding the
+-- same picture again, which a scroll does for every row it recycles, sets nothing, and another cell
+-- of the same file moves only the coordinates. A row with no picture (not answered, or none), and
+-- every row of a list without pictures, leaves the square empty.
+local function BindCover(button, data)
+    local square = button.FLCover
+    local spec = data.room == true and Api().Browser.CoverSpec(data.art, data.cell) or false
+    local held = button.FLCoverSpec
+    if held == spec then return end
+    if not spec then
+        square:SetTexture(nil)
+        square:Hide()
+        button.FLCoverSpec = false
+        return
+    end
+    if not held then square:SetVertexColor(1, 1, 1, 1) end
+    if not held or held.path ~= spec.path then square:SetTexture(spec.path) end
+    square:SetTexCoord(spec.left, spec.right, spec.top, spec.bottom)
+    square:Show()
+    button.FLCoverSpec = spec
 end
 
 -- Draws one display row. Called on every bind (rows are reused), so it sets everything.
@@ -367,13 +420,15 @@ local function RenderRowBody(button, data)
         button.FLIcon:Hide()
         button.FLArtist:Hide()
         button.FLLength:Hide()
+        if button.FLCoverSpec ~= false then BindCover(button, data) end
         button.FLTitle:SetText(data.type == "failed" and ns.L.FULLPLAYER_FAILED or ns.L.FULLPLAYER_PAGE_LOADING)
         SetColour(button.FLTitle, c.muted)
         button.FLTitle:Show()
         return
     end
     button.FLTrack = true
-    AnchorTrack(button)
+    AnchorTrack(button, data.room == true)
+    BindCover(button, data)
     local accent = data.isPlaying
     local over = IsOver(button)
     button.FLOver = over
@@ -422,8 +477,15 @@ local function OnLastVisible(position, data)
     source.SetLastVisible(Api().Panes.List.LoadedRowsUpTo(data, position))
 end
 
-local function GetData() return model end
+local function GetData() return model, pendingChanged end
+
+-- Forgets the rows, what was drawn of them and what the page last painted (a new Build).
+local function ForgetRows()
+    model, shownStatus, lastStatus = EMPTY, nil, nil
+    pendingChanged, rowsCache = nil, {}
+end
 local function GetEmptyText() return "" end -- the host says it
+local function BuildRows(view) return ns.Rows.Songs(view, playing) end
 local function GetViewKey()
     return source.ViewKey(Api().State.Get(), current)
 end
@@ -538,7 +600,7 @@ end
 
 function List.Build(parent)
     built, shown = false, false
-    model, shownStatus, lastStatus = EMPTY, nil, nil
+    ForgetRows()
     shownHeader = {}
     colours, headerGradient, iconTint = nil, nil, nil
     fontEpoch = fontEpoch + 1
@@ -698,14 +760,29 @@ function List.Paint(changed, state, _, status, view)
     PaintPlayButton()
     local showRows = status == "rows" or status == "held"
     columnsRow:SetShown(showRows)
+    -- A rebuild of the list (new data provider, scroll position kept by key) unless the only
+    -- thing that moved is the pictures of songs of the very list on show: those are patched into
+    -- the rows in place and only the rows on screen that changed are drawn again.
+    local force = all or status ~= shownStatus
     if showRows then
         playing.title, playing.artist = state.title, state.artist
-        model = ns.Rows.Songs(view, playing)
+        local same = rowsCache.status == status and rowsCache.loading == view.loading
+            and rowsCache.failed == view.failed and rowsCache.total == view.total
+            and rowsCache.title == state.title and rowsCache.artist == state.artist
+        local rows, patched = Api().Panes.List.UpdateDisplay(rowsCache, view, same,
+            source.CacheKey(state, current), BuildRows)
+        rowsCache.status, rowsCache.loading, rowsCache.failed, rowsCache.total =
+            status, view.loading, view.failed, view.total
+        rowsCache.title, rowsCache.artist = state.title, state.artist
+        if rows ~= model then force = true end
+        model, pendingChanged = rows, patched
     else
-        model = EMPTY
+        model, pendingChanged = EMPTY, nil
+        force = true
     end
     shownStatus = status
-    list:Refresh(true)
+    list:Refresh(force)
+    pendingChanged = nil
     if showRows and ns.Timing and ns.Timing.IsOn() then
         ns.Timing.Flag("rows", #model)
         ns.Timing.Mark("rows")
