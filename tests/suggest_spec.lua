@@ -14,7 +14,9 @@ local ns, S, P
 local function Fresh()
     ns = { Link = {} }
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Search.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Suggest.lua"))("WoWify", ns)
     S = ns.Link.Suggest
     P = ns.Link.Protocol
@@ -293,6 +295,35 @@ test("Rank gives nothing for an empty name", function()
     Fresh()
     assertEqual(S.Rank("", "a"), nil, "empty name")
     assertEqual(S.Rank(nil, "a"), nil, "no name")
+end)
+
+local function Set(query, depth, status)
+    return { rev = 0, depth = depth, status = status, query = query, rows = {} }
+end
+
+test("Spotify lines are wanted for new text of enough characters when the setting is on", function()
+    Fresh()
+    assertEqual(S.Wanted(nil, "abba", true, true), true, "no search shown")
+    assertEqual(S.Wanted(Set("abb", 0, "ok"), "abba", true, true), true, "another text is shown")
+    assertEqual(S.Wanted(nil, "a", true, true), false, "too short")
+    assertEqual(S.Wanted(nil, "abba", false, true), false, "setting off")
+    assertEqual(S.Wanted(nil, "abba", true, false), false, "cannot search")
+    assertEqual(S.Wanted(nil, nil, true, true), false, "no text")
+end)
+
+test("Spotify lines are still wanted while the search for the typed text is loading at the top", function()
+    Fresh()
+    assertEqual(S.Wanted(Set("abba", 0, "loading"), " abba ", true, true), true, "loading")
+    assertEqual(S.Wanted(Set("abba", nil, "loading"), "abba", true, true), true, "depth nil is 0")
+end)
+
+test("Spotify lines are not wanted when no search is on its way for the shown query", function()
+    Fresh()
+    assertEqual(S.Wanted(Set("abba", 0, "ok"), "abba", true, true), false, "finished")
+    assertEqual(S.Wanted(Set("abba", 0, "failed"), "abba", true, true), false, "failed")
+    assertEqual(S.Wanted(Set("abba", 0, "idle"), "abba", true, true), false, "idle")
+    assertEqual(S.Wanted(Set("abba", 1, "ok"), "abba", true, true), false, "an opened page")
+    assertEqual(S.Wanted(Set("abba", 1, "loading"), "abba", true, true), false, "an opened page loading")
 end)
 
 test("characters that mean something in patterns are matched as plain text through Build", function()

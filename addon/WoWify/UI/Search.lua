@@ -134,23 +134,12 @@ function Search.RowAction(data, picking)
     return nil
 end
 
--- Characters (not bytes) of a UTF-8 text.
-local function CountChars(text)
-    local chars = 0
-    for i = 1, #text do
-        local c = text:byte(i)
-        if c < 0x80 or c >= 0xC0 then chars = chars + 1 end
-    end
-    return chars
-end
-
 -- Search.WantsSpotify(state, typed, asYouType) -> whether Spotify's lines are
--- worth waiting for under the box: the player can search, typing runs the search
--- (the setting), and enough characters are typed for it to run.
+-- worth waiting for under the box (Link.Suggest.Wanted: a search for the text is
+-- still on its way).
 function Search.WantsSpotify(state, typed, asYouType)
-    if type(state) ~= "table" or state.canSearch ~= true or asYouType ~= true then return false end
-    local clipped = ns.Link.Protocol.ClipSearchText(type(typed) == "string" and typed or "")
-    return CountChars(clipped) >= ns.Link.Search.AUTO_MIN_CHARS
+    if type(state) ~= "table" then return false end
+    return ns.Link.Suggest.Wanted(state.search, typed, asYouType, state.canSearch)
 end
 
 -- Search.SuggestLines(state, typed, opts) -> the lines under the box
@@ -996,6 +985,8 @@ end
 -- Repaints the rows, as when pick mode turns on or off (their buttons change).
 function Search.Refresh()
     if list then list:Refresh(true) end
+    -- Song lines depend on pick mode: an open list is drawn again.
+    if dd and dd:IsOpen() then dd:Refresh() end
 end
 
 -- Opens the window; false when it cannot be opened (the player is not built).

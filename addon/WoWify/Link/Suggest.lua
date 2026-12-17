@@ -138,6 +138,20 @@ function Suggest.Build(input)
     return lines
 end
 
+-- Wanted(search, typed, asYouTypeOn, canSearch) -> are Spotify's lines worth waiting
+-- for under the box, i.e. is a search for `typed` still on its way (or yet to be
+-- sent). The setting is on, the player can search, enough characters are typed, and
+-- either the shown set is for other text, or it is this text's own search still
+-- loading at depth 0. A finished, failed or opened set of the same text is not
+-- followed by any search. Both windows use this rule.
+function Suggest.Wanted(search, typed, asYouTypeOn, canSearch)
+    if canSearch ~= true or asYouTypeOn ~= true then return false end
+    if not ns.Link.Search.ShouldAutoSubmit(true, typed, nil) then return false end
+    if type(search) ~= "table" then return true end
+    if search.query ~= ns.Link.Protocol.ClipSearchText(typed) then return true end
+    return (search.depth or 0) == 0 and search.status == "loading"
+end
+
 -- SpotifyInput: the part of the builder input that comes from the search
 -- state. The rows count only when they are the finished result set of the text
 -- now typed, not of an older text or of an opened page.

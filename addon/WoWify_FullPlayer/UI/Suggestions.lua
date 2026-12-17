@@ -13,20 +13,21 @@ local _, ns = ...
 local Suggestions = {}
 ns.Suggestions = Suggestions
 
--- Suggestions.Wants(api, typed, current) -> whether the bar's own search will come for
--- `typed`: the setting is on, the text is long enough and it is not what is shown.
-function Suggestions.Wants(api, typed, current)
-    local Search = api.Link.Search
-    return Search.ShouldAutoSubmit(Search.AsYouTypeOn(api.GetDB()), typed, current)
+-- Suggestions.Wants(api, typed) -> whether the bar's own search for `typed` is yet to
+-- come or still loading (the main addon's Link.Suggest.Wanted, as the small window).
+function Suggestions.Wants(api, typed)
+    local state = api.State.Get()
+    local Link = api.Link
+    return Link.Suggest.Wanted(state.search, typed, Link.Search.AsYouTypeOn(api.GetDB()), state.canSearch)
 end
 
--- Suggestions.Lines(api, typed, gaveUp, current) -> lines. None without a Spotify
--- connection that can search. `current` is the shown search's query (nil for none).
-function Suggestions.Lines(api, typed, gaveUp, current)
+-- Suggestions.Lines(api, typed, gaveUp) -> lines. None without a Spotify connection
+-- that can search.
+function Suggestions.Lines(api, typed, gaveUp)
     local state = api.State.Get()
     if state.canSearch ~= true then return {} end
     local Link = api.Link
-    local wanted = Suggestions.Wants(api, typed, current)
+    local wanted = Suggestions.Wants(api, typed)
     local library = state.library
     return Link.Suggest.Build({
         typed = typed,

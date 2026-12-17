@@ -390,6 +390,17 @@ test("a quiet searching line appears only when typing runs the search and two ch
     assertEqual(Types(S.SuggestLines(state, "ab", { asYouType = true, gaveUp = true })), "", "given up")
 end)
 
+test("no searching line shows when the text typed is the query of an opened page or of a failed search", function()
+    local S = Fresh()
+    local page = Typed({ canSearch = true }, "abba", "ok", { Row(P.ROW_ALBUM, "Gold") })
+    page.search.depth = 1
+    assertEqual(Types(S.SuggestLines(page, "abba", { asYouType = true })), "", "an opened page")
+    local failed = Typed({ canSearch = true }, "abba", "failed")
+    assertEqual(Types(S.SuggestLines(failed, "abba", { asYouType = true })), "", "a failed search")
+    local loading = Typed({ canSearch = true }, "abba", "loading")
+    assertEqual(Types(S.SuggestLines(loading, "abba", { asYouType = true })), "searching", "still on its way")
+end)
+
 test("results of an older text are not shown for the text now typed", function()
     local S = Fresh()
     local state = Typed({ canSearch = true }, "abb", "ok", { Row(P.ROW_SONG, "Abbey Road") })
