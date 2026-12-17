@@ -35,13 +35,13 @@ local function Check(state, open, highlight, message)
     assertEqual(state.highlight, highlight, message .. ": highlight")
 end
 
--- New
-Fresh()
-Check(K.New(), false, 0, "New")
+test("a new state is closed with nothing highlighted", function()
+    Fresh()
+    Check(K.New(), false, 0, "New")
+end)
 
--- focus and text
-Fresh()
-do
+test("focus and text open the list when there are lines and close it when there are none", function()
+    Fresh()
     local s, a = Run({ { "focus", 3 } })
     Check(s, true, 0, "focus with lines")
     assertEqual(a, nil, "focus action")
@@ -49,26 +49,28 @@ do
     s = Run({ { "focus", 3 }, { "down", 3 }, { "text", 2 } })
     Check(s, true, 0, "text resets the highlight")
     Check(Run({ { "focus", 3 }, { "text", 0 } }), false, 0, "text without lines closes")
-end
+end)
 
--- down and up
-Fresh()
-do
+test("down walks the lines and wraps to none, up goes the other way", function()
+    Fresh()
     local s, _, seen = Run({ { "focus", 3 }, { "down", 3 }, { "down", 3 }, { "down", 3 }, { "down", 3 } })
     assertEqual(table.concat(seen, ","), "0,1,2,3,0", "down walks and wraps to none")
     Check(s, true, 0, "after wrap")
     _, _, seen = Run({ { "up", 3 }, { "up", 3 }, { "up", 3 }, { "up", 3 } }, s)
     assertEqual(table.concat(seen, ","), "3,2,1,0", "up from none goes to the last, then back")
-end
+end)
 
--- enter
-Fresh()
-do
+test("Enter picks the highlighted line and closes the list", function()
+    Fresh()
     local s, a = Run({ { "focus", 3 }, { "down", 3 }, { "down", 3 }, { "enter", 3 } })
     assertEqual(a.type, "pick", "enter picks")
     assertEqual(a.index, 2, "picked index")
     Check(s, false, 0, "after pick")
-    s, a = Run({ { "focus", 3 }, { "enter", 3 } })
+end)
+
+test("Enter with nothing highlighted, with the list closed, or past the lines searches the text", function()
+    Fresh()
+    local s, a = Run({ { "focus", 3 }, { "enter", 3 } })
     assertEqual(a.type, "submit", "enter with no highlight submits")
     Check(s, false, 0, "after submit")
     s, a = Run({ { "enter", 3 } })
@@ -76,11 +78,10 @@ do
     Check(s, false, 0, "closed enter")
     local _, past = K.Step({ open = true, highlight = 5 }, "enter", 3)
     assertEqual(past.type, "submit", "a highlight past the lines submits")
-end
+end)
 
--- escape order
-Fresh()
-do
+test("the first Escape closes the list, the second leaves the box, typing reopens", function()
+    Fresh()
     local s, a = Run({ { "focus", 3 }, { "down", 3 }, { "escape", 3 } })
     assertEqual(a.type, "close", "first escape closes")
     Check(s, false, 0, "after first escape")
@@ -89,44 +90,52 @@ do
     Check(s, false, 0, "after second escape")
     s = K.Step(s, "text", 3)
     Check(s, true, 0, "typing reopens")
+end)
 
-    -- closed by escape
-    s = Run({ { "focus", 3 }, { "escape", 3 } })
+test("after Escape new lines do not reopen the list but Down does", function()
+    Fresh()
+    local s = Run({ { "focus", 3 }, { "escape", 3 } })
     s = K.Step(s, "lines", 4)
     Check(s, false, 0, "lines does not reopen")
-    local a2
-    s, a2 = K.Step(s, "down", 3)
-    assertEqual(a2.type, "open", "down opens")
+    local a
+    s, a = K.Step(s, "down", 3)
+    assertEqual(a.type, "open", "down opens")
     Check(s, true, 0, "opened by down")
-    s, a2 = K.Step(s, "down", 3)
-    assertEqual(a2, nil, "second down has no action")
+    s, a = K.Step(s, "down", 3)
+    assertEqual(a, nil, "second down has no action")
     Check(s, true, 1, "second down highlights")
-    s, a2 = K.Step(K.New(), "down", 0)
-    assertEqual(a2, nil, "down with no lines does nothing")
-    Check(s, false, 0, "down with no lines")
-    s, a2 = K.Step(K.New(), "up", 3)
-    assertEqual(a2, nil, "up while closed does nothing")
-    Check(s, false, 0, "up while closed")
-end
+end)
 
--- lines
-Fresh()
-do
+test("Down and Up do nothing while the list is closed and empty or closed", function()
+    Fresh()
+    local s, a = K.Step(K.New(), "down", 0)
+    assertEqual(a, nil, "down with no lines does nothing")
+    Check(s, false, 0, "down with no lines")
+    s, a = K.Step(K.New(), "up", 3)
+    assertEqual(a, nil, "up while closed does nothing")
+    Check(s, false, 0, "up while closed")
+end)
+
+test("changed lines cut the highlight, keep it, or close an empty list", function()
+    Fresh()
     local s = K.Step({ open = true, highlight = 3 }, "lines", 2)
     Check(s, true, 2, "highlight is cut to the lines")
     s = K.Step({ open = true, highlight = 1 }, "lines", 2)
     Check(s, true, 1, "highlight kept")
     s = K.Step({ open = true, highlight = 1 }, "lines", 0)
     Check(s, false, 0, "no lines closes")
-end
+end)
 
--- blur, click, remove
-Fresh()
-do
+test("losing focus closes the list without an action", function()
+    Fresh()
     local s, a = K.Step({ open = true, highlight = 2 }, "blur", 3)
     Check(s, false, 0, "blur")
     assertEqual(a, nil, "blur action")
-    s, a = K.Step({ open = true, highlight = 1 }, "click", 2, 3)
+end)
+
+test("a click on a valid line picks it and an invalid click changes nothing", function()
+    Fresh()
+    local s, a = K.Step({ open = true, highlight = 1 }, "click", 2, 3)
     assertEqual(a.type, "pick", "click picks")
     assertEqual(a.index, 2, "clicked index")
     Check(s, false, 0, "click closes")
@@ -135,23 +144,30 @@ do
     Check(s, true, 1, "invalid click changes nothing")
     local _, zero = K.Step({ open = true, highlight = 1 }, "click", 0, 3)
     assertEqual(zero, nil, "click on 0")
-    s, a = K.Step({ open = true, highlight = 2 }, "remove", 1)
+end)
+
+test("removing a line reports it and keeps the state", function()
+    Fresh()
+    local s, a = K.Step({ open = true, highlight = 2 }, "remove", 1)
     assertEqual(a.type, "remove", "remove action")
     assertEqual(a.index, 1, "remove index")
     Check(s, true, 2, "remove keeps the state")
-end
+end)
 
--- purity and unknown events
-Fresh()
-do
+test("Step never changes the state it is given", function()
+    Fresh()
     local state = { open = true, highlight = 2 }
     for _, event in ipairs({ "focus", "text", "lines", "down", "up", "enter", "escape", "blur", "click", "remove" }) do
         K.Step(state, event, 2, 3)
         assertEqual(state.open, true, event .. " leaves the argument open")
         assertEqual(state.highlight, 2, event .. " leaves the argument highlight")
     end
-    local s, a = K.Step(state, "nonsense", 3)
+end)
+
+test("an unknown event returns the same state and no action", function()
+    Fresh()
+    local s, a = K.Step({ open = true, highlight = 2 }, "nonsense", 3)
     assertEqual(s.open, true, "unknown event keeps open")
     assertEqual(s.highlight, 2, "unknown event keeps highlight")
     assertEqual(a, nil, "unknown event has no action")
-end
+end)
