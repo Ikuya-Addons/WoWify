@@ -1470,3 +1470,92 @@ test("a playlist is left out only when Spotify says it does not exist, or when i
   assert.deepStrictEqual(h.gonePlaylists(null, null), {});
   assert.strictEqual(h.playlistItems(root).length, 4);
 });
+
+// ---- Album pictures of songs ----
+
+const imageVectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "companion", "internal", "art", "testdata", "imagekey.json"), "utf8"));
+const imgAt = (size) => "https://i.scdn.co/image/ab67616d" + size + "0123456789abcdef01234567";
+const TRACK_A = "spotify:track:" + "A".repeat(22);
+const TRACK_B = "spotify:track:" + "B".repeat(22);
+
+test("imageIdentity agrees with every case of the shared vectors", () => {
+  assert.ok(imageVectors.length > 10);
+  for (const v of imageVectors) assert.strictEqual(h.imageIdentity(v.address), v.key, v.name);
+});
+
+test("coverKey is one value for the 640, 300 and spotify image forms of a picture and another for 64", () => {
+  const big = h.coverKey(imgAt("0000b273"));
+  assert.strictEqual(h.coverKey(imgAt("00001e02")), big);
+  assert.strictEqual(h.coverKey("spotify:image:ab67616d0000b2730123456789abcdef01234567"), big);
+  assert.notStrictEqual(h.coverKey(imgAt("00004851")), big);
+  assert.match(big, /^[0-9a-f]{12}$/);
+});
+
+test("mapTrack keeps the album picture of a Web API song and of a GraphQL song", () => {
+  const web = h.mapTrack({ name: "S", uri: TRACK_A, album: { images: [{ url: imgAt("0000b273"), width: 640 }, { url: imgAt("00001e02"), width: 300 }] } });
+  assert.strictEqual(web.cover, imgAt("00001e02"));
+  const gql = h.mapTrack({ track: { name: "T", uri: TRACK_A, albumOfTrack: { coverArt: gqlImg("g") } } });
+  assert.strictEqual(gql.cover, "https://i.scdn.co/image/g300");
+});
+
+test("mapTrack drops a picture on a host that is not Spotify's and has none without album data", () => {
+  const evil = h.mapTrack({ name: "S", uri: TRACK_A, album: { images: [{ url: "https://evil.example/x.jpg", width: 640 }] } });
+  assert.ok(!("cover" in evil));
+  assert.ok(!("cover" in h.mapTrack({ name: "S", uri: TRACK_A })));
+});
+
+test("songCoverMap lists the rows that have both an address and a picture", () => {
+  const rows = [{ title: "a", uri: TRACK_A, cover: "https://i.scdn.co/image/one" }, { title: "b", uri: TRACK_B }, { title: "c", cover: "https://i.scdn.co/image/two" }];
+  assert.deepStrictEqual(h.songCoverMap(rows), { [TRACK_A]: "https://i.scdn.co/image/one" });
+  assert.deepStrictEqual(h.songCoverMap(null), {});
+});
+
+test("tracksWire gives ck only to rows with an address and a picture and never an image address", () => {
+  const addr = imgAt("0000b273");
+  const page = { total: 3, tracks: [
+    { title: "a", artist: "x", durationMs: 1, uri: TRACK_A, cover: addr },
+    { title: "b", artist: "x", durationMs: 1, uri: TRACK_B },
+    { title: "c", artist: "x", durationMs: 1, cover: addr },
+  ] };
+  const wire = h.tracksWire(page);
+  assert.strictEqual(wire[0].ck, h.coverKey(addr));
+  assert.ok(!("ck" in wire[1]) && !("ck" in wire[2]));
+  assert.ok(wire.every((r) => !("cover" in r)));
+  assert.ok(!JSON.stringify(wire).includes("https://"));
+  assert.ok("cover" in page.tracks[0]);
+  assert.strictEqual(h.tracksWire(page, 1).length, 1);
+});
+
+test("rememberSongCovers keeps 600 pictures and drops the oldest first", () => {
+  const store = new Map();
+  const fill = (from, to) => {
+    const m = {};
+    for (let i = from; i < to; i++) m["spotify:track:" + String(i).padStart(22, "0")] = "https://i.scdn.co/image/p" + i;
+    h.rememberSongCovers(store, m);
+  };
+  fill(0, 600);
+  assert.strictEqual(store.size, 600);
+  fill(600, 601);
+  assert.strictEqual(store.size, 600);
+  assert.ok(!store.has("spotify:track:" + "0".repeat(22)));
+  assert.ok(store.has("spotify:track:" + String(600).padStart(22, "0")));
+  assert.strictEqual(h.KEEP_SONG_COVERS, 600);
+});
+
+test("coverFor resolves a kept song, refuses an unknown one and still serves library and search covers", () => {
+  const store = new Map([[TRACK_A, "https://i.scdn.co/image/song"]]);
+  const lib = [{ uri: "spotify:playlist:p", art: true }];
+  const libCovers = { "spotify:playlist:p": "https://i.scdn.co/image/lib" };
+  const maps = [{ s: "S" }];
+  assert.deepStrictEqual(h.coverFor({ uri: TRACK_A }, lib, libCovers, maps, store), { ok: true, address: "https://i.scdn.co/image/song" });
+  assert.deepStrictEqual(h.coverFor({ uri: TRACK_B }, lib, libCovers, maps, store), { ok: false, error: "unknown list" });
+  assert.deepStrictEqual(h.coverFor({ uri: "spotify:playlist:p" }, lib, libCovers, maps, store), { ok: true, address: "https://i.scdn.co/image/lib" });
+  assert.deepStrictEqual(h.coverFor({ uri: "s" }, lib, libCovers, [{ s: "S" }], undefined), { ok: true, address: "S" });
+});
+
+test("validateListArg accepts a cover of a kept song only", () => {
+  const store = new Map([[TRACK_A, "https://i.scdn.co/image/song"]]);
+  assert.deepStrictEqual(h.validateListArg("cover", { uri: TRACK_A }, [], store), { ok: true, uri: TRACK_A });
+  assert.strictEqual(h.validateListArg("cover", { uri: TRACK_B }, [], store).ok, false);
+  assert.strictEqual(h.validateListArg("tracks", { uri: TRACK_A }, [], store).ok, false);
+});
