@@ -51,6 +51,7 @@ local DETAIL_TEXT_GAP = 10 -- between the cover and the texts beside it
 local DETAIL_NAME_HEIGHT = 18
 local DETAIL_META_HEIGHT = 14
 local DETAIL_PLAY_SIZE = 28
+local DETAIL_PLAY_GAP = 6 -- between the line about the list and the Play button
 local DETAIL_BACK_SIZE = 22
 local DETAIL_META_SEPARATOR = " - "
 local PLAY_ICON = "Interface/AddOns/WoWify/media/play"
@@ -923,7 +924,8 @@ function Browser.BuildDetailHeader(strip, handlers)
     strip.Meta:SetPoint("TOPLEFT", strip.Name, "BOTTOMLEFT", 0, -ROW_LINE_GAP)
     strip.Meta:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -SCROLLBAR_GUTTER, -(DETAIL_NAME_HEIGHT + ROW_LINE_GAP))
     strip.Meta:SetHeight(DETAIL_META_HEIGHT)
-    strip.Play:SetPoint("BOTTOMLEFT", strip, "TOPLEFT", textLeft, -DETAIL_COVER_SIZE)
+    strip.Play:SetPoint("TOPLEFT", strip, "TOPLEFT", textLeft,
+        -(DETAIL_NAME_HEIGHT + ROW_LINE_GAP + DETAIL_META_HEIGHT + DETAIL_PLAY_GAP))
 end
 
 -- The opened list's cover: cell `cellItem` of the cover sheet `artFile`, the
