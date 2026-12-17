@@ -18,6 +18,8 @@ local function Fresh()
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "Locales/enUS.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Search.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Suggest.lua"))("WoWify", ns)
     assert(loadfile(base .. "UI/Player.lua"))("WoWify", ns)
     assert(loadfile(base .. "UI/Browser.lua"))("WoWify", ns)
     assert(loadfile(base .. "UI/Search.lua"))("WoWify", ns)
@@ -339,4 +341,95 @@ test("the Search window's rows are patched in place by a fold and rebuilt when t
     assertEqual(patched[7].cell, 2)
     assertEqual(changed[7], true)
     assertEqual(changed[8], nil)
+end)
+
+-- ---- The suggestions under the box ----------------------------------------------
+
+local function Library()
+    return { rows = {
+        Row(P.ROW_LIKED, "Liked Songs"),
+        Row(P.ROW_PLAYLIST, "Road trip"),
+        Row(P.ROW_ALBUM, "Abba Gold"),
+    } }
+end
+
+local function Typed(state, query, status, rows)
+    state.search = { rev = 1, depth = 0, status = status or "ok", query = query, rows = rows or {} }
+    return state
+end
+
+local function Types(lines)
+    local out = {}
+    for i = 1, #lines do out[i] = lines[i].type end
+    return table.concat(out, ",")
+end
+
+test("suggestions list the library matches before Spotify's results", function()
+    local S = Fresh()
+    local state = Typed({ canSearch = true, library = Library() }, "ab", "ok",
+        { Row(P.ROW_SONG, "Waterloo"), Row(P.ROW_ARTIST, "Abba") })
+    local lines = S.SuggestLines(state, "ab", { asYouType = true, recents = { "abba live" } })
+    assertEqual(Types(lines), "recent,library,spotify,spotify")
+    assertEqual(lines[2].item, 2, "the library line keeps its 0-based row")
+    assertEqual(lines[4].item, 1, "a Spotify line is the result row minus one")
+end)
+
+test("suggestions are empty while the player cannot search", function()
+    local S = Fresh()
+    local state = { canSearch = false, library = Library() }
+    assertEqual(#S.SuggestLines(state, "ab", { asYouType = true, recents = { "abba" } }), 0)
+    assertEqual(#S.SuggestLines({ library = Library() }, "", { asYouType = true, recents = { "abba" } }), 0)
+end)
+
+test("a quiet searching line appears only when typing runs the search and two characters are typed", function()
+    local S = Fresh()
+    local state = { canSearch = true }
+    assertEqual(Types(S.SuggestLines(state, "ab", { asYouType = false })), "", "setting off, nothing arrives")
+    assertEqual(Types(S.SuggestLines(state, "a", { asYouType = true })), "", "one character is not searched")
+    assertEqual(Types(S.SuggestLines(state, "ab", { asYouType = true })), "searching")
+    assertEqual(Types(S.SuggestLines(state, "ab", { asYouType = true, gaveUp = true })), "", "given up")
+end)
+
+test("results of an older text are not shown for the text now typed", function()
+    local S = Fresh()
+    local state = Typed({ canSearch = true }, "abb", "ok", { Row(P.ROW_SONG, "Abbey Road") })
+    assertEqual(Types(S.SuggestLines(state, "abba", { asYouType = true })), "searching")
+    local now = Typed({ canSearch = true }, "abba", "ok", { Row(P.ROW_SONG, "Waterloo") })
+    assertEqual(Types(S.SuggestLines(now, "abba", { asYouType = true })), "spotify")
+end)
+
+test("a typed text is clipped like the search before its characters are counted", function()
+    local S = Fresh()
+    local long = string.rep("a", 400)
+    local state = Typed({ canSearch = true }, P.ClipSearchText(long), "ok", { Row(P.ROW_ALBUM, "A") })
+    assertEqual(Types(S.SuggestLines(state, long, { asYouType = true })), "spotify")
+end)
+
+test("picking leaves out song lines and keeps the others' places", function()
+    local S = Fresh()
+    local state = Typed({ canSearch = true }, "abba", "ok",
+        { Row(P.ROW_SONG, "Waterloo"), Row(P.ROW_ARTIST, "Abba"), Row(P.ROW_ALBUM, "Gold") })
+    local lines = S.SuggestLines(state, "abba", { asYouType = true, picking = true })
+    assertEqual(#lines, 2)
+    assertEqual(lines[1].item, 1)
+    assertEqual(lines[2].item, 2)
+end)
+
+test("a suggestion line becomes the action its click or Enter runs", function()
+    local S = Fresh()
+    local recent = S.SuggestAction({ type = "recent", text = "abba" }, false)
+    assertEqual(recent.run, "term")
+    assertEqual(recent.text, "abba")
+    local lib = S.SuggestAction({ type = "library", item = 4 }, false)
+    assertEqual(lib.run, "library")
+    assertEqual(lib.item, 4)
+    assertEqual(S.SuggestAction({ type = "spotify", kind = P.ROW_SONG, item = 2 }, false).run, "play")
+    assertEqual(S.SuggestAction({ type = "spotify", kind = P.ROW_SONG, item = 2 }, true).run, "choose")
+    local artist = S.SuggestAction({ type = "spotify", kind = P.ROW_ARTIST, item = 3 }, false)
+    assertEqual(artist.run, "artist")
+    assertEqual(artist.item, 3)
+    assertEqual(S.SuggestAction({ type = "spotify", kind = P.ROW_ALBUM, item = 1 }, false).run, "open")
+    assertEqual(S.SuggestAction({ type = "spotify", kind = P.ROW_PLAYLIST, item = 1 }, false).run, "open")
+    assertEqual(S.SuggestAction({ type = "searching" }, false), nil)
+    assertEqual(S.SuggestAction({ type = "clear" }, false), nil)
 end)

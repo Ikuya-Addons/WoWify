@@ -18,6 +18,12 @@
 -- window in pick mode) a song row shows the two pick buttons of that window
 -- instead, a click on one chooses the song, and there is no menu.
 --
+-- Under the box a dropdown (UI/Suggest.lua) offers recent searches, the player's
+-- playlists and albums and Spotify's results for the text typed; this file only
+-- supplies its lines (Search.SuggestLines) and what a picked line does
+-- (Search.SuggestAction). The Spotify lines are the results of the search already
+-- run as the player types; the dropdown asks for nothing of its own.
+--
 -- CONTROLLER: typing uses the game's own edit box, which a gamepad cannot drive
 -- except through the game's own text entry; the right-click menu is mouse only
 -- (the Queue tab's has the same limit). Rows are clickable list rows like the
@@ -128,6 +134,62 @@ function Search.RowAction(data, picking)
     return nil
 end
 
+-- Characters (not bytes) of a UTF-8 text.
+local function CountChars(text)
+    local chars = 0
+    for i = 1, #text do
+        local c = text:byte(i)
+        if c < 0x80 or c >= 0xC0 then chars = chars + 1 end
+    end
+    return chars
+end
+
+-- Search.WantsSpotify(state, typed, asYouType) -> whether Spotify's lines are
+-- worth waiting for under the box: the player can search, typing runs the search
+-- (the setting), and enough characters are typed for it to run.
+function Search.WantsSpotify(state, typed, asYouType)
+    if type(state) ~= "table" or state.canSearch ~= true or asYouType ~= true then return false end
+    local clipped = ns.Link.Protocol.ClipSearchText(type(typed) == "string" and typed or "")
+    return CountChars(clipped) >= ns.Link.Search.AUTO_MIN_CHARS
+end
+
+-- Search.SuggestLines(state, typed, opts) -> the lines under the box
+-- (Link.Suggest's). `typed` is the unescaped box text; opts = { asYouType,
+-- gaveUp, picking, recents }. Nothing while the player cannot search. The Spotify
+-- lines are the result rows of the search already shown, and only for the text
+-- now typed. While a song is being picked its lines are left out: they would have
+-- to play, and the dropdown has no pick buttons.
+function Search.SuggestLines(state, typed, opts)
+    if type(state) ~= "table" or state.canSearch ~= true then return {} end
+    opts = opts or {}
+    local P = ns.Link.Protocol
+    local skip = opts.picking and { [P.ROW_SONG] = true } or nil
+    local wanted = Search.WantsSpotify(state, typed, opts.asYouType)
+    return ns.Link.Suggest.Build({
+        typed = typed,
+        recents = opts.recents,
+        libraryRows = state.library and state.library.rows or nil,
+        spotify = ns.Link.Suggest.SpotifyInput(state.search, typed, wanted, opts.gaveUp, skip),
+    })
+end
+
+-- Search.SuggestAction(line, picking) -> { run, text | item } | nil
+-- What picking a line does: run "term" searches the saved text, "library" opens
+-- the list in the Playlists window, and a Spotify line is the click on its result
+-- row ("play", "artist" or "open"; "choose" never runs from here).
+function Search.SuggestAction(line, picking)
+    if type(line) ~= "table" then return nil end
+    if line.type == "recent" then
+        return { run = "term", text = line.text }
+    elseif line.type == "library" then
+        return { run = "library", item = line.item }
+    elseif line.type == "spotify" then
+        local run = Search.RowAction({ type = "index", kind = line.kind, item = line.item }, picking)
+        return { run = run, item = line.item }
+    end
+    return nil
+end
+
 -- Search.MenuOffered(data, picking) -> whether a right click on a row opens the
 -- Play now / Add to queue menu: on a song, never while picking.
 function Search.MenuOffered(data, picking)
@@ -212,6 +274,7 @@ end
 -- ============================================================================
 
 local window, body, windowHeader, list, inputRow, box, clearButton, searchButton, hint
+local dd -- the suggestion dropdown under the box
 local notice -- { layer, bg, text }
 local side, edge = "RIGHT", "TOP"
 local typingSeq, noticeSeq, actionSeq = 0, 0, 0
@@ -342,6 +405,18 @@ local function Submit(text, typed)
     typingSeq = typingSeq + 1
     local ok = Link().Submit(text, BOX_ESCAPES_PIPES, typed)
     if not ok then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
+    return ok
+end
+
+-- A search the player asked for (Enter, the search button, a click on a saved
+-- term): sent, and remembered when it really went out. The typing timer, the
+-- clear button and the Spotify and library lines do not come through here.
+local function RunSearch(text)
+    local ok = Submit(text, false)
+    local Recents = ns.Link.Recents
+    if Recents and Recents.ShouldRecord(ns.State.Get().canSearch, ok, false) then
+        Recents.Record(Link().Unescape(text, BOX_ESCAPES_PIPES))
+    end
 end
 
 local function ActionSnapshot()
@@ -427,8 +502,8 @@ local function ChooseSong(data, row)
     end)
 end
 
-local function OnRowClick(data, _, row)
-    local action = Search.RowAction(data, Picking())
+-- What a left click on a result row does, for the list and for the dropdown.
+local function RunRowAction(action, data, row)
     if action == "choose" then
         ChooseSong(data, row)
     elseif action == "play" then
@@ -439,6 +514,30 @@ local function OnRowClick(data, _, row)
     elseif action == "open" then
         Link().Open(data.item)
     end
+end
+
+local function OnRowClick(data, _, row)
+    RunRowAction(Search.RowAction(data, Picking()), data, row)
+end
+
+-- A line of the dropdown was picked (click or Enter).
+local function OnSuggestPick(line)
+    local action = Search.SuggestAction(line, Picking())
+    if not action then return end
+    if action.run == "term" then
+        if dd then dd:Close() end -- the box text is about to be set by code
+        box:SetText(ns.Suggest.Escaped(action.text))
+        RunSearch(box:GetText())
+    elseif action.run == "library" then
+        -- The Search window has no library view: the Playlists window shows it,
+        -- as a click on its own row does.
+        ns.Link.Library.Open(action.item)
+        ns.Browser.Show()
+        ns.Link.Session.Poke()
+    elseif action.run ~= "choose" then
+        RunRowAction(action.run, { type = "index", item = action.item }, nil)
+    end
+    box:ClearFocus()
 end
 
 -- Right click on a song: the game's context menu (the API the Queue tab's menu
@@ -644,24 +743,34 @@ local function ApplyEnabled()
     box:EnableMouse(can)
     PaintBoxText(ns.Themes.Current())
     searchButton:SetButtonEnabled(can, ns.L.WOWIFY_SEARCH_NO_EXTENSION)
-    if not can then box:ClearFocus() end
+    if not can then
+        if dd then dd:Close() end
+        box:ClearFocus()
+    end
 end
 
 local function OnTextChanged(_, userInput)
     UpdateInput()
     typingSeq = typingSeq + 1
-    if not userInput then return end
-    local state = ns.State.Get()
-    local text = BoxText()
-    local action = Link().AutoAction(SettingAsYouType(), text, state.search and state.search.query)
-    if action then
-        local mine = typingSeq
-        C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
-            if mine == typingSeq and window and window:IsShown() then
-                Submit(action == "clear" and "" or box:GetText(), true)
-            end
-        end)
+    if userInput then
+        local state = ns.State.Get()
+        local text = BoxText()
+        local action = Link().AutoAction(SettingAsYouType(), text, state.search and state.search.query)
+        if action then
+            local mine = typingSeq
+            C_Timer.After(Link().AUTO_DELAY_SECONDS, function()
+                if mine == typingSeq and window and window:IsShown() then
+                    Submit(action == "clear" and "" or box:GetText(), true)
+                end
+            end)
+        end
     end
+    if dd then dd:OnTextChanged(userInput) end
+end
+
+-- The arrow keys of the dropdown; any other key stays with the box.
+local function OnSuggestKey(_, key)
+    if dd then dd:OnKey(key) end
 end
 
 local function BuildInput()
@@ -671,6 +780,7 @@ local function BuildInput()
         icon = { glyph = ns.L.WOWIFY_UI_CLOSE_GLYPH },
         tooltip = ns.L.WOWIFY_SEARCH_CLEAR_TIP,
         onClick = function()
+            if dd then dd:Close() end
             box:SetText("")
             box:ClearFocus()
             Submit("")
@@ -684,7 +794,8 @@ local function BuildInput()
         iconSize = SEARCH_ICON_SIZE,
         tooltip = ns.L.WOWIFY_SEARCH_GO_TIP,
         onClick = function()
-            Submit(box:GetText())
+            if dd then dd:Close() end
+            RunSearch(box:GetText())
             box:ClearFocus()
         end,
     })
@@ -711,13 +822,25 @@ local function BuildInput()
     hint:SetText(ns.L.WOWIFY_SEARCH_PLACEHOLDER)
 
     box:SetScript("OnEnterPressed", function(self)
-        Submit(self:GetText())
+        if dd and dd:OnEnter() then return end -- a lit line was picked
+        RunSearch(self:GetText())
         self:ClearFocus()
     end)
-    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnEditFocusGained", UpdateInput)
-    box:SetScript("OnEditFocusLost", UpdateInput)
+    box:SetScript("OnEscapePressed", function(self)
+        if dd and dd:OnEscape() then return end -- the first Escape only closes the list
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusGained", function()
+        UpdateInput()
+        if dd then dd:OnFocusGained() end
+    end)
+    box:SetScript("OnEditFocusLost", function()
+        UpdateInput()
+        if dd then dd:OnFocusLost() end
+    end)
     box:SetScript("OnTextChanged", OnTextChanged)
+    box:SetScript("OnKeyDown", OnSuggestKey)
+    box:SetScript("OnArrowPressed", OnSuggestKey)
 
     ns.Widgets.AttachThemeAutoRestyle(inputRow, function(t)
         ns.Themes.SetFont(box, t, t.fontSizeBody, "")
@@ -771,6 +894,29 @@ local function EnsureBuilt()
 
     body = CreateFrame("Frame", nil, window)
     BuildInput() -- before the body's restyle below, which places it
+    -- The dropdown is not built until there is something to show. Without the
+    -- file (not listed in the TOC) the box works as before.
+    if ns.Suggest and ns.Suggest.Create then
+        dd = ns.Suggest.Create(window, {
+            box = box,
+            anchor = box,
+            isEnabled = function() return ns.State.Get().canSearch == true end,
+            wantsSpotify = function(typed)
+                return Search.WantsSpotify(ns.State.Get(), typed, SettingAsYouType())
+            end,
+            getLines = function(typed, gaveUp)
+                return Search.SuggestLines(ns.State.Get(), typed, {
+                    asYouType = SettingAsYouType(),
+                    gaveUp = gaveUp,
+                    picking = Picking(),
+                    recents = ns.Link.Recents.Get(),
+                })
+            end,
+            onPick = OnSuggestPick,
+            onRemove = function(line) ns.Link.Recents.Remove(line.text) end,
+            onClear = function() ns.Link.Recents.Clear() end,
+        })
+    end
     ns.Widgets.AttachThemeAutoRestyle(body, function(theme)
         body:ClearAllPoints()
         body:SetPoint("TOPLEFT", window.Content, "TOPLEFT", 0, -(ns.Widgets.HeaderHeight(theme) + theme.spacing))
@@ -833,6 +979,7 @@ local function EnsureBuilt()
         RefreshPlayerTabs()
         typingSeq = typingSeq + 1
         actionSeq = actionSeq + 1 -- a play or queue check still waiting is dropped
+        if dd then dd:Close() end
         box:ClearFocus()
         if unsubscribe then
             unsubscribe()
