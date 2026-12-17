@@ -964,7 +964,7 @@ test("EncodeSearch and EncodeSearchPlay refuse what the companion rejects", func
     local P = FreshProtocol()
     local Q, A, B = P.SEARCH_OP_QUERY, P.SEARCH_OP_ARTIST, P.SEARCH_OP_BACK
     assertEqual(P.EncodeSearch(0, 0, ""), nil, "op 0")
-    assertEqual(P.EncodeSearch(4, 0, ""), nil, "op 4")
+    assertEqual(P.EncodeSearch(5, 0, ""), nil, "op 5")
     assertEqual(P.EncodeSearch(nil, 0, ""), nil, "no op")
     assertEqual(P.EncodeSearch(Q, 1, "a"), nil, "query with an item")
     assertEqual(P.EncodeSearch(Q, 0, ("a"):rep(P.MAX_SEARCH_BYTES + 1)), nil, "text one byte over")
@@ -993,6 +993,25 @@ test("EncodeSearch and EncodeSearchPlay refuse what the companion rejects", func
     assertEqual(P.EncodeSearchPlay(1, 0, 0, nil), nil, "no action")
     assertEqual(P.EncodeSearchPlay(1, 0.5, 0, S), nil, "fractional item")
     assert(#golden.search.commandRejects >= 30, "too few reject cases")
+end)
+
+test("EncodeSearch builds the suggest operation with its text, as the Go rule says", function()
+    local P = FreshProtocol()
+    assertEqual(P.SEARCH_OP_SUGGEST, 4, "suggest")
+    assertEqual(BytesToHex(P.EncodeSearch(P.SEARCH_OP_SUGGEST, 0, "dune")), "0e0400000004" .. "64756e65", "dune")
+    local longest = P.EncodeSearch(P.SEARCH_OP_SUGGEST, 0, ("a"):rep(P.MAX_SEARCH_BYTES))
+    assertEqual(#longest, 6 + P.MAX_SEARCH_BYTES, "the longest text fills one frame")
+    assertEqual(longest[6], P.MAX_SEARCH_BYTES, "its length")
+end)
+
+test("EncodeSearch refuses the suggest operation with an item or without text", function()
+    local P = FreshProtocol()
+    local S = P.SEARCH_OP_SUGGEST
+    assertEqual(P.EncodeSearch(S, 1, "dune"), nil, "with an item")
+    assertEqual(P.EncodeSearch(S, 0, ""), nil, "empty text")
+    assertEqual(P.EncodeSearch(S, 0, nil), nil, "no text")
+    assertEqual(P.EncodeSearch(S, 0, ("a"):rep(P.MAX_SEARCH_BYTES + 1)), nil, "text one byte over")
+    assertEqual(P.EncodeSearch(S, 0, "a\nb"), nil, "control character")
 end)
 
 test("ClipSearchText trims, strips control characters and clips on a character boundary", function()

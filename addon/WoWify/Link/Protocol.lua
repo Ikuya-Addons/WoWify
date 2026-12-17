@@ -148,6 +148,9 @@ Protocol.CMD_SEARCH_PLAY = 0x0F
 Protocol.SEARCH_OP_QUERY = 1
 Protocol.SEARCH_OP_ARTIST = 2
 Protocol.SEARCH_OP_BACK = 3
+-- Op 4 asks for the dropdown's set: the query's text (required) answered in Spotify's
+-- best-match order, kinds mixed, at most 12 rows. Wire shape as the query's.
+Protocol.SEARCH_OP_SUGGEST = 4
 Protocol.SEARCH_ACT_PLAY = 1
 Protocol.SEARCH_ACT_QUEUE = 2
 Protocol.MAX_SEARCH_BYTES = 58
@@ -193,6 +196,8 @@ function Protocol.EncodeSearch(op, item, text)
     if not Protocol.ValidUtf8(text) then return nil end
     if op == Protocol.SEARCH_OP_QUERY then
         if item ~= 0 then return nil end
+    elseif op == Protocol.SEARCH_OP_SUGGEST then
+        if item ~= 0 or text == "" then return nil end
     elseif op == Protocol.SEARCH_OP_ARTIST then
         if text ~= "" then return nil end
     elseif op == Protocol.SEARCH_OP_BACK then

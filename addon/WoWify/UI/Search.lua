@@ -94,10 +94,14 @@ function Search.BuildRows(view)
                 duration = r.duration, art = r.art, cell = r.cell, room = room }
         end
     elseif view.mode == "results" then
+        -- A mixed set (Spotify's best-match order) has one heading before its first row.
         local previous
+        local mixed = view.mixed == true and (view.depth or 0) == 0
         for i = 1, #rows do
             local r = rows[i]
-            if r.kind ~= previous then
+            if mixed then
+                if i == 1 then out[1] = { type = "header", text = ns.L.WOWIFY_SEARCH_TOP_RESULTS } end
+            elseif r.kind ~= previous then
                 previous = r.kind
                 out[#out + 1] = { type = "header", text = Search.HeadingText(r.kind, view.depth) }
             end

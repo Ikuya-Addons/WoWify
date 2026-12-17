@@ -125,19 +125,43 @@ end
 function Rows.Results(view, columns, isArtistPage, protocol, strings)
     local src = view.rows or {}
     local out = {}
-    local i = 1
-    while i <= #src do
-        local kind = src[i].kind
+    -- The order the rows are drawn in, as positions in `src`. A mixed set (Spotify's
+    -- best-match order, kinds interleaved) is grouped by kind, the kinds in the order
+    -- they first appear; every other set is drawn as it comes. Positions sent to the
+    -- companion are always the positions in `src`.
+    local order = {}
+    if view.mixed == true and not isArtistPage then
+        local byKind, kinds = {}, {}
+        for n = 1, #src do
+            local kind = src[n].kind
+            if not byKind[kind] then
+                byKind[kind] = {}
+                kinds[#kinds + 1] = kind
+            end
+            local list = byKind[kind]
+            list[#list + 1] = n
+        end
+        for k = 1, #kinds do
+            local list = byKind[kinds[k]]
+            for n = 1, #list do order[#order + 1] = list[n] end
+        end
+    else
+        for n = 1, #src do order[n] = n end
+    end
+    local o = 1
+    while o <= #order do
+        local kind = src[order[o]].kind
         out[#out + 1] = { type = "header", text = Rows.Heading(kind, isArtistPage, protocol, strings) }
         local run = {}
-        while i <= #src and src[i].kind == kind do
+        while o <= #order and src[order[o]].kind == kind do
+            local i = order[o]
             local r = src[i]
             if kind == protocol.ROW_SONG then
                 out[#out + 1] = { type = "song", item = i - 1, title = r.name, artist = r.sub, duration = r.count }
             else
                 run[#run + 1] = { item = i - 1, kind = kind, name = r.name, sub = r.sub, art = r.art }
             end
-            i = i + 1
+            o = o + 1
         end
         if #run > 0 then
             local strips = Rows.Tiles(run, columns)

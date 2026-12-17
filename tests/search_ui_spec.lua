@@ -60,6 +60,26 @@ test("a result row keeps its position in the set, not its place among the displa
     assertEqual(out[4].kind, P.ROW_ARTIST)
 end)
 
+test("a mixed set draws one Top results heading before the first row and none after", function()
+    local S = Fresh()
+    local out = S.BuildRows(Results({
+        Row(P.ROW_ARTIST, "Ar"), Row(P.ROW_SONG, "S1"), Row(P.ROW_ALBUM, "Al"), Row(P.ROW_SONG, "S2"),
+        Row(P.ROW_PLAYLIST, "Pl"),
+    }, { mixed = true }))
+    local seen = {}
+    for i, r in ipairs(out) do seen[i] = r.type == "header" and ("# " .. r.text) or r.name end
+    assertEqual(table.concat(seen, ","), "# Top results,Ar,S1,Al,S2,Pl")
+    assertEqual(out[3].kind, P.ROW_SONG, "a row keeps its own kind")
+    assertEqual(out[5].item, 3, "and its place in the set")
+end)
+
+test("a mixed set that is empty draws no heading, and a set that is not mixed keeps its headings", function()
+    local S = Fresh()
+    assertEqual(#S.BuildRows(Results({}, { mixed = true })), 0, "nothing")
+    local out = S.BuildRows(Results({ Row(P.ROW_ARTIST, "Ar"), Row(P.ROW_SONG, "S1") }, { mixed = false }))
+    assertEqual(out[1].text, "Artists", "grouped by run as before")
+end)
+
 test("an artist's page heads its songs as top songs", function()
     local S = Fresh()
     local out = S.BuildRows(Results({ Row(P.ROW_SONG, "S1"), Row(P.ROW_ALBUM, "Al") }, { depth = 1 }))

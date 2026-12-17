@@ -585,6 +585,23 @@ test("Search sends the command and watches the result revision", function()
     assertEqual(sent[1].hex, "0e" .. "03" .. "0000" .. "0000", "back")
 end)
 
+test("Search sends the suggest operation with its text", function()
+    local ns, C = Fresh({ canSearch = true, searchRev = 3 })
+    local P = ns.Link.Protocol
+    assertEqual(C.Search(P.SEARCH_OP_SUGGEST, 0, "abba"), true)
+    assertEqual(sent[1].hex, "0e" .. "04" .. "0000" .. "0004" .. "61626261", "id, op 4, item, text")
+    assertEqual(sent[1].watch[1], "searchRev", "the revision is watched")
+    assertEqual(sent[1].kind, "search", "replaces other search commands")
+end)
+
+test("Search refuses the suggest operation with an item or with empty text", function()
+    local ns, C = Fresh({ canSearch = true })
+    local P = ns.Link.Protocol
+    assertEqual(C.Search(P.SEARCH_OP_SUGGEST, 2, "abba"), false, "with an item")
+    assertEqual(C.Search(P.SEARCH_OP_SUGGEST, 0, ""), false, "empty text")
+    assertEqual(#sent, 0, "nothing sent")
+end)
+
 test("Search refuses without the capability, without a link, with a bad argument and when refused", function()
     local ns, C = Fresh({ canSearch = false })
     local P = ns.Link.Protocol

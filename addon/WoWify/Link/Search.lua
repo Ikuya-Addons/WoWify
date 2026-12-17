@@ -16,6 +16,9 @@ local _, ns = ...
 --            { item, name, sub, kind, total, rows, status } with song rows
 --            { title, artist, duration }
 --     depth  0 for a result set of a query, 1 for an artist's page
+--     mixed  true for a set of the suggest operation: Spotify's best-match order,
+--            kinds mixed (also the set Back returns to from an artist's page it
+--            was opened from); backMixed: the set one step back is mixed
 -- It is nil while nothing was searched. `searchRev` and `canSearch` in State are
 -- the companion's: the revision of its current result set (0 = none) and
 -- whether it can search at all.
@@ -83,6 +86,11 @@ local pending        -- commands waiting for their revisions: see Search.NewPend
 local heldSet        -- { query, title, depth } of the settled set before the commands, to fall back to
 local noticeCount = 0
 local trackReq       -- the song id wanted: { rev, item, offset, callback, at }
+-- Set once a suggest command (Protocol.SEARCH_OP_SUGGEST) went unanswered: an older
+-- companion does not know it, so typed searches are plain queries for the rest of the
+-- session. No existing capability in State says what the companion understands, so
+-- the unmoved revision is the only sign. Search.Reset forgets it.
+local suggestUnsupported = false
 
 local function Protocol() return ns.Link.Protocol end
 
@@ -187,6 +195,7 @@ end
 function Search.Reset()
     ForgetRequests()
     pending, heldSet = nil, nil
+    suggestUnsupported = false
     local state = ns.State.Get()
     if state.search ~= nil then ns.State.Set({ search = ns.State.CLEAR }) end
     if state.suggest ~= nil then ns.State.Set({ suggest = ns.State.CLEAR }) end
@@ -243,7 +252,9 @@ end
 -- search shows as loading until the companion announces the new revision.
 -- `withdrawn` is how many earlier commands the new one replaced unsent. `key` is
 -- where the set begins: "search" (the window shows it) or "suggest" (the dropdown's).
-local function BeginSet(query, depth, title, withdrawn, key)
+-- `mixed`: its rows are in best-match order, kinds mixed (the suggest operation's, or
+-- the set Back returns to); `backMixed`: the set one step back was mixed.
+local function BeginSet(query, depth, title, withdrawn, key, mixed, backMixed)
     local now = GetTime()
     key = key or "search"
     if pending then
@@ -259,7 +270,7 @@ local function BeginSet(query, depth, title, withdrawn, key)
     end
     ForgetRequests()
     ns.State.Set({ [key] = { query = query, title = title, rev = 0, status = "loading", total = 0,
-        rows = {}, depth = depth } })
+        rows = {}, depth = depth, mixed = mixed == true or nil, backMixed = backMixed == true or nil } })
     Poke()
 end
 
@@ -346,15 +357,18 @@ function Search.Submit(text, escaped, typed)
     end
     if typed then
         -- Typing changes only the dropdown: the set begins in `suggest`.
-        local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
+        local op = suggestUnsupported and P.SEARCH_OP_QUERY or P.SEARCH_OP_SUGGEST
+        local ok, withdrawn = ns.Link.Controls.Search(op, 0, text)
         if not ok then return false, withdrawn end
-        BeginSet(text, 0, nil, withdrawn, "suggest")
+        BeginSet(text, 0, nil, withdrawn, "suggest", op == P.SEARCH_OP_SUGGEST)
         coverSettle = COVER_SETTLE_SECONDS
         return true
     end
     local g = state.suggest
     if g then
-        if g.query == text and (g.status == "ok" or g.status == "loading") then
+        -- A mixed set is in the dropdown's order: the results view wants the grouped,
+        -- full set, so Enter asks for it outright.
+        if not g.mixed and g.query == text and (g.status == "ok" or g.status == "loading") then
             Search.Promote()
             return true
         end
@@ -376,7 +390,7 @@ function Search.OpenArtist(item)
     if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_ARTIST, item, "")
     if not ok then return false, withdrawn end
-    BeginSet(s.query, 1, row.name, withdrawn)
+    BeginSet(s.query, 1, row.name, withdrawn, nil, false, s.mixed)
     coverSettle = COVER_SETTLE_FAST_SECONDS
     return true
 end
@@ -414,7 +428,7 @@ function Search.Back()
     if (s.depth or 0) > 0 then
         local ok, withdrawn = ns.Link.Controls.Search(Protocol().SEARCH_OP_BACK, 0, "")
         if not ok then return false, withdrawn end
-        BeginSet(s.query, s.depth - 1, nil, withdrawn)
+        BeginSet(s.query, s.depth - 1, nil, withdrawn, nil, s.backMixed)
         coverSettle = COVER_SETTLE_FAST_SECONDS
         return true
     end
@@ -610,7 +624,15 @@ function Search.NextRequest(now, state, windowVisible, busy)
                 -- A typed search never arrived: the dropdown has nothing, the window
                 -- still shows what it showed (and the companion still holds it). The
                 -- player did not ask for this search outright, so no notice.
+                local lost = state.suggest
                 ns.State.Set({ suggest = ns.State.CLEAR })
+                if lost.mixed then
+                    -- An older companion does not know the suggest operation: ask once
+                    -- more as a plain query and use plain queries from now on.
+                    suggestUnsupported = true
+                    Search.Submit(lost.query, false, true)
+                    return nil
+                end
                 s = ns.State.Get().search
                 if not s then return nil end
             else
@@ -644,7 +666,7 @@ function Search.NextRequest(now, state, windowVisible, busy)
         -- Another set than the one held: the rows go and are fetched again.
         ForgetRequests()
         SetLive({ query = s.query, title = s.title, rev = rev, status = "loading",
-            total = 0, rows = {}, depth = s.depth or 0 })
+            total = 0, rows = {}, depth = s.depth or 0, mixed = s.mixed, backMixed = s.backMixed })
         s = Search.Live(ns.State.Get())
     end
     if busy or (retryAt and now < retryAt) then return nil end
@@ -890,7 +912,7 @@ function Search.View(state)
     end
     local failed = s.status == "failed"
     return { mode = "results", rows = s.rows, total = s.total or 0, name = s.title, query = s.query,
-        depth = depth, canGoBack = depth > 0, failed = failed,
+        depth = depth, canGoBack = depth > 0, failed = failed, mixed = depth == 0 and s.mixed == true,
         loading = not failed and (s.status == "loading" or #s.rows < (s.total or 0)),
         empty = s.status == "ok" and (s.total or 0) == 0 }
 end

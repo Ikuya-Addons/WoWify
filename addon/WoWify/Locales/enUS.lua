@@ -321,6 +321,7 @@ L.WOWIFY_SEARCH_NONE = "Nothing found for %s"
 L.WOWIFY_SEARCH_FAILED = "Search did not answer, try again"
 L.WOWIFY_SEARCH_NO_EXTENSION = "Search needs a Spotify connection"
 L.WOWIFY_SEARCH_SEND_FAILED = "Could not send that, try again"
+L.WOWIFY_SEARCH_TOP_RESULTS = "Top results" -- the one heading over a set in Spotify's best-match order
 L.WOWIFY_SEARCH_SONGS = "Songs"
 L.WOWIFY_SEARCH_TOP_SONGS = "Top songs"
 L.WOWIFY_SEARCH_ARTISTS = "Artists"

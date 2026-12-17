@@ -145,9 +145,19 @@ test("no subscriber of search is called while typing", function()
     assertEqual(calls, 0, "search subscribers")
 end)
 
-test("Enter with the typed text promotes the set and sends nothing", function()
+-- A typed search an older companion answers as a plain query (it ignored the suggest
+-- operation, so the set is not mixed).
+local function PlainTyped(ns, S, text, rev, n)
+    assertEqual(S.Submit(text, nil, true), true, "typed submit")
+    WowStub.SetTime(GetTime() + 10)
+    assertEqual(Next(ns, S), nil, "the lost command is sent again")
+    ns.State.Set({ searchRev = rev })
+    if n then Ask(ns, S, function(r) return ResultList(rev, r.offset, n, Rows(1, n)) end) end
+end
+
+test("Enter with the typed text promotes a plain set and sends nothing", function()
     local ns, S = Searched(5, 3)
-    Typed(ns, S, "beatles", 6, 4)
+    PlainTyped(ns, S, "beatles", 6, 4)
     local g = ns.State.Get().suggest
     sent = {}
     assertEqual(S.Submit("beatles"), true, "submit")
@@ -156,9 +166,9 @@ test("Enter with the typed text promotes the set and sends nothing", function()
     assertEqual(ns.State.Get().suggest, nil, "suggest cleared")
 end)
 
-test("Enter while the typed search is still loading promotes it too", function()
+test("Enter while the plain typed search is still loading promotes it too", function()
     local ns, S = Searched(5, 3)
-    S.Submit("beatles", nil, true)
+    PlainTyped(ns, S, "beatles", 6)
     local g = ns.State.Get().suggest
     sent = {}
     S.Submit("beatles")
@@ -375,6 +385,8 @@ test("a lost typed command ends the preview and keeps what is shown", function()
     local before = ns.State.Get().search
     S.Submit("beatles", nil, true)
     WowStub.SetTime(GetTime() + 10)
+    Next(ns, S) -- the suggest operation is sent again as a plain query
+    WowStub.SetTime(GetTime() + 10)
     Next(ns, S)
     assertEqual(ns.State.Get().suggest, nil, "preview ended")
     assertEqual(ns.State.Get().search, before, "search untouched")
@@ -390,6 +402,8 @@ test("a lost typed command announces no notice change to any subscriber", functi
     local seen = {}
     ns.State.Subscribe("searchNotice", function(_, state) seen[#seen + 1] = state.searchNotice end)
     S.Submit("beatles", nil, true)
+    WowStub.SetTime(GetTime() + 10)
+    Next(ns, S)
     WowStub.SetTime(GetTime() + 10)
     Next(ns, S)
     assertEqual(#seen, 0, "no notice change announced")

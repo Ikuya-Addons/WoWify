@@ -1079,11 +1079,14 @@ T("going anywhere but to a query page ends a typing session first; a query page 
     S.Submit("queen", false, true)
     Answer(main, 6, ResultRows(P))
     Forget(sent)
-    -- Enter on the same text: the typed set becomes the page's, nothing is sent.
+    -- Enter on the same text: the typed set is in the dropdown's order (mixed), so the
+    -- page asks for its own full, grouped set with one plain query.
     assertEqual(W.Go({ kind = "search", query = "queen" }), true, "the page opens")
-    assertEqual(#sent, 0, "no command")
-    assertEqual(main.State.Get().suggest, nil, "promoted")
+    assertEqual(#sent, 1, "one command")
+    assertEqual(sent[1].op, P.SEARCH_OP_QUERY, "a plain query")
+    assertEqual(main.State.Get().suggest, nil, "typed set dropped")
     assertEqual(main.State.Get().search.query, "queen", "the page shows it")
+    assertEqual(main.State.Get().search.mixed, nil, "not mixed")
     -- Another preview, then home: the page's set is put back before leaving.
     S.Submit("stones", false, true)
     Forget(sent)

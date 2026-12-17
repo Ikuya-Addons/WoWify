@@ -163,6 +163,42 @@ test("results get a heading per run of one kind, songs as rows and the rest as t
     assertEqual(#rows, 8)
 end)
 
+test("a mixed set shows every row once, grouped by kind, each keeping its position in the set", function()
+    local Rows = Fresh()
+    local view = { mixed = true, rows = {
+        { kind = P.ROW_SONG, name = "S1", sub = "a1", count = 100 },
+        { kind = P.ROW_ARTIST, name = "Ar1" },
+        { kind = P.ROW_SONG, name = "S2", sub = "a2", count = 90 },
+        { kind = P.ROW_ALBUM, name = "Al1" },
+        { kind = P.ROW_ARTIST, name = "Ar2" },
+        { kind = P.ROW_SONG, name = "S3", sub = "a3", count = 80 },
+    } }
+    local rows = Rows.Results(view, 4, false, P, S)
+    local out = {}
+    for i = 1, #rows do
+        local r = rows[i]
+        if r.type == "header" then
+            out[#out + 1] = "#" .. r.text
+        elseif r.type == "song" then
+            out[#out + 1] = r.title .. "@" .. r.item
+        elseif r.type == "tiles" then
+            for t = 1, #r.tiles do out[#out + 1] = r.tiles[t].name .. "@" .. r.tiles[t].item end
+        end
+    end
+    assertEqual(table.concat(out, ","), "#Songs,S1@0,S2@2,S3@5,#Artists,Ar1@1,Ar2@4,#Albums,Al1@3")
+end)
+
+test("a set that is not mixed keeps a heading per run", function()
+    local Rows = Fresh()
+    local view = { mixed = false, rows = {
+        { kind = P.ROW_SONG, name = "S1" }, { kind = P.ROW_ARTIST, name = "Ar" }, { kind = P.ROW_SONG, name = "S2" },
+    } }
+    local rows = Rows.Results(view, 4, false, P, S)
+    local headings = 0
+    for i = 1, #rows do if rows[i].type == "header" then headings = headings + 1 end end
+    assertEqual(headings, 3, "three runs")
+end)
+
 test("an artist page labels its artists Fans also like and its songs Top songs", function()
     local Rows = Fresh()
     local view = { rows = {
