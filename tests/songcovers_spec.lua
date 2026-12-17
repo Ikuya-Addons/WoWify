@@ -136,7 +136,7 @@ test("asks keep their spacing", function()
     assertEqual(t:Wanted(open, "i", 1, now + SC.ASK_SPACING_SECONDS + 0.01, P) ~= nil, true, "spacing passed")
 end)
 
-test("unanswered asks stop the asking and one answer starts it again", function()
+test("unanswered asks stop the asking and one answer that changes a row starts it again", function()
     local t, now = Rested(5, 5)
     local open = Open(50)
     for i = 1, SC.MAX_UNANSWERED do
@@ -145,14 +145,14 @@ test("unanswered asks stop the asking and one answer starts it again", function(
         t:MarkAsked(now)
     end
     assertEqual(t:Wanted(open, "i", 1, now + 5, P), nil, "a companion that never answers is left alone")
-    t:Fold(open, Answer(0, 1, { { file = 0, cell = 0 } }))
-    assertEqual(t:Wanted(open, "i", 1, now + 5, P) ~= nil, true, "any answer asks again")
+    t:Fold(open, Answer(0, 1, { { file = 7, cell = 0 } }), "i")
+    assertEqual(t:Wanted(open, "i", 1, now + 5, P) ~= nil, true, "an answer with a picture asks again")
 end)
 
 test("Fold sets the picture and marks the list", function()
     local t = Fresh()
     local open = Open(5)
-    local patch = t:Fold(open, Answer(1, 0, { { file = 3, cell = 7 }, { file = 3, cell = 8 } }))
+    local patch = t:Fold(open, Answer(1, 0, { { file = 3, cell = 7 }, { file = 3, cell = 8 } }), "i")
     assertEqual(patch.songArt, true, "songArt")
     assertEqual(patch.rows[2].art, 3, "art of row 2")
     assertEqual(patch.rows[2].cell, 7, "cell of row 2")
@@ -167,18 +167,18 @@ end)
 test("no picture with nothing left to fetch is final, with something left it is open", function()
     local t = Fresh()
     local open = Open(4)
-    local patch = t:Fold(open, Answer(0, 0, { { file = 0, cell = 0 } }))
+    local patch = t:Fold(open, Answer(0, 0, { { file = 0, cell = 0 } }), "i")
     assertEqual(patch.rows[1].art, 0, "final")
     assertEqual(patch.songArt, nil, "no picture arrived")
     local t2 = Fresh()
-    assertEqual(t2:Fold(open, Answer(0, 3, { { file = 0, cell = 0 } })), nil, "still being fetched")
+    assertEqual(t2:Fold(open, Answer(0, 3, { { file = 0, cell = 0 } }), "i"), nil, "still being fetched")
 end)
 
 test("songArt stays once the list has it", function()
     local t = Fresh()
     local open = Open(4)
     open.songArt = true
-    local patch = t:Fold(open, Answer(0, 0, { { file = 0, cell = 0 } }))
+    local patch = t:Fold(open, Answer(0, 0, { { file = 0, cell = 0 } }), "i")
     assertEqual(patch.songArt, true, "kept")
 end)
 
@@ -187,8 +187,9 @@ test("an answered row is not overwritten and rows beyond the list are ignored", 
     local open = Open(2)
     open.rows[1].art = 4
     open.rows[1].cell = 1
-    assertEqual(t:Fold(open, Answer(0, 0, { { file = 9, cell = 9 } })), nil, "nothing changes")
-    local patch = t:Fold(open, Answer(1, 0, { { file = 5, cell = 2 }, { file = 5, cell = 3 }, { file = 5, cell = 4 } }))
+    assertEqual(t:Fold(open, Answer(0, 0, { { file = 9, cell = 9 } }), "i"), nil, "nothing changes")
+    local patch = t:Fold(open,
+        Answer(1, 0, { { file = 5, cell = 2 }, { file = 5, cell = 3 }, { file = 5, cell = 4 } }), "i")
     assertEqual(patch.rows[2].art, 5, "row 2")
     assertEqual(#patch.rows, 2, "no rows invented")
 end)
@@ -198,7 +199,7 @@ test("Recall gives a reloaded list its pictures and nothing is asked for them", 
     local open = Open(50)
     t:Wanted(open, "lib:1:2", 1, now, P)
     local patch = t:Fold(open, Answer(0, 0, {
-        { file = 2, cell = 0 }, { file = 2, cell = 1 }, { file = 0, cell = 0 } }))
+        { file = 2, cell = 0 }, { file = 2, cell = 1 }, { file = 0, cell = 0 } }), "lib:1:2")
     assertEqual(patch ~= nil, true, "folded")
     local fresh = Songs(50)
     local recalled = t:Recall("lib:1:2", fresh)
@@ -255,4 +256,170 @@ test("Reset forgets the view, the counts and the memo", function()
     assertEqual(t:Wanted(open, "i", 1, now + 10, P), nil, "view gone")
     t:SetView(5, 5, now + 10)
     assertEqual(t:Wanted(open, "i", 1, now + 11, P) ~= nil, true, "counts gone")
+end)
+
+local function Ask(t, open, id, now)
+    local offset = t:Wanted(open, id, 1, now, P)
+    assertEqual(offset ~= nil, true, "asked at " .. now)
+    t:MarkAsked(now)
+end
+
+local function Pending() return Answer(0, 3, { { file = 0, cell = 0 } }) end
+
+test("Fold files pictures under the identity it is given, not the last one asked about", function()
+    local t, now = Rested(5, 5)
+    t:Wanted(Open(50), "A", 1, now, P)
+    t:Wanted(Open(50), "B", 1, now + 1, P)
+    t:Fold(Open(50), Answer(0, 0, { { file = 4, cell = 2 } }), "A")
+    assertEqual(t:Recall("A", Songs(50))[1].art, 4, "under A")
+    assertEqual(t:Recall("B", Songs(50)), nil, "not under B")
+end)
+
+test("an answer for another list is remembered but resets no counter", function()
+    local t, now = Rested(5, 5)
+    local open = Open(50)
+    for i = 1, SC.MAX_UNANSWERED do Ask(t, open, "B", now + i) end
+    local patch = t:Fold(open, Answer(0, 0, { { file = 4, cell = 2 } }), "A")
+    assertEqual(patch ~= nil, true, "the rows are still folded")
+    assertEqual(t:Recall("A", Songs(50))[1].art, 4, "kept under A")
+    assertEqual(t:Wanted(open, "B", 1, now + 20, P), nil, "B still stopped")
+end)
+
+test("ResetView keeps the memo and a reopened list asks nothing for rows it knows", function()
+    local t, now = Rested(5, 5)
+    local open = Open(50)
+    Ask(t, open, "lib:1:2", now)
+    local answers = {}
+    for i = 1, 10 do answers[i] = { file = 2, cell = i - 1 } end
+    t:Fold(open, Answer(0, 0, answers), "lib:1:2")
+    t:ResetView()
+    assertEqual(t:Wanted(open, "lib:1:2", 1, now + 10, P), nil, "view is gone")
+    local fresh = t:Recall("lib:1:2", Songs(50))
+    assertEqual(fresh[10].cell, 9, "pictures return")
+    t:SetView(5, 5, now + 10)
+    assertEqual(t:Wanted({ kind = P.ROW_PLAYLIST, status = "ok", rows = fresh }, "lib:1:2", 1, now + 11, P),
+        nil, "nothing to ask for")
+    local offset = t:Wanted(open, "lib:1:2", 1, now + 11, P)
+    assertEqual(offset, nil, "rows the memo knows are not asked even before Recall")
+end)
+
+test("ResetView clears the unanswered count and the spacing", function()
+    local t, now = Rested(5, 5)
+    local open = Open(50)
+    for i = 1, SC.MAX_UNANSWERED do Ask(t, open, "i", now + i) end
+    t:ResetView()
+    t:SetView(5, 5, now + 10)
+    assertEqual(t:Wanted(open, "i", 1, now + 10.5, P), 0, "asks again")
+end)
+
+test("Reset wipes the memo too", function()
+    local t = Fresh()
+    local rows = Songs(2)
+    rows[1].art, rows[1].cell = 3, 1
+    t:Keep("i", rows)
+    t:ResetView()
+    assertEqual(t:Recall("i", Songs(2)) ~= nil, true, "ResetView keeps it")
+    t:Reset()
+    assertEqual(t:Recall("i", Songs(2)), nil, "Reset wipes it")
+end)
+
+test("answers that change nothing double the spacing, up to four seconds", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 100)
+    Ask(t, open, "i", 100.4)
+    for _, gap in ipairs({ 0.5, 1, 2, 4, 4 }) do
+        t:Fold(open, Pending(), "i")
+        assertEqual(t:Wanted(open, "i", 1, 100.4 + gap - 0.01, P), nil, "too soon for " .. gap)
+        assertEqual(t:Wanted(open, "i", 1, 100.4 + gap, P), 0, "spacing of " .. gap .. " has passed")
+    end
+end)
+
+test("an answer that changes a row, or a view change, puts the spacing back", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 0)
+    Ask(t, open, "i", 1)
+    t:Fold(open, Pending(), "i")
+    t:Fold(open, Pending(), "i")
+    assertEqual(t:Wanted(open, "i", 1, 1 + 0.5, P), nil, "backed off to one second")
+    t:Fold(open, Answer(0, 0, { { file = 2, cell = 0 } }), "i")
+    assertEqual(t:Wanted(open, "i", 1, 1.25, P), 1, "a picture arrived: spacing is back to a quarter second")
+    Ask(t, open, "i", 2)
+    t:Fold(open, Pending(), "i")
+    t:Fold(open, Pending(), "i")
+    t:SetView(6, 5, 2.1)
+    assertEqual(t:Wanted(open, "i", 1, 2.5 + 0.25, P) ~= nil, true, "a view change puts it back")
+end)
+
+test("a companion that keeps saying still being fetched is stopped by the unanswered count", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 0)
+    local at = 1
+    for i = 1, SC.MAX_UNANSWERED do
+        assertEqual(t:Wanted(open, "i", 1, at, P) ~= nil, true, "ask " .. i)
+        t:MarkAsked(at)
+        t:Fold(open, Pending(), "i")
+        at = at + 10
+    end
+    assertEqual(t:Wanted(open, "i", 1, at + 100, P), nil, "stopped")
+end)
+
+test("a view change clears the unanswered count", function()
+    local t, now = Rested(5, 5)
+    local open = Open(50)
+    for i = 1, SC.MAX_UNANSWERED do Ask(t, open, "i", now + i) end
+    assertEqual(t:Wanted(open, "i", 1, now + 20, P), nil, "stopped")
+    local due = t:SetView(6, 5, now + 20)
+    assertEqual(due, now + 20 + SC.REST_SECONDS, "poke time")
+    assertEqual(t:Wanted(open, "i", 1, due, P) ~= nil, true, "asks again after the rest")
+end)
+
+test("Answered clears the unanswered count without folding", function()
+    local t, now = Rested(5, 5)
+    local open = Open(50)
+    for i = 1, SC.MAX_UNANSWERED do Ask(t, open, "i", now + i) end
+    t:Answered()
+    assertEqual(t:Wanted(open, "i", 1, now + 20, P), 0, "asks again")
+end)
+
+test("a view with no rows to show or a last row past the list asks nothing", function()
+    local t = Fresh()
+    t:SetView(5, 0, 100)
+    assertEqual(t:Wanted(Open(50), "i", 1, 101, P), nil, "no rows fit")
+    t:SetView(5, nil, 102)
+    assertEqual(t:Wanted(Open(50), "i", 1, 103, P), nil, "no row count")
+    t:SetView(80, 5, 104)
+    local offset, count = t:Wanted(Open(50), "i", 1, 105, P)
+    assertEqual(offset, nil, "a view past the last row has nothing to ask")
+    assertEqual(count, nil, "no count")
+end)
+
+test("a list in use is not the one evicted", function()
+    local t = Fresh()
+    local function Put(id)
+        local rows = Songs(1)
+        rows[1].art, rows[1].cell = 2, 0
+        t:Keep(id, rows)
+    end
+    Put("keep")
+    for i = 1, SC.KEEP_LISTS - 1 do Put("l" .. i) end
+    t:Recall("keep", Songs(1))
+    Put("new1")
+    assertEqual(t:Recall("keep", Songs(1)) ~= nil, true, "the list used last survives")
+    assertEqual(t:Recall("l1", Songs(1)), nil, "the least recently used goes")
+end)
+
+test("a row with no picture is recalled as no picture", function()
+    local t = Fresh()
+    local rows = Songs(2)
+    rows[1].art, rows[1].cell = 0, 0
+    rows[2].art, rows[2].cell = 255, P.CELL_WHOLE
+    t:Keep("i", rows)
+    local recalled = t:Recall("i", Songs(2))
+    assertEqual(recalled[1].art, 0, "final no picture")
+    assertEqual(recalled[1].cell, 0, "cell")
+    assertEqual(recalled[2].art, 255, "last file")
+    assertEqual(recalled[2].cell, P.CELL_WHOLE, "whole file cell")
 end)
