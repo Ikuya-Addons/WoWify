@@ -79,13 +79,33 @@ local function Touch(self, identity)
     order[#order + 1] = identity
 end
 
-local function Known(self, identity, i)
+-- A memo is { total = <rows of the list when it was filled, or nil>, cells = { [i] = packed } }.
+local function DropMemo(self, identity)
+    self.memo[identity] = nil
+    for i = 1, #self.order do
+        if self.order[i] == identity then
+            table.remove(self.order, i)
+            break
+        end
+    end
+end
+
+-- The memo of a list, or nil. One that was made for a list of another size is
+-- dropped: its positions no longer mean the same rows.
+local function Memo(self, identity, total)
     local memo = identity and self.memo[identity]
-    return memo and memo[i] or nil
+    if not memo then return nil end
+    if memo.total ~= nil and total ~= nil and memo.total ~= total then
+        DropMemo(self, identity)
+        return nil
+    end
+    if memo.total == nil then memo.total = total end
+    return memo
 end
 
 -- Wanted(open, identity, rev, now, P) -> offset | nil, count
 function Tracker:Wanted(open, identity, _, now, P)
+    if identity and self.memo[identity] then Touch(self, identity) end
     local rows = open and open.rows
     if not rows or #rows == 0 then return nil end
     if P.IsAlbumRow(open.kind) or open.status == "failed" then return nil end
@@ -94,12 +114,13 @@ function Tracker:Wanted(open, identity, _, now, P)
     if now - self.viewAt < SongCovers.REST_SECONDS - EPSILON then return nil end
     if self.unanswered >= SongCovers.MAX_UNANSWERED then return nil end
     if self.askedAt and now - self.askedAt < self.spacing - EPSILON then return nil end
-    if identity and self.memo[identity] then Touch(self, identity) end
 
+    local memo = Memo(self, identity, #rows)
+    local cells = memo and memo.cells
     local first = math.max(1, self.last - self.viewRows + 1)
     local lastRow = math.min(#rows, self.last + self.viewRows)
     for i = first, lastRow do
-        if rows[i].art == nil and not Known(self, identity, i) then
+        if rows[i].art == nil and not (cells and cells[i]) then
             return i - 1, math.min(P.MAX_SONG_COVER_ROWS, lastRow - i + 1)
         end
     end
@@ -111,28 +132,42 @@ function Tracker:MarkAsked(now)
     self.askedAt = now
 end
 
-local function Remember(self, identity, i, art, cell)
-    local memo = self.memo[identity]
+-- total is the row count of the list, or nil when the caller has no rows.
+local function Remember(self, identity, total, i, art, cell)
+    local memo = Memo(self, identity, total)
     if not memo then
-        memo = {}
-        self.memo[identity] = memo
         while #self.order >= SongCovers.KEEP_LISTS do
             self.memo[table.remove(self.order, 1)] = nil
         end
+        memo = { total = total, cells = {} }
+        self.memo[identity] = memo
         self.order[#self.order + 1] = identity
     else
         Touch(self, identity)
     end
-    memo[i] = (art == 0) and NO_PICTURE or (art * 256 + cell)
+    memo.cells[i] = (art == 0) and NO_PICTURE or (art * 256 + (cell or 0))
 end
 
 -- Fold(open, list, identity) -> patch | nil. identity names the list the answer
--- belongs to; the pictures are remembered under it. An answer for a list other
--- than the one the tracker is on is remembered but changes no count.
+-- belongs to and is required (without one nothing changes). The pictures are
+-- remembered under it. An answer for a list other than the one the tracker is
+-- on is remembered by offset alone: open is not read and nothing is returned.
 function Tracker:Fold(open, list, identity)
-    local current = identity ~= nil and identity == self.identity
+    if identity == nil or not list or not list.rows then return nil end
+    if identity ~= self.identity then
+        for j, answer in ipairs(list.rows) do
+            local i = (list.offset or 0) + j
+            if answer.file and answer.file > 0 then
+                Remember(self, identity, nil, i, answer.file, answer.cell)
+            elseif list.total == 0 then
+                Remember(self, identity, nil, i, 0, 0)
+            end
+        end
+        return nil
+    end
     local rows = open and open.rows
-    if not rows or not list or not list.rows then return nil end
+    if not rows then return nil end
+    local total = #rows
     local out, gotPicture = nil, false
     for j, answer in ipairs(list.rows) do
         local i = (list.offset or 0) + j
@@ -140,7 +175,7 @@ function Tracker:Fold(open, list, identity)
         if row and row.art == nil then
             local art, cell
             if answer.file and answer.file > 0 then
-                art, cell = answer.file, answer.cell
+                art, cell = answer.file, answer.cell or 0
                 gotPicture = true
             elseif list.total == 0 then
                 art, cell = 0, 0
@@ -148,45 +183,47 @@ function Tracker:Fold(open, list, identity)
             if art then
                 if not out then
                     out = {}
-                    for k = 1, #rows do out[k] = rows[k] end
+                    for k = 1, total do out[k] = rows[k] end
                 end
                 local copy = {}
                 for key, value in pairs(row) do copy[key] = value end
                 copy.art, copy.cell = art, cell
                 out[i] = copy
-                if identity then Remember(self, identity, i, art, cell) end
+                Remember(self, identity, total, i, art, cell)
             end
         end
     end
-    if current then
-        if out then
-            self.unanswered = 0
-            self.spacing = SongCovers.ASK_SPACING_SECONDS
-        else
-            self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
-        end
+    if out then
+        self.unanswered = 0
+        self.spacing = SongCovers.ASK_SPACING_SECONDS
+        return { rows = out, songArt = (gotPicture or open.songArt) and true or nil }
     end
-    if not out then return nil end
-    return { rows = out, songArt = (gotPicture or open.songArt) and true or nil }
+    if (list.total or 0) > 0 then
+        self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
+    end
+    return nil
 end
 
 -- Keep(identity, rows): remembers the answered rows of a list.
 function Tracker:Keep(identity, rows)
     if not identity or not rows then return end
-    for i = 1, #rows do
+    local total = #rows
+    for i = 1, total do
         local row = rows[i]
-        if row.art ~= nil then Remember(self, identity, i, row.art, row.cell) end
+        if row.art ~= nil then Remember(self, identity, total, i, row.art, row.cell) end
     end
 end
 
 -- Recall(identity, rows) -> rows | nil: copies the known pictures onto rows
--- that have none yet; nil when that adds nothing.
+-- that have none yet; nil when that adds nothing, or when the memo was made
+-- for a list of another size.
 function Tracker:Recall(identity, rows)
-    local memo = identity and self.memo[identity]
-    if not memo or not rows then return nil end
+    if not rows then return nil end
+    local memo = Memo(self, identity, #rows)
+    if not memo then return nil end
     Touch(self, identity)
     local out
-    for i, packed in pairs(memo) do
+    for i, packed in pairs(memo.cells) do
         local row = rows[i]
         if row and row.art == nil then
             if not out then
