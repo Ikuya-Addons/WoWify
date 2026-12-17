@@ -97,3 +97,25 @@ test("parseMixedResponse is null without a mixed list", () => {
   assert.strictEqual(h.parseMixedResponse(sectionResp(), 12), null);
   assert.strictEqual(h.parseMixedResponse(null, 12), null);
 });
+
+test("the reply to a search carries ordered:true only for rows in Spotify's order", () => {
+  const items = [{ kind: "song" }];
+  assert.deepStrictEqual(h.searchReply(7, { items, ordered: true }), { type: "search", id: 7, items, ordered: true });
+  assert.deepStrictEqual(h.searchReply(7, { items }), { type: "search", id: 7, items });
+  assert.ok(!("ordered" in h.searchReply(7, { items, ordered: false })));
+});
+
+test("a suggestion tries searchModalResults first, a plain search searchDesktop first, and missing ones are left out", () => {
+  const all = h.searchDefinitionSets((n) => n);
+  assert.deepStrictEqual(all.suggestDefs, ["searchModalResults", "searchDesktop"]);
+  assert.deepStrictEqual(all.searchDefs, ["searchDesktop", "searchModalResults"]);
+  const some = h.searchDefinitionSets((n) => (n === "searchDesktop" ? null : n));
+  assert.deepStrictEqual(some, { searchDefs: ["searchModalResults"], suggestDefs: ["searchModalResults"] });
+});
+
+test("a row named twice in the mixed list is sent once, at its first place", () => {
+  const out = h.parseMixedResponse(mixedResp([
+    entry("TrackResponseWrapper", 1, "A"), entry("ArtistResponseWrapper", 2, "B"), entry("TrackResponseWrapper", 1, "A again"),
+  ]), 12);
+  assert.deepStrictEqual(out.items.map((i) => i.name), ["A", "B"]);
+});
