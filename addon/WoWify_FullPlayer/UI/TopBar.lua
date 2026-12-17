@@ -95,7 +95,7 @@ end
 
 local function AsYouType()
     local db = Api().GetDB and Api().GetDB()
-    return db ~= nil and db.searchAsYouType == true
+    return Api().Link.Search.AsYouTypeOn(db)
 end
 
 -- Only the text and focus handlers and the places that set text call this.

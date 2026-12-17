@@ -93,7 +93,8 @@ local function Rig(opts)
         rig.timers[#rig.timers + 1] = t
         return t
     end })
-    rig.db = { searchAsYouType = opts.asYouType ~= false }
+    rig.db = {}
+    if not opts.asYouTypeUnset then rig.db.searchAsYouType = opts.asYouType ~= false end
     rig.state = { canSearch = opts.canSearch ~= false }
     -- The main addon's own search logic, not a copy of it.
     local main = { Link = {} }
@@ -308,6 +309,16 @@ test("a typed change with as-you-type on schedules one timer, a second cancels t
         assertEqual(rig.gos[1].address.query, "abc", "text")
         assertEqual(rig.gos[1].opts.typed, true, "typed")
         assertEqual(rig.gos[1].opts.replace, true, "replace")
+    end)
+end)
+
+test("typing with the as-you-type key never saved starts one timer", function()
+    With({ asYouTypeUnset = true }, function(rig)
+        assertEqual(rig.db.searchAsYouType, nil, "key absent")
+        rig.build(); rig.paint()
+        rig.box:Type("abc")
+        assertEqual(#rig.timers, 1, "one timer")
+        assertEqual(rig.timers[1].seconds, 0.5, "delay")
     end)
 end)
 

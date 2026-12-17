@@ -327,7 +327,7 @@ end
 -- ---- Doing things -------------------------------------------------------------
 
 local function SettingAsYouType()
-    return ns.db ~= nil and ns.db.searchAsYouType == true
+    return Link().AsYouTypeOn(ns.db)
 end
 
 -- UNVERIFIED: that EditBox:GetText() returns a typed "|" as "||" (the wiki's

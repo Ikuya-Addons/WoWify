@@ -415,6 +415,12 @@ local function CountChars(text)
     return chars
 end
 
+-- Pure. Is "search as I type" on? It is on unless the saved variables say false;
+-- off while they have not loaded, so nothing is searched before the settings exist.
+function Search.AsYouTypeOn(db)
+    return type(db) == "table" and db.searchAsYouType ~= false
+end
+
 -- Pure. Should text typed into the box start a search by itself? Only with the
 -- setting on, from AUTO_MIN_CHARS characters, and not for what is already shown.
 function Search.ShouldAutoSubmit(enabled, text, current)

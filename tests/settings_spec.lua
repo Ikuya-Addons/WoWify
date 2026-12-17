@@ -240,6 +240,66 @@ test("DetectPresetName returns nil (no false claim) after a one-off token edit",
         "the same mechanism that fixes the relog bug must not invent a different false claim")
 end)
 
+-- Search as I type: on unless the saved variables hold an explicit false.
+-- Loads the real Link/Search.lua beside Settings.lua in one fresh ns.
+local function FreshSettingsWithSearch()
+    local ns = { Link = {} }
+    local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+    assert(loadfile(base .. "State.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/Search.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Settings.lua"))("WoWify", ns)
+    return ns
+end
+
+test("the value stored for search as I type is nil for on and false for off", function()
+    local ns = FreshSettingsWithSearch()
+    assertEqual(ns.Settings.SearchAsYouTypeValue(true), nil, "on removes the key")
+    assertEqual(ns.Settings.SearchAsYouTypeValue(false), false, "off is an explicit false")
+    local db = {}
+    db.searchAsYouType = ns.Settings.SearchAsYouTypeValue(false)
+    assertEqual(ns.Link.Search.AsYouTypeOn(db), false, "off reads back off")
+    assertEqual(rawget(db, "searchAsYouType"), false, "false is stored, not nil")
+    db.searchAsYouType = ns.Settings.SearchAsYouTypeValue(true)
+    assertEqual(ns.Link.Search.AsYouTypeOn(db), true, "on reads back on")
+end)
+
+test("the settings panel checkbox for search as I type defaults on and reads and writes the saved variables", function()
+    local ns = FreshSettingsWithSearch()
+    ns.L = setmetatable({}, { __index = function(_, k) return k end })
+    ns.Player = {}
+    local registered = {}
+    local noop = function() end
+    local stub = {
+        VarType = { Boolean = "boolean", String = "string", Number = "number" },
+        RegisterProxySetting = function(_, name, _, _, default, getter, setter)
+            registered[name] = { default = default, get = getter, set = setter }
+            return name
+        end,
+        CreateCheckbox = noop, CreateDropdown = noop, CreateSlider = noop,
+        CreateSliderOptions = function() return {} end,
+        CreateControlTextContainer = function() return { Add = noop, GetData = noop } end,
+    }
+    local saved = rawget(_G, "Settings")
+    rawset(_G, "Settings", stub)
+    local ok, err = pcall(ns.Settings._internal.RegisterGeneralSection, {})
+    rawset(_G, "Settings", saved)
+    assert(ok, err)
+    local entry = registered.WOWIFY_SEARCH_AS_YOU_TYPE
+    assert(entry, "the checkbox is registered")
+    assertEqual(entry.default, true, "default")
+    ns.db = {}
+    assertEqual(entry.get(), true, "no key reads on")
+    ns.db.searchAsYouType = false
+    assertEqual(entry.get(), false, "false reads off")
+    entry.set(true)
+    assertEqual(rawget(ns.db, "searchAsYouType"), nil, "ticking removes the key")
+    assertEqual(entry.get(), true, "ticked reads on")
+    entry.set(false)
+    assertEqual(rawget(ns.db, "searchAsYouType"), false, "unticking stores false")
+    assertEqual(entry.get(), false, "unticked reads off")
+end)
+
 -- ============================================================================
 -- The 31-token schema is retyped three
 -- times, so a test must check that they agree. UI/Themes.lua's SCHEMA is the real

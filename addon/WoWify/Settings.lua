@@ -439,6 +439,15 @@ local SIZE_SLIDER_RANGES = {
     padding       = { 1, 24, 1 },
 }
 
+-- Pure. What to store for "search as I type": nil for on (the key is removed, as the
+-- Reset button does too) and an explicit false for off.
+function Settings_.SearchAsYouTypeValue(on)
+    if on then
+        return nil
+    end
+    return false
+end
+
 -- Not part of the documented ns.Settings interface -- exposed solely so
 -- tests/settings_spec.lua can pin that every size-token slider's minimum
 -- stays inside ValidateSize's own > 0 floor and that TOKEN_KINDS's key set
@@ -450,6 +459,9 @@ Settings_._internal = {
     TOKEN_KINDS = TOKEN_KINDS,
     SIZE_SLIDER_RANGES = SIZE_SLIDER_RANGES,
 }
+-- Also test-only: the General section's registration, so the spec can read the
+-- checkboxes' defaults, getters and setters through a stubbed Settings API.
+-- (Assigned after RegisterGeneralSection is defined, below.)
 
 local function CurrentTokenValue(spec)
     local value = ns.Themes.Current()[spec.token]
@@ -800,18 +812,19 @@ local function RegisterGeneralSection(category)
         ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS, true, getPreloadPlaylists, setPreloadPlaylists)
     Settings.CreateCheckbox(category, preloadSetting, ns.L.WOWIFY_SETTINGS_GENERAL_PRELOAD_PLAYLISTS_TOOLTIP)
 
-    -- Searching while typing -- read by UI/Search.lua. Off unless turned on.
+    -- Searching while typing -- read by UI/Search.lua and the Full Player. On unless
+    -- turned off: only an explicit false is off.
     local function getSearchAsYouType()
-        return ns.db ~= nil and ns.db.searchAsYouType == true
+        return ns.Link.Search.AsYouTypeOn(ns.db)
     end
     local function setSearchAsYouType(value)
         if ns.db then
-            ns.db.searchAsYouType = value and true or nil
+            ns.db.searchAsYouType = Settings_.SearchAsYouTypeValue(value)
         end
     end
     local searchTypeSetting = Settings.RegisterProxySetting(
         category, "WOWIFY_SEARCH_AS_YOU_TYPE", Settings.VarType.Boolean,
-        ns.L.WOWIFY_SETTINGS_GENERAL_SEARCH_AS_TYPE, false, getSearchAsYouType, setSearchAsYouType)
+        ns.L.WOWIFY_SETTINGS_GENERAL_SEARCH_AS_TYPE, true, getSearchAsYouType, setSearchAsYouType)
     Settings.CreateCheckbox(category, searchTypeSetting, ns.L.WOWIFY_SETTINGS_GENERAL_SEARCH_AS_TYPE_TOOLTIP)
 
     -- Listen Along invites -- read by Link/TogetherWire.lua. On unless turned off.
@@ -845,6 +858,8 @@ local function RegisterGeneralSection(category)
         end
     end
 end
+
+Settings_._internal.RegisterGeneralSection = RegisterGeneralSection
 
 -- Lyrics section: persists ns.db.lyricsEnabled. UI/Panes/Lyrics.lua
 -- reads this field itself (LyricsEnabled(), gating both its
