@@ -131,7 +131,7 @@ git push origin v0.1.1  # this one tag only: never --tags, --mirror or other ref
   (no `linkdata` or `art` inside `WoWify/`), `checksums.txt` and `checksums.txt.sig`. The addon
   version is the tag. The companion and the addons have separate, unrelated version numbers.
 - The companion installs nothing from a release without a valid signed `checksums.txt`
-  (`checksums.txt.sig`, Ed25519, one key). The repository secret `WOWIFY_SIGNING_KEY` must never
+  (`checksums.txt.sig`, Ed25519, one key). The repository secret `COMPANION_SIGNING_KEY` must never
   change, and must never be written down or shown: companions already installed accept only
   releases signed with it. It is the same secret as in the companion repository.
 - Nothing in the tree is edited for a release: the build stamps the version. Do not change

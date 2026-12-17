@@ -6,7 +6,7 @@ name: Release
 #
 # The companion installs an addon only from a release whose checksums are
 # signed with the key it was built with, so this needs the same secret
-# WOWIFY_SIGNING_KEY as the companion's own repository, and it must never
+# COMPANION_SIGNING_KEY as the companion's own repository, and it must never
 # change. The signing tool comes from that repository.
 #
 # The "Addon sites" workflow publishes to the addon sites and does not create
@@ -82,13 +82,18 @@ jobs:
       - name: Read the signing key
         working-directory: _companion
         env:
-          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+          COMPANION_SIGNING_KEY: ${{ secrets.COMPANION_SIGNING_KEY }}
         run: |
-          if (-not $env:WOWIFY_SIGNING_KEY) {
-            throw 'The secret WOWIFY_SIGNING_KEY is not set.'
+          if (-not $env:COMPANION_SIGNING_KEY) {
+            throw 'The secret COMPANION_SIGNING_KEY is not set.'
           }
           $pub = go run ./cmd/signsums pubkey
-          if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'WOWIFY_SIGNING_KEY is not a usable key.' }
+          if ($LASTEXITCODE -ne 0 -or -not $pub) { throw 'COMPANION_SIGNING_KEY is not a usable key.' }
+          # The public half every released companion was built with. A different
+          # key here would sign releases those companions refuse.
+          if ($pub -ne 'l3OVmw+fXGtaXH1+cIzHAcf1rlwjk5h0Tjzj5Z1EV6k=') {
+            throw 'COMPANION_SIGNING_KEY is not the key releases are signed with.'
+          }
 
       - name: Package the addons
         run: |
@@ -168,7 +173,7 @@ jobs:
       - name: Sign the checksums
         working-directory: _companion
         env:
-          WOWIFY_SIGNING_KEY: ${{ secrets.WOWIFY_SIGNING_KEY }}
+          COMPANION_SIGNING_KEY: ${{ secrets.COMPANION_SIGNING_KEY }}
         run: |
           $sums = Join-Path $env:RUNNER_TEMP 'out/checksums.txt'
           go run ./cmd/signsums sign $sums
