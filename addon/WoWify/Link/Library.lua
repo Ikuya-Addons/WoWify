@@ -120,14 +120,11 @@ local function Protocol() return ns.Link.Protocol end
 -- picture the companion holds for them. Which songs, when, and what is
 -- remembered is the tracker's (Link/SongCovers.lua); this file asks, folds the
 -- answer into the open list's rows and hands pages the pictures already known.
--- A tracker reads the size of a list as the length of the rows it is given, so
--- it is given the loaded rows padded with a shared placeholder up to the
--- list's total: a list loading page by page then keeps one size.
+-- The tracker is told the list's declared total (open.total), not the rows
+-- loaded, so a list loading page by page keeps its memo.
 local songCovers          -- the tracker, made on first use
-local padded              -- { src, total, rows }: the last padded copy and what it was made from
-local restDue             -- when the view being watched has rested
+local restDue            -- when the view being watched has rested
 local pokeScheduled = false
-local PLACEHOLDER = { art = 0, cell = 0 }
 local EPSILON = 1e-6
 
 local function Tracker()
@@ -139,42 +136,15 @@ local function SongIdentity(rev, item)
     return "library:" .. rev .. ":" .. item
 end
 
--- `rows` followed by placeholders up to `total` rows. Made again only when the
--- rows table or the total changed.
-local function Padded(rows, total)
-    total = math.max(total or 0, #rows)
-    if padded and padded.src == rows and padded.total == total then return padded.rows end
-    local out = {}
-    for i = 1, #rows do out[i] = rows[i] end
-    for i = #rows + 1, total do out[i] = PLACEHOLDER end
-    padded = { src = rows, total = total, rows = out }
-    return out
-end
-
--- The first `count` rows of a padded table the tracker returned, as the rows to
--- put in the list; the padded table is kept for the next time.
-local function Trimmed(full, count)
-    local rows = {}
-    for i = 1, count do rows[i] = full[i] end
-    padded = { src = rows, total = #full, rows = full }
-    return rows
-end
-
--- The open list as the tracker reads it.
-local function Shim(open)
-    return { rows = Padded(open.rows, open.total), kind = open.kind, status = open.status,
-        songArt = open.songArt }
-end
-
 -- `rows` with the pictures remembered for the list put on the rows that have
 -- none, and whether any of them is a picture. The same table when nothing is
 -- remembered.
 local function WithRemembered(identity, rows, total)
     local tracker = Tracker()
     if not tracker or #rows == 0 then return rows, false end
-    local full = tracker:Recall(identity, Padded(rows, total))
-    if not full then return rows, false end
-    local out, picture = Trimmed(full, #rows), false
+    local out = tracker:Recall(identity, total, rows)
+    if not out then return rows, false end
+    local picture = false
     for i = 1, #out do
         if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
     end
@@ -238,7 +208,6 @@ local function Drop()
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
-    padded = nil
     if songCovers then songCovers:Reset() end
     local state = ns.State.Get()
     local patch
@@ -262,7 +231,6 @@ local function Rebase()
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, fresh = nil, nil
-    padded = nil
     if songCovers then songCovers:Reset() end
     rebuild = { kind = open.kind, name = open.name, sub = open.sub, item = open.item, total = open.total }
     SetIndexStatus(nil, ns.State.Get().library ~= nil and { library = ns.State.CLEAR } or nil)
@@ -404,7 +372,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
             -- The songs' pictures go after the pages, so a page never waits for them.
             local tracker = not req and #open.rows > 0 and not P.IsAlbumRow(open.kind) and Tracker()
             if tracker then
-                local offset = tracker:Wanted(Shim(open), SongIdentity(rev, open.item), rev, now, P)
+                local offset = tracker:Wanted(open, SongIdentity(rev, open.item), open.total, rev, now, P)
                 if offset then
                     req = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
                 end
@@ -578,10 +546,9 @@ local function ApplySongCovers(list, state)
     local open = state.openList
     local live = open ~= nil and not open.stale and not rebuild and open.item == list.item
         and list.offset < #open.rows
-    local patch = tracker:Fold(live and Shim(open) or nil, list, SongIdentity(list.rev, list.item))
-    if patch and live then
-        PatchOpen({ rows = Trimmed(patch.rows, #open.rows), songArt = patch.songArt })
-    end
+    local total = open ~= nil and open.item == list.item and open.total or nil
+    local patch = tracker:Fold(live and open or nil, list, SongIdentity(list.rev, list.item), total)
+    if patch and live then PatchOpen({ rows = patch.rows, songArt = patch.songArt }) end
 end
 
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
