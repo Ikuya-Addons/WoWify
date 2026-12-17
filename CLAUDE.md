@@ -2,7 +2,7 @@
 
 A music player inside World of Warcraft: Forever, for Spotify and any other Windows media app.
 This repository holds the game addons. The Go program that bridges the game's sandbox, the
-Ikuya Addons Companion, is its own repository, `Ikuya-Addons/companion`, and sits beside this
+Ikuya Addons Companion, is its own repository, `Ikuya-Addons/ikuya-addons-companion`, and sits beside this
 one on disk as `../companion`.
 
 ## Target client

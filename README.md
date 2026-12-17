@@ -75,7 +75,7 @@ app.
 ## Getting started
 
 1. Download `IkuyaAddonCompanion.exe` from the
-   [latest release](https://github.com/Ikuya-Addons/companion/releases/latest) and start it.
+   [latest release](https://github.com/Ikuya-Addons/ikuya-addons-companion/releases/latest) and start it.
 2. The first time, it opens a setup window and finds your game folder. Press `Install addon`.
    If you would rather copy the addon into the game's `Interface\AddOns` folder yourself,
    choose `I will install it myself` and the companion waits for it.
@@ -285,7 +285,7 @@ The companion sits in the tray and passes that information across. While the gam
 does nothing and uses almost no memory or processor time.
 
 The companion is its own project, at
-[github.com/Ikuya-Addons/companion](https://github.com/Ikuya-Addons/companion), and is built to
+[github.com/Ikuya-Addons/ikuya-addons-companion](https://github.com/Ikuya-Addons/ikuya-addons-companion), and is built to
 serve more than one addon. WoWify is the first.
 
 ## Is it safe for my account?

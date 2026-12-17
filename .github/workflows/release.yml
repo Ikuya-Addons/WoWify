@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: Ikuya-Addons/companion
+          repository: Ikuya-Addons/ikuya-addons-companion
           path: _companion
           persist-credentials: false
       - name: Put the companion beside this repository
@@ -62,7 +62,7 @@ jobs:
       # Only for its signing tool (cmd/signsums).
       - uses: actions/checkout@v4
         with:
-          repository: Ikuya-Addons/companion
+          repository: Ikuya-Addons/ikuya-addons-companion
           path: _companion
           persist-credentials: false
 

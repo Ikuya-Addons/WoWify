@@ -23,7 +23,7 @@ jobs:
       # machine; the link below puts it there.
       - uses: actions/checkout@v4
         with:
-          repository: Ikuya-Addons/companion
+          repository: Ikuya-Addons/ikuya-addons-companion
           path: _companion
       - name: Put the companion beside this repository
         run: ln -s "$GITHUB_WORKSPACE/_companion" "$GITHUB_WORKSPACE/../companion"
