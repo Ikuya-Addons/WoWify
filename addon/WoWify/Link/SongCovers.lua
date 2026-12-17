@@ -88,6 +88,25 @@ function Tracker:NoProgress(final)
     if final then self.stuck = self.stuck + 1 end
 end
 
+-- Rows tables made by a fold or a recall remember which rows they replaced and
+-- which table they were made from, so what walks the rows afterwards (the
+-- preload, the display) can visit those rows alone. Weak on both sides: nothing
+-- here keeps a rows table alive, and a chain of folds is not held.
+local madeFrom = setmetatable({}, { __mode = "kv" })
+local replaced = setmetatable({}, { __mode = "k" })
+
+local function Note(out, from, at)
+    madeFrom[out], replaced[out] = from, at
+end
+
+-- ChangedRows(rows, from) -> array of row indexes (ascending) | nil: the rows
+-- of `rows` that differ from `from`, when `rows` was made from `from` by a fold
+-- or a recall; nil when that is not known (the caller then compares them all).
+function SongCovers.ChangedRows(rows, from)
+    if rows ~= nil and from ~= nil and madeFrom[rows] == from then return replaced[rows] end
+    return nil
+end
+
 -- Moves a list to the most recently used end of the order.
 local function Touch(self, identity)
     local order = self.order
@@ -195,7 +214,7 @@ function Tracker:Fold(open, list, identity, total)
     local rows = open and open.rows
     if not rows then return nil end
     local loaded = #rows
-    local out, gotPicture = nil, false
+    local out, gotPicture, at = nil, false, nil
     for j, answer in ipairs(list.rows) do
         local i = (list.offset or 0) + j
         local row = rows[i]
@@ -209,13 +228,14 @@ function Tracker:Fold(open, list, identity, total)
             end
             if art then
                 if not out then
-                    out = {}
+                    out, at = {}, {}
                     for k = 1, loaded do out[k] = rows[k] end
                 end
                 local copy = {}
                 for key, value in pairs(row) do copy[key] = value end
                 copy.art, copy.cell = art, cell
                 out[i] = copy
+                at[#at + 1] = i
                 Remember(self, identity, total, i, art, cell)
             end
         end
@@ -224,6 +244,7 @@ function Tracker:Fold(open, list, identity, total)
         self.unanswered = 0
         self.stuck = 0
         self.spacing = SongCovers.ASK_SPACING_SECONDS
+        Note(out, rows, at)
         return { rows = out, songArt = (gotPicture or open.songArt) and true or nil }
     end
     -- An answer that resolved no row, whatever its total, slows the asking down.
@@ -244,14 +265,15 @@ function Tracker:Recall(identity, total, rows)
     local memo = Memo(self, identity, total)
     if not memo then return nil end
     Touch(self, identity)
-    local out
+    local out, at
     for i, packed in pairs(memo.cells) do
         local row = rows[i]
         if row and row.art == nil then
             if not out then
-                out = {}
+                out, at = {}, {}
                 for k = 1, #rows do out[k] = rows[k] end
             end
+            at[#at + 1] = i
             local copy = {}
             for key, value in pairs(row) do copy[key] = value end
             if packed == NO_PICTURE then
@@ -261,6 +283,10 @@ function Tracker:Recall(identity, total, rows)
             end
             out[i] = copy
         end
+    end
+    if out then
+        table.sort(at)
+        Note(out, rows, at)
     end
     return out
 end

@@ -492,6 +492,8 @@ test("the song holder loads the files the open list names and counts them as use
     local Browser = ns.Browser
     local rows = { { art = 3, cell = 0 }, { art = 3, cell = 1 }, { art = 0, cell = 0 }, {}, { art = 7, cell = 2 } }
     assertEqual(table.concat(Browser.NewArtFiles(rows, {}), ","), "3,7", "each file once, in row order")
+    assertEqual(table.concat(Browser.NewArtFiles(rows, {}, nil, { 2, 5 }), ","), "3,7", "only the rows named")
+    assertEqual(table.concat(Browser.NewArtFiles(rows, {}, nil, { 3, 4 }), ","), "", "rows not named are not read")
     ns.State.Set({ openList = { item = 0, rows = rows, total = 5, songArt = true } })
     assertEqual(Browser.ArtFilesUsed(), 7, "the open list's files are counted")
     local open = { item = 0, rows = { { art = 12, cell = 0 } }, songArt = true }

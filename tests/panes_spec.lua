@@ -1002,6 +1002,29 @@ test("UpdateDisplay builds once and patches a fold of pictures in place", functi
     assertEqual(n, 30)
 end)
 
+test("UpdateDisplay visits only the rows a fold names, when it knows them", function()
+    local ns = { Link = { SongCovers = {} } }
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/UI/Panes/List.lua"))("WoWify", ns)
+    local List = ns.Panes.List
+    local rows = SongsOf(100)
+    local folded = FoldOf(rows, 40, 41, 4)
+    -- row 7 is another song in the new rows but is not named: a walk of every row
+    -- would find it and give up (the rows are built again), a walk of the named
+    -- rows would not
+    folded[7] = { title = "other", artist = "A", duration = 60 }
+    local c = {}
+    local function build(view) return List.BuildLibraryRows(view, P) end
+    local first = List.UpdateDisplay(c, Detail(rows, true), true, "k", build)
+    ns.Link.SongCovers.ChangedRows = function(now, from)
+        if now == folded and from == rows then return { 40, 41 } end
+        return nil
+    end
+    local second, changed = List.UpdateDisplay(c, Detail(folded, true), true, "k", build)
+    assertEqual(rawequal(first, second), true, "patched in place")
+    assertEqual(changed[40] and changed[41] and true, true, "the named rows")
+    assertEqual(first[40].art, 4)
+end)
+
 test("UpdateDisplay rebuilds when the room flips, the length, the mode, the key or a song changes", function()
     local List = FreshList()
     local built = 0
@@ -1041,6 +1064,15 @@ test("RebindChanged re-binds exactly the visible rows that changed", function()
     assertEqual(ok, true)
     assertEqual(table.concat(bound, ","), "100:100,101:101", "the visible changed rows, not the one off screen")
     assertEqual(List.RebindChanged({}, { [1] = true }, function() end), false, "no way to walk the rows")
+end)
+
+test("RebindChanged asks for a rebuild instead of erroring when a frame cannot give its element", function()
+    local List = FreshList()
+    local scrollBox = {}
+    function scrollBox:ForEachFrame(fn) fn({}) end
+    local ok, result = pcall(List.RebindChanged, scrollBox, { [1] = true }, function() end)
+    assertEqual(ok, true, "no error")
+    assertEqual(result, false, "the caller rebuilds")
 end)
 
 test("LoadedRowsUpTo reads no rows for a list it has counted before", function()

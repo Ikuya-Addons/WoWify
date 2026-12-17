@@ -189,12 +189,16 @@ end
 -- same indexes in order), both emptied first; the number of those rows is
 -- returned. nil, with the display rows no longer to be trusted, when a replaced
 -- row is another song: the caller then builds the rows again.
-function List.SyncSongRows(display, oldSource, newSource, set, list)
+--
+-- `only` (optional, ascending) names the rows that were replaced, when the
+-- caller knows them: only those are visited.
+function List.SyncSongRows(display, oldSource, newSource, set, list, only)
     for k = 1, #list do
         set[list[k]] = nil
         list[k] = nil
     end
-    for i = 1, #newSource do
+    for k = 1, only and #only or #newSource do
+        local i = only and only[k] or k
         local row = newSource[i]
         if row ~= oldSource[i] then
             local shown = display[i]
@@ -230,7 +234,9 @@ function List.UpdateDisplay(cache, view, same, key, build)
         and type(source) == "table" and type(view.rows) == "table" and #source == #view.rows then
         cache.changedSet = cache.changedSet or {}
         cache.changedList = cache.changedList or {}
-        local count = List.SyncSongRows(cache.rows, source, view.rows, cache.changedSet, cache.changedList)
+        local songCovers = ns.Link and ns.Link.SongCovers
+        local only = songCovers and songCovers.ChangedRows(view.rows, source) or nil
+        local count = List.SyncSongRows(cache.rows, source, view.rows, cache.changedSet, cache.changedList, only)
         if count then
             cache.source = view.rows
             return cache.rows, count > 0 and cache.changedSet or nil
@@ -260,13 +266,21 @@ function List.RebindChanged(scrollBox, changed, render)
     if type(scrollBox) ~= "table" or type(scrollBox.ForEachFrame) ~= "function" then
         return false
     end
+    local blind = false
     scrollBox:ForEachFrame(function(button)
-        local element = button:GetElementData()
+        local get = button.GetElementData
+        if type(get) ~= "function" then
+            blind = true
+            return
+        end
+        local element = get(button)
         if element and changed[element.index] then
             render(button, element.data, element.index)
         end
     end)
-    return true
+    -- A frame that cannot say what it shows cannot be redrawn by index: the
+    -- caller rebuilds the list.
+    return not blind
 end
 
 -- ns.Panes.List.ShouldRebuild(lastData, newData, force) -> bool

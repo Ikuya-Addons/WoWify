@@ -366,9 +366,14 @@ end
 -- a row is looked up in `known` and in the files found before it is checked
 -- for being a file number at all, so a scan of rows already seen builds
 -- nothing.
-function Browser.NewArtFiles(rows, known, before)
+--
+-- `only` (optional, ascending row indexes) limits the walk to those rows: the
+-- ones a fold replaced, when the caller knows them.
+function Browser.NewArtFiles(rows, known, before, only)
     local out, seen = {}, {}
-    for i = 1, type(rows) == "table" and #rows or 0 do
+    local n = only and #only or (type(rows) == "table" and #rows or 0)
+    for k = 1, n do
+        local i = only and only[k] or k
         local row = rows[i]
         if type(row) == "table" and not (before and before[i] == row) then
             local art = row.art
@@ -423,11 +428,15 @@ local function ForgetArtFiles() ForgetFiles(artKnown) end
 -- looked at again.
 local function PreloadInto(known, rows, before)
     if rows == before then return end
-    for i = 1, type(rows) == "table" and #rows or 0 do
+    local songCovers = ns.Link and ns.Link.SongCovers
+    local only = songCovers and songCovers.ChangedRows(rows, before) or nil
+    local n = only and #only or (type(rows) == "table" and #rows or 0)
+    for k = 1, n do
+        local i = only and only[k] or k
         local row = rows[i]
         if type(row) == "table" and not (before and before[i] == row) then NoteArt(row.art) end
     end
-    local fresh = Browser.NewArtFiles(rows, known, before)
+    local fresh = Browser.NewArtFiles(rows, known, before, only)
     if #fresh == 0 then return end
     if not artFrame then
         artFrame = CreateFrame("Frame", nil, UIParent)
