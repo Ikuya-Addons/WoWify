@@ -16,7 +16,13 @@ local _, ns = ...
 --   OnKeyDown and OnArrowPressed (same handler for both) -> d:OnKey(key)
 --   OnEscapePressed -> if not d:OnEscape() then <what Escape did before> end
 --   OnEnterPressed  -> if not d:OnEnter() then <run the host's own search> end
--- and d:Close() whenever the host's window hides or the box is cleared by code.
+-- and d:Close() whenever the box text is set by code. The host's window hiding is
+-- handled here (one HookScript on the parent). A host whose canSearch changes
+-- while the list is open calls d:Refresh() (isEnabled is not watched). Hosts never
+-- need to destroy a dropdown: the two windows keep theirs for the whole session,
+-- and Close() leaves it subscribed to nothing. d:IsMouseOver() tells a click on
+-- the dropdown from one outside it. Picking a recent does not put its text in the
+-- box and Enter does not clear the focus: onPick and the host do.
 --
 -- Why a line acts on OnMouseDown and not on a click: pressing the mouse may take
 -- the edit focus from the box before the button comes up, and the focus loss
@@ -30,10 +36,10 @@ local _, ns = ...
 -- UNVERIFIED (to be checked in game): that OnKeyDown / OnArrowPressed fire for
 -- Up and Down on a focused EditBox in this client and with which key words
 -- ("UP" / "DOWN" assumed, any case accepted; a second delivery of the same key
--- at the same instant is dropped); that Frame:SetFixedFrameStrata keeps the
--- strata when the parent's changes; that Frame:IsMouseOver exists (guarded);
--- that hiding a parent fires OnHide on this frame; the order of OnMouseDown and
--- OnEditFocusLost; and that Escape in the focused box is not passed on to the
+-- at the same instant is dropped; OnArrowPressed is confirmed to fire for the
+-- arrows on an EditBox with "UP" / "DOWN", OnKeyDown for them is not); that
+-- Frame:SetFixedFrameStrata keeps the strata when the parent's changes; the
+-- order of OnMouseDown and OnEditFocusLost; and that Escape in the focused box is not passed on to the
 -- game when OnEscapePressed handled it (the windows already rely on this).
 -- Controller note: the dropdown is mouse and keyboard only, like the box.
 -- Input: the keys the dropdown does not use stay with the box, and no PAD* key is touched.
@@ -176,6 +182,12 @@ function Controller:IsOpen()
     return self.keys.open
 end
 
+-- Whether the pointer is over the dropdown (false while it is not built or not
+-- shown), for a host that treats a click outside its window as a dismissal.
+function Controller:IsMouseOver()
+    return self.view.MouseOver()
+end
+
 function Controller:Typed()
     return ns.Link.Search.Unescape(self.opts.box:GetText(), true)
 end
@@ -194,11 +206,11 @@ function Controller:CancelGiveUp()
 end
 
 -- A change of text (or the focus) starts the wait for Spotify's lines over.
-function Controller:ArmGiveUp()
+function Controller:ArmGiveUp(typed)
     self:CancelGiveUp()
     self.gaveUp = false
     local opts = self.opts
-    if opts.isEnabled() and opts.wantsSpotify(self:Typed()) then
+    if opts.isEnabled() and opts.wantsSpotify(typed) then
         self.timer = C_Timer.NewTimer(Suggest.GiveUpSeconds(), self.onGiveUp)
     end
 end
@@ -234,14 +246,14 @@ end
 
 -- Refresh(event): asks the host for the lines of the text now in the box and
 -- feeds the key state. `event` is "lines" (the default), "focus", "text",
--- "up" or "down".
-function Controller:Refresh(event)
+-- "up" or "down". `typed` is the box text already read, when the caller has it.
+function Controller:Refresh(event, typed)
     local opts = self.opts
     if not opts.isEnabled() then
         self:Close()
         return
     end
-    local lines = opts.getLines(self:Typed(), self.gaveUp)
+    local lines = opts.getLines(typed or self:Typed(), self.gaveUp)
     self.lines = lines
     self.selectable = ns.Link.Suggest.SelectableCount(lines)
     self:Step(event or "lines", self.selectable)
@@ -258,14 +270,16 @@ end
 
 function Controller:OnFocusGained()
     self.token = self.token + 1
-    self:ArmGiveUp()
-    self:Refresh("focus")
+    local typed = self:Typed()
+    self:ArmGiveUp(typed)
+    self:Refresh("focus", typed)
 end
 
 function Controller:OnTextChanged(userInput)
     if not userInput then return end
-    self:ArmGiveUp()
-    self:Refresh("text")
+    local typed = self:Typed()
+    self:ArmGiveUp(typed)
+    self:Refresh("text", typed)
 end
 
 -- OnKey(key) -> true when the key was an arrow the dropdown took.
@@ -368,7 +382,7 @@ local function SetColor(fontString, color)
 end
 
 local function CursorOver(frame)
-    local probe = frame.IsMouseOver -- UNVERIFIED: Frame:IsMouseOver() on Forever
+    local probe = frame.IsMouseOver -- ScriptRegion:IsMouseOver() exists on Forever (wiki); the guard stays for the stub
     if type(probe) ~= "function" then return false end
     local ok, over = pcall(probe, frame)
     return ok and over == true
@@ -392,6 +406,7 @@ end
 
 -- The look of one line for `theme`; the content is bound separately.
 local function StyleRow(row, theme)
+    row.styledTheme, row.styledType, row.styledPicture = theme, row.lineType, row.pictureKind
     local hover = theme.rowHover
     row.Hover:SetColorTexture(hover.r, hover.g, hover.b, hover.a)
     ns.Themes.SetFont(row.Name, theme, theme.fontSizeBody, "")
@@ -410,7 +425,7 @@ local function StyleRow(row, theme)
 end
 
 local function PaintRowHover(row)
-    row.Hover:SetShown(row.lit or row.over)
+    row.Hover:SetShown(row.lit == true or row.over == true)
 end
 
 -- Binds one line to one row frame. Rows are reused; every field is set again.
@@ -438,7 +453,11 @@ local function BindRow(row, line, theme, lit)
         cover:SetTexture(nil)
         cover:Hide()
     end
-    StyleRow(row, theme)
+    -- Restyled only when the theme, the kind of line or its picture changed;
+    -- a theme change restyles every shown row through the frame's own hook.
+    if row.styledTheme ~= theme or row.styledType ~= line.type or row.styledPicture ~= kind then
+        StyleRow(row, theme)
+    end
 
     local isRecent = line.type == "recent"
     row.Remove:SetShown(isRecent)
@@ -511,7 +530,8 @@ local function NewView(parent, opts)
             PaintRowHover(self)
         end)
         row:SetScript("OnLeave", function(self)
-            self.over = false
+            -- Leaving for the x (a child) is still inside the line.
+            self.over = CursorOver(self)
             PaintRowHover(self)
         end)
         remove:SetScript("OnMouseDown", function(_, button)
@@ -539,6 +559,9 @@ local function NewView(parent, opts)
         frame:SetFrameStrata("FULLSCREEN_DIALOG")
         -- UNVERIFIED: whether a parent's strata change would carry over without this.
         if frame.SetFixedFrameStrata then frame:SetFixedFrameStrata(true) end
+        -- The level is kept too, so a parent that raises its own level cannot shift this one.
+        -- Both methods exist on this client (libraries installed there call them unguarded).
+        if frame.SetFixedFrameLevel then frame:SetFixedFrameLevel(true) end
         frame:SetFrameLevel(FRAME_LEVEL)
         frame:SetPoint("TOPLEFT", opts.anchor, "BOTTOMLEFT", 0, -GAP)
         frame:SetPoint("TOPRIGHT", opts.anchor, "BOTTOMRIGHT", 0, -GAP)
@@ -555,10 +578,6 @@ local function NewView(parent, opts)
             for _, row in ipairs(rows) do
                 if row.lineType then StyleRow(row, theme) end
             end
-        end, nil, function()
-            -- Hidden by its parent while the controller still thinks it shows.
-            local controller = view.controller
-            if controller and controller.shown then controller:Close() end
         end)
     end
 
@@ -609,5 +628,11 @@ function Suggest.Create(parent, opts)
     local view = NewView(parent, opts)
     local d = Suggest.NewController(opts, view)
     view.controller = d
+    -- The host's window hiding closes the list, built frame or not.
+    if parent.HookScript then
+        parent:HookScript("OnHide", function()
+            if d.keys.open or d.unsub then d:Close() end
+        end)
+    end
     return d
 end
