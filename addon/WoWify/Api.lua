@@ -6,7 +6,7 @@
 local _, ns = ...
 
 WoWify = {
-    apiVersion = 3,
+    apiVersion = 4,
     State = ns.State,
     Link = ns.Link,
     Themes = ns.Themes,
@@ -14,6 +14,7 @@ WoWify = {
     Panes = ns.Panes,
     Player = ns.Player,
     Browser = ns.Browser,
+    Suggest = ns.Suggest,
     Views = ns.Views,
     FullPlayer = ns.FullPlayer,
     Settings = ns.Settings,

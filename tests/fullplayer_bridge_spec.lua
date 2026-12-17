@@ -405,15 +405,15 @@ end)
 -- Api.lua: the one published global.
 test("Api.lua publishes the table the second addon reads and nothing else", function()
     local ns = { State = {}, Link = {}, Themes = {}, Widgets = {}, Panes = {}, Player = {}, Browser = {},
-        Views = {}, FullPlayer = {}, Settings = {}, L = {}, db = { marker = 1 }, secret = {} }
+        Suggest = {}, Views = {}, FullPlayer = {}, Settings = {}, L = {}, db = { marker = 1 }, secret = {} }
     local restore = SetGlobals({ WoWify = false })
     rawset(_G, "WoWify", nil)
 
     Load("Api.lua", ns)
 
     local api = rawget(_G, "WoWify")
-    assertEqual(api.apiVersion, 3, "apiVersion")
-    for _, key in ipairs({ "State", "Link", "Themes", "Widgets", "Panes", "Player", "Browser", "Views",
+    assertEqual(api.apiVersion, 4, "apiVersion")
+    for _, key in ipairs({ "State", "Link", "Themes", "Widgets", "Panes", "Player", "Browser", "Suggest", "Views",
         "FullPlayer", "Settings", "L" }) do
         assertEqual(api[key], ns[key], key)
     end
@@ -422,7 +422,7 @@ test("Api.lua publishes the table the second addon reads and nothing else", func
     assertEqual(api.GetDB(), nil, "GetDB is nil before the saved variables exist")
     local count = 0
     for _ in pairs(api) do count = count + 1 end
-    assertEqual(count, 13, "no other field, and ns itself is not exposed")
+    assertEqual(count, 14, "no other field, and ns itself is not exposed")
     restore()
 end)
 

@@ -4,7 +4,7 @@ local addonName, ns = ...
 -- the main addon publishes the version of its table this one was written for, then
 -- hands over to the window, which registers itself with the main addon's bridge.
 
-local EXPECTED_API = 3
+local EXPECTED_API = 4
 
 local mismatchSaid = false
 local handlers = {}

@@ -310,6 +310,10 @@ L.WOWIFY_PICK_PLAYING = "Playing"
 -- UI/Search.lua: the Search window.
 L.WOWIFY_SEARCH_PLACEHOLDER = "Search Spotify"
 L.WOWIFY_SEARCH_CLEAR_TIP = "Clear the search"
+-- UI/Suggest.lua: the suggestion dropdown under a search box.
+L.WOWIFY_SUGGEST_SEARCHING = "Searching..."
+L.WOWIFY_SUGGEST_CLEAR = "Clear recent searches"
+L.WOWIFY_SUGGEST_REMOVE_TIP = "Remove from recent searches"
 L.WOWIFY_SEARCH_GO_TIP = "Search"
 L.WOWIFY_SEARCH_IDLE = "Type something and press Enter"
 L.WOWIFY_SEARCH_LOADING = "Searching..."
