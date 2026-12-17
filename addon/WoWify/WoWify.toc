@@ -39,6 +39,7 @@ UI\Player.lua
 UI\Tabs.lua
 UI\Panes\List.lua
 UI\Browser.lua
+UI\Suggest.lua
 UI\Search.lua
 UI\Together.lua
 UI\Panes\Lyrics.lua
