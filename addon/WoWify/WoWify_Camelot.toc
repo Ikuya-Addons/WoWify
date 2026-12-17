@@ -19,6 +19,8 @@ Link\SongCovers.lua
 Link\Library.lua
 Link\Search.lua
 Link\Recents.lua
+Link\Suggest.lua
+Link\SuggestKeys.lua
 Link\Lyrics.lua
 Link\Probe.lua
 Link\Reader.lua
