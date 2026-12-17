@@ -215,10 +215,10 @@ local function MakeDropdown()
             return shown.searchShown == true and api.State.Get().canSearch == true
         end,
         getLines = function(typed, gaveUp)
-            return ns.Suggestions.Lines(api, typed, gaveUp, ShownQuery())
+            return ns.Suggestions.Lines(api, typed, gaveUp)
         end,
         wantsSpotify = function(typed)
-            return ns.Suggestions.Wants(api, typed, ShownQuery())
+            return ns.Suggestions.Wants(api, typed)
         end,
         onPick = OnPick,
         onRemove = function(line) api.Link.Recents.Remove(line.text) end,
@@ -269,8 +269,10 @@ function TopBar.Build(regions)
     clear = IconButton(searchBg, "x", L.FULLPLAYER_SEARCH_CLEAR, function()
         CancelTimer()
         box:SetText("")
-        CloseDropdown() -- the focus below opens it again with the recent searches
         box:SetFocus() -- the player keeps typing
+        -- A box that already has focus fires no focus event: tell the list, which
+        -- shows the recent searches again.
+        if dropdown then dropdown:OnFocusGained() end
         UpdateClear()
     end, CLEAR)
     clear:SetPoint("RIGHT", searchBg, "RIGHT", -4, 0)

@@ -712,10 +712,25 @@ test("hiding the box, the clear button and the navigation buttons close the drop
         assertEqual(Log(dd), "close", "back")
         dd.log = {}
         rig.buttons[4]:Click()
-        assertEqual(Log(dd):find("close", 1, true) ~= nil, true, "clear")
+        assertEqual(Log(dd):find("focus", 1, true) ~= nil, true, "clear gives the list the focus again")
         dd.log = {}
         rig.box:Hide()
         assertEqual(Log(dd):find("close", 1, true) ~= nil, true, "hide")
+    end)
+end)
+
+test("the clear button reopens the recent searches while the box keeps its focus", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint()
+        local dd = rig.dropdowns[1]
+        rig.box:SetFocus()
+        rig.box:Type("ab")
+        dd.log = {}
+        rig.buttons[4]:Click()
+        assertEqual(rig.box.text, "", "emptied")
+        assertEqual(rig.box.focus, true, "focus kept")
+        assertEqual(Log(dd):find("focus", 1, true) ~= nil, true, "the dropdown is told the box has focus")
+        assertEqual(Log(dd):sub(-5), "focus", "and nothing closes it afterwards")
     end)
 end)
 
@@ -760,9 +775,24 @@ test("the dropdown's lines are the recent searches for an empty box", function()
     end)
 end)
 
+test("the dropdown keeps the searching line while the search for the typed text is loading", function()
+    With(nil, function(rig)
+        rig.ns.nav.Current = function() return { kind = "search", query = "abba" } end
+        rig.state.search = { query = "abba", rev = 0, depth = 0, status = "loading", total = 0, rows = {} }
+        rig.build(); rig.paint()
+        local o = rig.dropdowns[1].opts
+        assertEqual(o.wantsSpotify("abba"), true, "wanted while loading")
+        local lines = o.getLines("abba", false)
+        assertEqual(lines[#lines].type, "searching", "the wait line stays")
+        rig.state.search.status = "ok"
+        assertEqual(o.wantsSpotify("abba"), false, "not once it has finished")
+    end)
+end)
+
 test("the dropdown wants Spotify lines for new typed text but not for the text already shown", function()
     With(nil, function(rig)
         rig.ns.nav.Current = function() return { kind = "search", query = "abba" } end
+        rig.state.search = { query = "abba", rev = 1, depth = 0, status = "ok", total = 0, rows = {} }
         rig.build(); rig.paint()
         local o = rig.dropdowns[1].opts
         assertEqual(o.wantsSpotify("abbas"), true, "new text")
