@@ -1483,6 +1483,10 @@ test("imageIdentity agrees with every case of the shared vectors", () => {
   for (const v of imageVectors) assert.strictEqual(h.imageIdentity(v.address), v.key, v.name);
 });
 
+test("coverKey agrees with every case of the shared vectors, which the companion's own form matches", () => {
+  for (const v of imageVectors) assert.strictEqual(h.coverKey(v.address), v.coverKey, v.name);
+});
+
 test("coverKey is one value for the 640, 300 and spotify image forms of a picture and another for 64", () => {
   const big = h.coverKey(imgAt("0000b273"));
   assert.strictEqual(h.coverKey(imgAt("00001e02")), big);
