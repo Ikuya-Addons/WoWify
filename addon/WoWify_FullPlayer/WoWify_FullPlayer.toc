@@ -28,6 +28,7 @@ UI\Tiles.lua
 UI\Pages\Library.lua
 UI\Pages\List.lua
 UI\Pages\Search.lua
+UI\Suggestions.lua
 UI\RightPanel.lua
 UI\Panel\Now.lua
 UI\Panel\Queue.lua
