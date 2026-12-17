@@ -81,7 +81,8 @@ function Suggestions.Run(plan, api)
             Say(api.Browser.BlockedNotice(blocked))
             return
         end
-        if not Link.Search.Play(plan.item, nil, Link.Protocol.SEARCH_ACT_PLAY) and api.L then
+        local ok, why = Link.Search.Play(plan.item, nil, Link.Protocol.SEARCH_ACT_PLAY)
+        if not ok and not (why ~= nil and why == Link.Search.STALE) and api.L then
             Say(api.L.WOWIFY_SEARCH_SEND_FAILED)
         end
     end

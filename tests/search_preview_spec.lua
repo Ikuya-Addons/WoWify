@@ -378,5 +378,52 @@ test("a lost typed command ends the preview and keeps what is shown", function()
     Next(ns, S)
     assertEqual(ns.State.Get().suggest, nil, "preview ended")
     assertEqual(ns.State.Get().search, before, "search untouched")
-    assertEqual(ns.State.Get().searchNotice, 1, "noticed")
+    assertEqual(ns.State.Get().searchNotice or 0, 0, "a search the player did not ask for raises no notice")
+    assertEqual(ns.State.Get().search.status, "ok", "what is shown stays usable")
+    sent = {}
+    assertEqual(S.Play(0, nil, P.SEARCH_ACT_PLAY), true, "and can be acted on")
+    assertEqual(sent[1].rev, 5, "from the set the companion still holds")
+end)
+
+test("a lost typed command announces no notice change to any subscriber", function()
+    local ns, S = Searched(5, 3)
+    local seen = {}
+    ns.State.Subscribe("searchNotice", function(_, state) seen[#seen + 1] = state.searchNotice end)
+    S.Submit("beatles", nil, true)
+    WowStub.SetTime(GetTime() + 10)
+    Next(ns, S)
+    assertEqual(#seen, 0, "no notice change announced")
+end)
+
+test("the guard gives one recognisable reason and TrackID passes it on", function()
+    local _, S0 = Searched(5, 3, P.ROW_ARTIST)
+    assertEqual(type(S0.STALE), "string", "published reason")
+    local calls = {
+        function(S) return S.OpenArtist(0) end,
+        function(S) return S.Open(0) end,
+        function(S) return S.Back() end,
+        function(S) return S.Play(0, nil, P.SEARCH_ACT_PLAY) end,
+    }
+    for i, call in ipairs(calls) do
+        local ns1, S1 = Searched(5, 3, P.ROW_ARTIST)
+        Typed(ns1, S1, "beatles", nil)
+        local ok, why = call(S1)
+        assertEqual(ok, false, "refused " .. i)
+        assertEqual(why, S1.STALE, "reason " .. i)
+    end
+    local ns, S = Searched(5, 3, P.ROW_ARTIST)
+    Typed(ns, S, "beatles", nil)
+    local got, reason = "unset", nil
+    S.TrackID(0, nil, function(id, why) got, reason = id, why end)
+    assertEqual(got, nil, "nil id")
+    assertEqual(reason, S.STALE, "with the reason")
+end)
+
+test("an empty typed text with no typed search live changes nothing", function()
+    local ns, S = Searched(5, 3)
+    local before = ns.State.Get().search
+    sent = {}
+    assertEqual(S.Submit("", nil, true), true, "ok")
+    assertEqual(ns.State.Get().search, before, "the window keeps what it shows")
+    assertEqual(#sent, 0, "nothing sent")
 end)

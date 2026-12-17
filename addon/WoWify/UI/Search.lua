@@ -446,9 +446,11 @@ local function PlayRow(item, track, action, isSong)
         ShowNotice(ns.Browser.BlockedNotice(blocked))
         return
     end
-    local ok = Link().Play(item, track, action)
+    local ok, why = Link().Play(item, track, action)
     if not ok then
-        ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED)
+        -- A click on rows that were only a picture (a typing session was live): the list
+        -- reloads, and there is nothing to report.
+        if why == nil or why ~= Link().STALE then ShowNotice(ns.L.WOWIFY_SEARCH_SEND_FAILED) end
         return
     end
     WatchAction(action, isSong)
@@ -484,8 +486,8 @@ local function ChooseSong(data, row)
     -- Titles come with the escape character doubled; the session doubles it again.
     local title = (data.title or data.name or ""):gsub("||", "|")
     local artist = (data.artist or data.sub or ""):gsub("||", "|")
-    Link().TrackID(item, track, function(id)
-        if chooseSeq ~= mine or not Picking() then return end
+    Link().TrackID(item, track, function(id, why)
+        if chooseSeq ~= mine or not Picking() or (why ~= nil and why == Link().STALE) then return end
         local sentence = ns.Browser.Choose(id, title, artist, mode)
         if sentence then ShowNotice(sentence) end
     end)

@@ -307,7 +307,10 @@ end
 
 -- The stale guard: while a typed search is live the rows of `search` are a picture
 -- of rows the companion no longer holds. True (after restoring) when a view's call
--- must do nothing.
+-- must do nothing. Its refusals carry this one reason, which callers treat as
+-- "nothing to report": the list simply reloads.
+Search.STALE = "results changed"
+
 local function Stale()
     if ns.State.Get().suggest then
         Search.Restore()
@@ -325,8 +328,9 @@ function Search.Submit(text, escaped, typed)
     text = P.ClipSearchText(Search.Unescape(text, escaped))
     local state = ns.State.Get()
     if text == "" then
-        if typed and state.suggest then
-            Search.Restore()
+        if typed then
+            -- Typing changes only the dropdown: nothing typed clears what the window shows.
+            if state.suggest then Search.Restore() end
             return true
         end
         local had = (state.searchRev or 0) ~= 0
@@ -366,7 +370,7 @@ end
 -- Opens the artist page of result row `item` (0-based) as a new result set.
 function Search.OpenArtist(item)
     local P = Protocol()
-    if Stale() then return false, "results changed" end
+    if Stale() then return false, Search.STALE end
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
     if not row or row.kind ~= P.ROW_ARTIST then return false, "no such artist" end
@@ -381,7 +385,7 @@ end
 -- another release of an artist's page.
 function Search.Open(item)
     local P = Protocol()
-    if Stale() then return false, "results changed" end
+    if Stale() then return false, Search.STALE end
     local s = ns.State.Get().search
     local row = s and s.rows[(tonumber(item) or -1) + 1]
     if not row or not (P.IsAlbumRow(row.kind) or row.kind == P.ROW_PLAYLIST) then return false, "no such list" end
@@ -398,7 +402,7 @@ end
 -- returns to the results before it (the companion is told). False when there is
 -- nowhere to go back to.
 function Search.Back()
-    if Stale() then return false, "results changed" end
+    if Stale() then return false, Search.STALE end
     local s = ns.State.Get().search
     if not s then return false, "nothing to go back from" end
     if s.open then
@@ -426,7 +430,7 @@ end
 function Search.TrackID(item, track, callback)
     if type(callback) ~= "function" then return end
     if Stale() then
-        callback(nil)
+        callback(nil, Search.STALE)
         return
     end
     local state = ns.State.Get()
@@ -458,7 +462,7 @@ end
 -- Plays or queues (Protocol.SEARCH_ACT_*) result row `item`, or song `track` of
 -- the row's opened list, from the result set the rows on screen came from.
 function Search.Play(item, track, action)
-    if Stale() then return false, "results changed" end
+    if Stale() then return false, Search.STALE end
     local s = ns.State.Get().search
     if not s or (s.rev or 0) == 0 then return false, "no results" end
     return ns.Link.Controls.SearchPlay(s.rev, item, track, action)
@@ -600,16 +604,17 @@ function Search.NextRequest(now, state, windowVisible, busy)
         if verdict == "lost" then
             -- The companion never heard the command: what it holds is what is shown.
             ForgetRequests()
-            noticeCount = noticeCount + 1
             local was = heldSet
             heldSet = nil
             if state.suggest then
                 -- A typed search never arrived: the dropdown has nothing, the window
-                -- still shows what it showed (and the companion still holds it).
-                ns.State.Set({ suggest = ns.State.CLEAR, searchNotice = noticeCount })
+                -- still shows what it showed (and the companion still holds it). The
+                -- player did not ask for this search outright, so no notice.
+                ns.State.Set({ suggest = ns.State.CLEAR })
                 s = ns.State.Get().search
                 if not s then return nil end
             else
+                noticeCount = noticeCount + 1
                 if rev == 0 then
                     ns.State.Set({ search = { query = was and was.query or "", rev = 0, status = "idle",
                         total = 0, rows = {}, depth = 0 } })

@@ -207,7 +207,9 @@ local SOURCES = {
             -- The rows are a picture while a typing session is live: it ends, the page loads again.
             if ns.Window.EndPreview() then return true end
             local Link = Api().Link
-            return Link.Search.Play(item, track, Link.Protocol.SEARCH_ACT_PLAY)
+            local ok, why = Link.Search.Play(item, track, Link.Protocol.SEARCH_ACT_PLAY)
+            -- Rows that were only a picture (a typing session was live): nothing to report.
+            return ok or (why ~= nil and why == Link.Search.STALE)
         end,
         Ready = function(state) return state.search ~= nil end,
         SetLastVisible = function(count)

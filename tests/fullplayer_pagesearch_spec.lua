@@ -144,8 +144,10 @@ local function Rig(opts)
                 Session = { Poke = function() rig.pokes = rig.pokes + 1 end },
                 Search = {
                     View = function() return rig.view end,
+                    STALE = "results changed",
                     Play = function(item, track, action)
                         rig.plays[#rig.plays + 1] = { item, track, action }
+                        if rig.playStale then return false, "results changed" end
                         return true
                     end,
                     SetLastVisible = function(n, reporter)
@@ -344,6 +346,22 @@ test("a double click while a typing session is live ends it and plays nothing", 
         button.hooks.OnDoubleClick(button)
         assertEqual(#rig.plays, 0, "the rows are a picture: nothing is played")
         assertEqual(rig.ended, 1, "the typing session ended")
+    end)
+end)
+
+test("a play refused because the rows were only a picture says nothing", function()
+    With(nil, function(rig)
+        rig.build(); rig.paint(nil)
+        local o = rig.list.opts
+        local data = o.getData()
+        local button = rig.button(data[3])
+        o.renderRow(button, data[3], 3)
+        rig.playStale = true
+        button.hooks.OnDoubleClick(button)
+        assertEqual(#rig.plays, 1, "asked")
+        for _, child in ipairs(rig.parent.children) do
+            assertEqual(child.text ~= "Could not send", true, "no failure text")
+        end
     end)
 end)
 

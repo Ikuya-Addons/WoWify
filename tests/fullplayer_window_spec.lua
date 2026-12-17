@@ -957,6 +957,148 @@ T("a refused navigation paints, says so, and an empty query stays quiet", functi
     assertEqual(paints, 2, "still painted")
 end)
 
+-- ---- a typing session: the real Window.EndPreview and the leaving of it, with the main addon's
+-- real State and Link.Search under the real page controller ----
+
+local MAIN_ROOT = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
+
+-- Swaps the rig's stubs for the main addon's own State, Protocol and Search; the controls
+-- record what is sent. Returns the main table and the list of commands sent.
+local function RealSearch(rig)
+    local main = { Link = {} }
+    for _, f in ipairs({ "State.lua", "Link/Protocol.lua", "Link/SongCovers.lua", "Link/Search.lua" }) do
+        assert(loadfile(MAIN_ROOT .. f))("WoWify", main)
+    end
+    local sent = {}
+    main.Link.Controls = { Search = function(op, item, text)
+        sent[#sent + 1] = { op = op, item = item, text = text }
+        return true, 0
+    end }
+    main.State.Set({ connected = true, canSearch = true, searchRev = 0 })
+    rig.api.State = main.State
+    rig.api.Link.Search = main.Link.Search
+    rig.api.Link.Protocol = main.Link.Protocol
+    return main, sent
+end
+
+local function Forget(list)
+    for i = #list, 1, -1 do list[i] = nil end
+end
+
+-- The companion announces `rev` and answers the set the last command began, with the rows given.
+local function Answer(main, rev, rows)
+    local S, P = main.Link.Search, main.Link.Protocol
+    main.State.Set({ searchRev = rev })
+    local req = S.NextRequest(GetTime(), main.State.Get(), true, false)
+    assert(req, "a request was expected")
+    S.MarkAsked(GetTime(), req)
+    local ok, why = S.Apply({ kind = P.LIST_SEARCH, status = P.LIST_OK, rev = rev, item = req.item,
+        offset = req.offset, total = #rows, rows = rows })
+    assert(ok, tostring(why))
+end
+
+local function ResultRows(P)
+    return {
+        { kind = P.ROW_ARTIST, name = "Band", sub = "", count = 0 },
+        { kind = P.ROW_ALBUM, name = "Record", sub = "Band", count = 8 },
+    }
+end
+
+T("EndPreview puts a search page back: the query is asked for again and no page is lost", function()
+    local rig = Loaded()
+    local main, sent = RealSearch(rig)
+    local W, S, P = rig.ns.Window, main.Link.Search, main.Link.Protocol
+    assertEqual(W.Go({ kind = "search", query = "band" }), true, "the page opens")
+    Answer(main, 5, ResultRows(P))
+    rig.ns.pages:Advance()
+    Forget(sent)
+    assertEqual(S.Submit("queen", false, true), true, "typed")
+    assertEqual(W.EndPreview(), true, "ended")
+    assertEqual(main.State.Get().suggest, nil, "preview gone")
+    assertEqual(sent[#sent].text, "band", "the page's query again")
+    assertEqual(rig.ns.nav:Current().query, "band", "the address is untouched")
+    assertEqual(W.EndPreview(), false, "a second call has nothing to end")
+end)
+
+T("EndPreview brings an artist page back by its own steps", function()
+    local rig = Loaded()
+    local main, sent = RealSearch(rig)
+    local W, S, P = rig.ns.Window, main.Link.Search, main.Link.Protocol
+    W.Go({ kind = "search", query = "band" })
+    Answer(main, 5, ResultRows(P))
+    rig.ns.pages:Advance()
+    W.Go({ kind = "artist", query = "band", item = 0, name = "Band" })
+    Answer(main, 6, { { kind = P.ROW_SONG, name = "Hit", sub = "Band", count = 1 } })
+    rig.ns.pages:Advance()
+    assertEqual(main.State.Get().search.depth, 1, "on the artist's page")
+    S.Submit("queen", false, true)
+    Forget(sent)
+    assertEqual(W.EndPreview(), true, "ended")
+    assertEqual(sent[1].op, P.SEARCH_OP_QUERY, "the query is asked for again")
+    -- The companion acted on the typed search and on the query asked again; the results arrive
+    -- and the page logic opens the artist again.
+    main.State.Set({ searchRev = 7 })
+    main.Link.Search.NextRequest(GetTime(), main.State.Get(), true, false) -- the link looks between the two
+    Answer(main, 8, ResultRows(P))
+    rig.ns.pages:Advance()
+    local artist
+    for _, c in ipairs(sent) do
+        if c.op == P.SEARCH_OP_ARTIST then artist = c end
+    end
+    assertEqual(artist ~= nil, true, "the artist is opened again")
+    assertEqual(artist.item, 0, "from its own row")
+end)
+
+T("EndPreview brings an opened album of a search page back", function()
+    local rig = Loaded()
+    local main = RealSearch(rig)
+    local W, S, P = rig.ns.Window, main.Link.Search, main.Link.Protocol
+    W.Go({ kind = "search", query = "band" })
+    Answer(main, 5, ResultRows(P))
+    rig.ns.pages:Advance()
+    W.Go({ kind = "searchList", query = "band", item = 1, name = "Record", sub = "Band", kindRow = P.ROW_ALBUM })
+    assertEqual(main.State.Get().search.open ~= nil, true, "the album is open")
+    S.Submit("queen", false, true)
+    assertEqual(W.EndPreview(), true, "ended")
+    assertEqual(main.State.Get().search.open, nil, "the picture is gone at once")
+    main.State.Set({ searchRev = 7 })
+    S.NextRequest(GetTime(), main.State.Get(), true, false) -- the link looks between the two
+    Answer(main, 8, ResultRows(P))
+    rig.ns.pages:Advance()
+    local open = main.State.Get().search.open
+    assertEqual(open ~= nil and open.name, "Record", "the album is opened again")
+end)
+
+T("going anywhere but to a query page ends a typing session first; a query page promotes it", function()
+    local rig = Loaded()
+    local main, sent = RealSearch(rig)
+    local W, S, P = rig.ns.Window, main.Link.Search, main.Link.Protocol
+    W.Go({ kind = "search", query = "band" })
+    Answer(main, 5, ResultRows(P))
+    rig.ns.pages:Advance()
+    S.Submit("queen", false, true)
+    Answer(main, 6, ResultRows(P))
+    Forget(sent)
+    -- Enter on the same text: the typed set becomes the page's, nothing is sent.
+    assertEqual(W.Go({ kind = "search", query = "queen" }), true, "the page opens")
+    assertEqual(#sent, 0, "no command")
+    assertEqual(main.State.Get().suggest, nil, "promoted")
+    assertEqual(main.State.Get().search.query, "queen", "the page shows it")
+    -- Another preview, then home: the page's set is put back before leaving.
+    S.Submit("stones", false, true)
+    Forget(sent)
+    W.Go({ kind = "library" })
+    assertEqual(main.State.Get().suggest, nil, "ended by leaving")
+    assertEqual(sent[1].text, "queen", "the page's query is asked for again")
+    -- Enter on other text sends once.
+    S.Submit("who", false, true)
+    Forget(sent)
+    W.Go({ kind = "search", query = "cream" })
+    assertEqual(#sent, 1, "one command")
+    assertEqual(sent[1].text, "cream", "the new text")
+    assertEqual(main.State.Get().suggest, nil, "typed set dropped")
+end)
+
 -- ---- the panel open on the first open, with the real shell, panel and views ----
 
 local PANEL_FILES = { "UI/RightPanel.lua", "UI/Panel/Now.lua" }

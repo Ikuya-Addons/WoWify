@@ -219,7 +219,9 @@ local function PlaySong(item)
         return
     end
     local Link = Api().Link
-    if not Link.Search.Play(item, nil, Link.Protocol.SEARCH_ACT_PLAY) then
+    local ok, why = Link.Search.Play(item, nil, Link.Protocol.SEARCH_ACT_PLAY)
+    -- A refusal for rows that were only a picture (a typing session was live) says nothing.
+    if not ok and not (why ~= nil and why == Link.Search.STALE) then
         ShowNotice(Api().L.WOWIFY_SEARCH_SEND_FAILED)
     end
 end

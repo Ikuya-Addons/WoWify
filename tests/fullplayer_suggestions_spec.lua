@@ -29,7 +29,10 @@ local function Rig(opts)
     local P = main.Link.Protocol
     main.Link.Search.Play = function(item, track, act)
         rig.plays[#rig.plays + 1] = { item = item, track = track, act = act }
-        return opts.playOk ~= false
+        if opts.playOk == false then
+            return false, opts.stale and main.Link.Search.STALE or nil
+        end
+        return true
     end
     main.Link.Session = { Poke = function() rig.pokes = rig.pokes + 1 end }
     rig.api = {
@@ -213,6 +216,12 @@ test("a song that could not be sent says so", function()
     local rig = Rig({ playOk = false })
     rig.S.Run({ run = "play", item = 3 }, rig.api)
     assertEqual(rig.said[1], "send failed", "notice")
+end)
+
+test("a song refused because the rows were only a picture says nothing", function()
+    local rig = Rig({ playOk = false, stale = true })
+    rig.S.Run({ run = "play", item = 3 }, rig.api)
+    assertEqual(#rig.said, 0, "no notice")
 end)
 
 test("running a search plan opens the search untyped and records the text", function()
