@@ -30,9 +30,9 @@ end
 -- Rank: 1 when query is at the start of name, 2 at the start of a word, 3
 -- elsewhere, nil when absent. Plain, case-insensitive (ASCII) text; query is
 -- already trimmed by the caller.
-function Suggest.Rank(name, query)
-    if type(name) ~= "string" or type(query) ~= "string" or query == "" then return nil end
-    name, query = lower(name), lower(query)
+local function RankLowered(name, query)
+    if type(name) ~= "string" then return nil end
+    name = lower(name)
     local pos = find(name, query, 1, true)
     if not pos then return nil end
     if pos == 1 then return 1 end
@@ -42,6 +42,11 @@ function Suggest.Rank(name, query)
         found = find(name, query, found + 1, true)
     end
     return 3
+end
+
+function Suggest.Rank(name, query)
+    if type(query) ~= "string" or query == "" then return nil end
+    return RankLowered(name, lower(query))
 end
 
 -- Sorted candidates: rank, then shorter text, then position.
@@ -78,11 +83,13 @@ function Suggest.Build(input)
         return lines
     end
 
+    local rawQuery = lower(typed)
+
     -- Recent searches are saved raw; typed text is raw as well.
     local found = {}
     for i = 1, #recents do
         local text = recents[i]
-        local rank = Suggest.Rank(text, typed)
+        local rank = RankLowered(text, rawQuery)
         if rank then found[#found + 1] = { rank = rank, length = #text, index = i } end
     end
     Ordered(found)
@@ -92,6 +99,7 @@ function Suggest.Build(input)
 
     -- Names that came over the link are escaped for display (each | doubled).
     local escaped = typed:gsub("|", "||")
+    local escapedQuery = lower(escaped)
     local rows = input.libraryRows
     if rows then
         local P = ns.Link.Protocol
@@ -100,7 +108,7 @@ function Suggest.Build(input)
             local row = rows[i]
             local kind = row.kind
             if kind == P.ROW_LIKED or kind == P.ROW_PLAYLIST or kind == P.ROW_ALBUM then
-                local rank = Suggest.Rank(row.name, escaped)
+                local rank = RankLowered(row.name, escapedQuery)
                 if rank then found[#found + 1] = { rank = rank, length = #row.name, index = i } end
             end
         end

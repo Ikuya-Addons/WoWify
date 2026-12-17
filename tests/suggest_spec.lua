@@ -282,3 +282,43 @@ test("SelectableCount leaves out the Searching line", function()
     assertEqual(S.SelectableCount({ { type = "recent" }, { type = "searching" } }), 1, "searching is not selectable")
     assertEqual(S.SelectableCount({}), 0, "empty")
 end)
+
+test("Rank does not fold accented capitals to lower case", function()
+    Fresh()
+    assertEqual(S.Rank("\195nnder", "\195\188n"), nil, "accented capitals do not match lower-case typing")
+    assertEqual(S.Rank("\195nnder", "\195nN"), 1, "the same bytes match")
+end)
+
+test("Rank gives nothing for an empty name", function()
+    Fresh()
+    assertEqual(S.Rank("", "a"), nil, "empty name")
+    assertEqual(S.Rank(nil, "a"), nil, "no name")
+end)
+
+test("characters that mean something in patterns are matched as plain text through Build", function()
+    Fresh()
+    local lib = {
+        Row(P.ROW_PLAYLIST, "50% [x] (y) -z"), Row(P.ROW_PLAYLIST, "100%1"),
+        Row(P.ROW_PLAYLIST, "plain"),
+    }
+    for _, typed in ipairs({ "%", "[", "(", "-", "%1", "50%", "[x", "(y", "-z" }) do
+        local lines = S.Build({ typed = typed, recents = { "a" .. typed .. "b" }, libraryRows = lib })
+        assert(#lines >= 2, "typed " .. typed .. " finds the recent and a row")
+        assertEqual(lines[1].type, "recent", "typed " .. typed .. " finds the recent")
+    end
+    local lines = S.Build({ typed = "%1", recents = {}, libraryRows = lib })
+    assertEqual(Names(lines), "100%1", "%1 is not a capture reference")
+    lines = S.Build({ typed = "-", recents = {}, libraryRows = lib })
+    assertEqual(Names(lines), "50% [x] (y) -z", "a dash is not a repeat")
+end)
+
+test("multi-byte typed text matches rows of the same case and a row without a name is passed over", function()
+    Fresh()
+    local lib = {
+        Row(P.ROW_PLAYLIST, "\227\131\134\227\130\185\227\131\136"),
+        { kind = P.ROW_PLAYLIST }, Row(P.ROW_ALBUM, "x"),
+    }
+    local lines = S.Build({ typed = "\227\131\134", recents = { "\227\131\134" }, libraryRows = lib })
+    assertEqual(Types(lines), "recent,library", "multi-byte text matches")
+    assertEqual(lines[2].item, 0, "the row with a name")
+end)

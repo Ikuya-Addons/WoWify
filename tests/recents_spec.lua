@@ -59,7 +59,7 @@ test("Added ignores blank text, removes control characters and clips long text",
     local list = { "a" }
     assertEqual(R.Added(list, "   "), list, "empty text returns the same list")
     assertEqual(R.Added(list, ""), list, "empty string returns the same list")
-    assertEqual(R.Added(list, "ab")[1], "ab", "control characters are removed")
+    assertEqual(R.Added(list, "a\1b")[1], "ab", "control characters are removed")
     assert(#R.Added({}, string.rep("x", 70))[1] <= 58, "long text is clipped")
 end)
 
@@ -76,7 +76,7 @@ test("Sanitized keeps only clean strings without repeats", function()
     assertList(R.Sanitized({ "a", 5, "", "A", "  b ", false }), { "a", "b" }, "Sanitized mixed")
     assertList(R.Sanitized("x"), {}, "Sanitized string")
     assertList(R.Sanitized(nil), {}, "Sanitized nil")
-    assertEqual(R.Sanitized({ "ab" })[1], "ab", "Sanitized cleans text")
+    assertEqual(R.Sanitized({ "a\1b" })[1], "ab", "Sanitized cleans text")
 end)
 
 test("Sanitized cuts a long list to ten and drops five hundred repeats", function()
@@ -144,4 +144,47 @@ test("ShouldRecord is true only for a sent search that the typing timer did not 
     assertEqual(R.ShouldRecord(false, true, false), false, "no search")
     assertEqual(R.ShouldRecord(true, false, false), false, "not sent")
     assertEqual(R.ShouldRecord(true, true, nil), true, "typed unset")
+end)
+
+test("Sanitized cuts each stored entry before cleaning it, so one long run of blanks cannot slow it", function()
+    Fresh()
+    local out = R.Sanitized({ "a" .. string.rep(" ", 30000) .. "b", "next" })
+    assertEqual(#out, 2, "both entries kept")
+    assertEqual(out[1], "a", "the entry is cut before it is trimmed")
+    assertEqual(out[2], "next", "the next entry")
+    local long = R.Sanitized({ string.rep("x", 1000000) })
+    assert(#long[1] <= ns.Link.Protocol.MAX_SEARCH_BYTES, "a very long entry is clipped")
+end)
+
+test("Sanitized looks at no more than forty entries of a huge saved table", function()
+    Fresh()
+    local big = {}
+    for i = 1, 40 do big[i] = i end
+    for i = 41, 100000 do big[i] = "late" .. i end
+    assertList(R.Sanitized(big), {}, "entries past the bound are not read")
+    local near = {}
+    for i = 1, 39 do near[i] = false end
+    near[40] = "kept"
+    near[41] = "dropped"
+    assertList(R.Sanitized(near), { "kept" }, "the fortieth entry is still read")
+end)
+
+test("Sanitized skips holes and trims padded entries", function()
+    Fresh()
+    local holes = { "a", nil, "c" }
+    assertList(R.Sanitized(holes), { "a", "c" }, "a hole is skipped")
+    assertList(R.Sanitized({ "   padded   " }), { "padded" }, "padded text is trimmed")
+end)
+
+test("Get gives the same list again while the saved table is unchanged and a new one after it changes", function()
+    Fresh()
+    R.Record("one")
+    local first = R.Get()
+    assertEqual(R.Get(), first, "same result without a change")
+    R.Record("two")
+    assertList(R.Get(), { "two", "one" }, "a new record is seen")
+    ns.db.recentSearches = { "swapped" }
+    assertList(R.Get(), { "swapped" }, "a replaced table is seen")
+    R.Clear()
+    assertList(R.Get(), {}, "a cleared list is seen")
 end)

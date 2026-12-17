@@ -57,16 +57,19 @@ function Recents.Removed(list, text)
 end
 
 -- Sanitized makes whatever was saved safe: only strings, each cleaned, empty
--- ones and later duplicates dropped, cut to MAX.
+-- ones and later duplicates dropped, cut to MAX. Saved data may be damaged, so
+-- the work is bounded: at most four times MAX entries are looked at and each is
+-- cut to four times the search limit before it is trimmed.
 function Recents.Sanitized(value)
     local out = {}
     if type(value) ~= "table" then return out end
     local seen = {}
-    for i = 1, #value do
+    local maxBytes = 4 * ns.Link.Protocol.MAX_SEARCH_BYTES
+    for i = 1, math.min(#value, 4 * Recents.MAX) do
         if #out >= Recents.MAX then break end
         local v = value[i]
         if type(v) == "string" then
-            local clean = Recents.Clean(v)
+            local clean = Recents.Clean(v:sub(1, maxBytes))
             local key = Recents.Key(clean)
             if clean ~= "" and not seen[key] then
                 seen[key] = true
@@ -78,9 +81,20 @@ function Recents.Sanitized(value)
 end
 
 -- Get returns the saved list made safe. The caller reads it, never changes it.
+-- The result is kept until the saved table is replaced or changes length, so
+-- asking on every keystroke costs nothing (the list is only ever replaced as a
+-- whole, never edited in place).
+local cachedSource, cachedLength, cachedList
+
 function Recents.Get()
     if not ns.db then return {} end
-    return Recents.Sanitized(ns.db.recentSearches)
+    local saved = ns.db.recentSearches
+    if type(saved) ~= "table" then return {} end
+    if saved ~= cachedSource or #saved ~= cachedLength then
+        cachedSource, cachedLength = saved, #saved
+        cachedList = Recents.Sanitized(saved)
+    end
+    return cachedList
 end
 
 -- Record stores text as the newest entry. False when there is no saved
