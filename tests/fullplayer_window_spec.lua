@@ -1049,6 +1049,38 @@ T("EndPreview brings an artist page back by its own steps", function()
     assertEqual(artist.item, 0, "from its own row")
 end)
 
+T("an artist page picked from a mixed set comes back after a typing session, whatever row it was", function()
+    local rig = Loaded()
+    local main, sent = RealSearch(rig)
+    local W, S, P = rig.ns.Window, main.Link.Search, main.Link.Protocol
+    -- The dropdown's set, in Spotify's order: the artist is its second row.
+    S.Submit("band", false, true)
+    Answer(main, 5, { { kind = P.ROW_SONG, name = "Hit", sub = "Band", count = 1 },
+        { kind = P.ROW_ARTIST, name = "Band", sub = "", count = 0 } })
+    S.Promote()
+    assertEqual(W.Go({ kind = "artist", query = "band", item = 1, name = "Band" }), true, "the pick")
+    Answer(main, 6, { { kind = P.ROW_SONG, name = "Hit", sub = "Band", count = 1 } })
+    rig.ns.pages:Advance()
+    assertEqual(main.State.Get().search.depth, 1, "on the artist's page")
+    S.Submit("queen", false, true)
+    Forget(sent)
+    assertEqual(W.EndPreview(), true, "ended")
+    main.State.Set({ searchRev = 7 })
+    S.NextRequest(GetTime(), main.State.Get(), true, false)
+    -- The plain, grouped set of the same text: the artist is its first row now.
+    Answer(main, 8, { { kind = P.ROW_ARTIST, name = "Band", sub = "", count = 0 },
+        { kind = P.ROW_SONG, name = "Hit", sub = "Band", count = 1 } })
+    rig.ns.pages:Advance()
+    local artist
+    for _, c in ipairs(sent) do
+        if c.op == P.SEARCH_OP_ARTIST then artist = c end
+    end
+    assertEqual(artist ~= nil, true, "the artist is opened again")
+    assertEqual(artist.item, 0, "from the row it is on now")
+    assertEqual(rig.ns.nav:Current().item, 0, "and the history entry follows")
+    assertEqual(rig.ns.pages:Problem(), nil, "no page gone")
+end)
+
 T("EndPreview brings an opened album of a search page back", function()
     local rig = Loaded()
     local main = RealSearch(rig)

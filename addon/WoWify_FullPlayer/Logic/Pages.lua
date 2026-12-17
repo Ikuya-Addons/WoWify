@@ -143,6 +143,45 @@ local function Send(self, pending, fn, ...)
     return ok, reason
 end
 
+-- The 0-based item of the one row of `rows` named `name` that `accept` takes (the
+-- row's sub tells twins apart when the address holds one); nil when there is none or
+-- the choice would be a guess.
+local function FindNamedRow(rows, name, accept, sub)
+    if name == nil then return nil end
+    local found, count = nil, 0
+    for i = 1, #rows do
+        local r = rows[i]
+        if r.name == name and accept(r) then
+            found, count = i - 1, count + 1
+        end
+    end
+    if count > 1 and sub ~= nil then
+        found, count = nil, 0
+        for i = 1, #rows do
+            local r = rows[i]
+            if r.name == name and r.sub == sub and accept(r) then
+                found, count = i - 1, count + 1
+            end
+        end
+    end
+    if count == 1 then return found end
+    return nil
+end
+
+-- The address names a row of the query's results by its position, which a typed (mixed)
+-- set and the plain set of the same text do not share. `field` is the address field
+-- that holds the position; it and the history entry follow the row to where it is now.
+local function Reseat(self, pending, field, item)
+    local old = pending.address
+    local moved = Copy(old)
+    moved[field] = item
+    pending.address = moved
+    -- The history entry is the one this step is for: the same table, or (a step made
+    -- from a copy) the same page.
+    local current = self.nav:Current()
+    if current and (current == old or ns.Nav.Key(current) == ns.Nav.Key(old)) then self.nav:Replace(moved) end
+end
+
 -- One step of a search page. Returns "done", "wait", "refused" (with the model's
 -- reason), "gone" (with a text) or "superseded" (the step was replaced meanwhile).
 local function SearchStep(self, pending)
@@ -196,9 +235,17 @@ local function SearchStep(self, pending)
             -- The row that opens the next artist page: the parent's in the results, or the
             -- artist's own in the page before it.
             local own = a.kind == "artist" and a.item or a.artistItem
+            local field = a.kind == "artist" and "item" or "artistItem"
             local index, want = own, artist
-            if level == 1 and needed == 3 then index, want = a.fromArtistItem, parent end
+            if level == 1 and needed == 3 then index, want, field = a.fromArtistItem, parent, "fromArtistItem" end
             local row = s.rows[(tonumber(index) or -1) + 1]
+            if want and not (row and row.kind == P.ROW_ARTIST and row.name == want) then
+                local found = FindNamedRow(s.rows, want, function(r) return r.kind == P.ROW_ARTIST end)
+                if found ~= nil then
+                    index, row = found, s.rows[found + 1]
+                    Reseat(self, pending, field, found)
+                end
+            end
             if not row then
                 if #s.rows < (s.total or 0) then return "wait" end
                 return "gone", L("FULLPLAYER_GONE")
@@ -228,6 +275,17 @@ local function SearchStep(self, pending)
             if s.status == "failed" then return "gone", L("FULLPLAYER_FAILED") end
             if s.status ~= "ok" then return "wait" end
             local row = s.rows[(tonumber(a.item) or -1) + 1]
+            local function IsList(r)
+                return (P.IsAlbumRow(r.kind) or r.kind == P.ROW_PLAYLIST) and (a.kindRow == nil or r.kind == a.kindRow)
+            end
+            if a.name and not (row and row.name == a.name and IsList(row)) then
+                local found = FindNamedRow(s.rows, a.name, IsList, a.sub)
+                if found ~= nil then
+                    Reseat(self, pending, "item", found)
+                    a = pending.address
+                    row = s.rows[found + 1]
+                end
+            end
             if not row then
                 if #s.rows < (s.total or 0) then return "wait" end
                 return "gone", L("FULLPLAYER_GONE")

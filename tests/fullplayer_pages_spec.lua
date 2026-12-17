@@ -377,6 +377,99 @@ test("a row that no longer matches the artist's name is gone and nothing is sent
     assertEqual(Count(env, "Search.OpenArtist"), 0)
 end)
 
+-- A page reached from a mixed set holds that set's row position. Entered again, the set is
+-- the grouped plain one and the row is somewhere else: it is found again by name and kind.
+local function MovedRows()
+    return {
+        { kind = P.ROW_SONG, name = "Hit", sub = "Other", count = 100 },
+        { kind = P.ROW_SONG, name = "Another", sub = "Other", count = 90 },
+        { kind = P.ROW_ARTIST, name = "Other Band", sub = "", count = 0 },
+        { kind = P.ROW_ARTIST, name = "Band", sub = "", count = 0 },
+        { kind = P.ROW_ALBUM, name = "Record", sub = "Band", count = 8 },
+        { kind = P.ROW_PLAYLIST, name = "Road Mix", sub = "me", count = 8 },
+    }
+end
+
+test("an artist page whose row moved is found again by name and kind, and the history follows", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 0, name = "Band" })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 1, "opened")
+    assertEqual(env.lastArgs[1], 3, "at its new row")
+    assertEqual(env.pages:Current().item, 3, "the address follows it")
+    assertEqual(env.pages:Problem(), nil)
+end)
+
+test("an album whose row moved is found again by name and kind", function()
+    local env = Env()
+    env.pages:Open({ kind = "searchList", query = "band", item = 1, name = "Record", sub = "Band",
+        kindRow = P.ROW_ALBUM })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Open"), 1, "opened")
+    assertEqual(env.lastArgs[1], 4, "at its new row")
+    assertEqual(env.pages:Current().item, 4)
+    assertEqual(env.pages:Problem(), nil)
+end)
+
+test("a playlist whose row moved is found again by name and kind", function()
+    local env = Env()
+    env.pages:Open({ kind = "searchList", query = "band", item = 0, name = "Road Mix", sub = "me",
+        kindRow = P.ROW_PLAYLIST })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Open"), 1, "opened")
+    assertEqual(env.lastArgs[1], 5, "at its new row")
+    assertEqual(env.pages:Problem(), nil)
+end)
+
+test("an album of an artist's page whose artist row moved reaches the artist at its new row", function()
+    local env = Env()
+    env.pages:Open({ kind = "searchList", query = "band", artist = "Band", artistItem = 0, item = 2,
+        name = "Record", kindRow = P.ROW_ALBUM })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+    assertEqual(env.lastArgs[1], 3, "the artist's new row")
+    SetLoaded(env, "band", 1, "Band", ArtistRows(), 11)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.Open"), 1)
+    assertEqual(env.pages:Problem(), nil)
+end)
+
+test("a related artist whose parent's row moved reaches the parent at its new row", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Related", fromArtist = "Band",
+        fromArtistItem = 0 })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 1)
+    assertEqual(env.lastArgs[1], 3, "the parent's new row")
+end)
+
+test("a row that is truly not there, or is there twice, is gone and nothing is opened", function()
+    local env = Env()
+    env.pages:Open({ kind = "artist", query = "band", item = 0, name = "Nobody" })
+    SetLoaded(env, "band", 0, nil, MovedRows(), 9)
+    env.pages:Advance()
+    assertEqual(Count(env, "Search.OpenArtist"), 0, "no such artist")
+    assertEqual(type(env.pages:Problem()), "string")
+    local twins = Env()
+    twins.pages:Open({ kind = "searchList", query = "band", item = 0, name = "Record", kindRow = P.ROW_ALBUM })
+    local rows = MovedRows()
+    rows[#rows + 1] = { kind = P.ROW_ALBUM, name = "Record", sub = "Other", count = 3 }
+    SetLoaded(twins, "band", 0, nil, rows, 9)
+    twins.pages:Advance()
+    assertEqual(Count(twins, "Search.Open"), 0, "two albums of that name are not guessed between")
+    assertEqual(type(twins.pages:Problem()), "string")
+    local wrongKind = Env()
+    wrongKind.pages:Open({ kind = "searchList", query = "band", item = 0, name = "Band", kindRow = P.ROW_ALBUM })
+    SetLoaded(wrongKind, "band", 0, nil, MovedRows(), 9)
+    wrongKind.pages:Advance()
+    assertEqual(Count(wrongKind, "Search.Open"), 0, "an artist of that name is not an album")
+end)
+
 test("a failed owning set is a problem", function()
     local env = Env()
     env.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band" })
@@ -965,7 +1058,7 @@ end)
 
 test("an artist row missing from a complete set is gone", function()
     local env = Env()
-    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Band" })
+    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Nobody" })
     SetLoaded(env, "band", 0, nil, ArtistRows())
     env.pages:Advance()
     assertEqual(env.pages:Problem(), env.ns.L.FULLPLAYER_GONE)
@@ -981,7 +1074,7 @@ test("an album row that is not loaded yet is waited for, a missing one in a comp
     assertEqual(env.pages:Problem(), nil)
     assertEqual(Count(env, "Search.Open"), 0)
     local gone = Env()
-    gone.pages:Open({ kind = "searchList", query = "band", item = 9, name = "Record" })
+    gone.pages:Open({ kind = "searchList", query = "band", item = 9, name = "Nothing Of That Name" })
     SetLoaded(gone, "band", 0, nil, ArtistRows())
     gone.pages:Advance()
     assertEqual(gone.pages:Problem(), gone.ns.L.FULLPLAYER_GONE)
@@ -1077,7 +1170,7 @@ end)
 
 test("a refused page keeps the problem of the page that stays", function()
     local env = Env()
-    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Band" })
+    env.pages:Open({ kind = "artist", query = "band", item = 7, name = "Nobody" })
     SetLoaded(env, "band", 0, nil, ArtistRows())
     env.pages:Advance()
     local problem = env.pages:Problem()
