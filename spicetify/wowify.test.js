@@ -1559,9 +1559,7 @@ test("coverFor resolves a kept song, refuses an unknown one and still serves lib
   assert.deepStrictEqual(h.coverFor({ uri: "s" }, lib, libCovers, [{ s: "S" }], undefined), { ok: true, address: "S" });
 });
 
-test("validateListArg accepts a cover of a kept song only", () => {
-  const store = new Map([[TRACK_A, "https://i.scdn.co/image/song"]]);
-  assert.deepStrictEqual(h.validateListArg("cover", { uri: TRACK_A }, [], store), { ok: true, uri: TRACK_A });
-  assert.strictEqual(h.validateListArg("cover", { uri: TRACK_B }, [], store).ok, false);
-  assert.strictEqual(h.validateListArg("tracks", { uri: TRACK_A }, [], store).ok, false);
+test("validateListArg takes a song address for neither a cover nor a list; songs go through coverFor", () => {
+  assert.strictEqual(h.validateListArg("cover", { uri: TRACK_A }, []).ok, false);
+  assert.strictEqual(h.validateListArg("tracks", { uri: TRACK_A }, []).ok, false);
 });
