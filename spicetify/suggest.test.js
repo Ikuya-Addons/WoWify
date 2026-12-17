@@ -119,3 +119,10 @@ test("a row named twice in the mixed list is sent once, at its first place", () 
   ]), 12);
   assert.deepStrictEqual(out.items.map((i) => i.name), ["A", "B"]);
 });
+
+test("a mixed list with nothing playable in it is no answer, so the grouped rows are used", () => {
+  const out = h.parseMixedResponse(mixedResp([
+    entry("SearchAutoCompleteEntity", 1, "a phrase"), entry("UnknownTypeWrapper", 2, "x"),
+  ]), 12);
+  assert.strictEqual(out, null);
+});
