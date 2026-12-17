@@ -124,9 +124,7 @@ local function Protocol() return ns.Link.Protocol end
 -- The tracker is told the list's declared total (open.total), not the rows
 -- loaded, so a list loading page by page keeps its memo.
 local songCovers          -- the tracker, made on first use
-local restDue            -- when the view being watched has rested
-local pokeScheduled = false
-local EPSILON = 1e-6
+local poker              -- pokes the session when the view being watched has rested
 
 local function Tracker()
     if not songCovers and ns.Link.SongCovers then songCovers = ns.Link.SongCovers.New() end
@@ -134,22 +132,11 @@ local function Tracker()
 end
 
 local function SongIdentity(rev, item)
-    return "library:" .. rev .. ":" .. item
+    return ns.Link.SongCovers.Identity("library", rev, item)
 end
 
--- `rows` with the pictures remembered for the list put on the rows that have
--- none, and whether any of them is a picture. The same table when nothing is
--- remembered.
 local function WithRemembered(identity, rows, total)
-    local tracker = Tracker()
-    if not tracker or #rows == 0 then return rows, false end
-    local out = tracker:Recall(identity, total, rows)
-    if not out then return rows, false end
-    local picture = false
-    for i = 1, #out do
-        if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
-    end
-    return out, picture
+    return ns.Link.SongCovers.Remembered(Tracker(), identity, rows, total)
 end
 
 local function PokeSession()
@@ -157,25 +144,10 @@ local function PokeSession()
     if session and session.Poke then session.Poke() end
 end
 
--- One timer at a time: it pokes the session when the view being watched has
--- rested. A view that changed meanwhile moved the time on, and the timer waits
--- for it instead of another one being made.
-local function FirePoke()
-    local wait = restDue - GetTime()
-    if wait > EPSILON then
-        C_Timer.After(wait, FirePoke)
-        return
-    end
-    pokeScheduled = false
-    PokeSession()
-end
-
 local function SchedulePoke(dueAt)
     if not dueAt then return end
-    restDue = dueAt
-    if pokeScheduled then return end
-    pokeScheduled = true
-    C_Timer.After(math.max(0, dueAt - GetTime()), FirePoke)
+    poker = poker or ns.Link.SongCovers.NewPoker(PokeSession)
+    poker(dueAt)
 end
 
 -- The one place the index status changes. Keeps State's `libraryFailed` in step
@@ -374,9 +346,9 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
                 req = { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
             end
             -- The songs' pictures go after the pages, so a page never waits for them.
-            local tracker = not req and #open.rows > 0 and not P.IsAlbumRow(open.kind) and Tracker()
+            local tracker = not req and Tracker()
             if tracker then
-                local offset = tracker:Wanted(open, SongIdentity(rev, open.item), open.total, rev, now, P)
+                local offset = ns.Link.SongCovers.Want(tracker, "library", open, rev, now, P)
                 if offset then
                     songReq = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
                 end
@@ -560,17 +532,7 @@ local function ApplySongCovers(list, state, askedRev)
     local open = state.openList
     local live = open ~= nil and not open.stale and not rebuild and open.item == list.item
         and list.offset < #open.rows
-    local identity = SongIdentity(list.rev, list.item)
-    local total = open ~= nil and open.item == list.item and open.total or nil
-    local patch = tracker:Fold(live and open or nil, list, identity, total)
-    if patch and live then
-        PatchOpen({ rows = patch.rows, songArt = patch.songArt })
-    elseif live then
-        local shown, picture = WithRemembered(identity, open.rows, open.total)
-        if shown ~= open.rows then
-            PatchOpen({ rows = shown, songArt = (picture or open.songArt) and true or nil })
-        end
-    end
+    ns.Link.SongCovers.Apply(tracker, "library", list, open, live, PatchOpen)
 end
 
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
@@ -586,10 +548,9 @@ function Library.Apply(list)
     end
     asked = nil
     if songKind then
-        if songCovers then songCovers:Answered() end
         -- Nothing but an ok answer carries pictures; the rest changes nothing
-        -- (stale, below, is the one that moves the library on).
-        if list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then return true end
+        -- but the pace of the asking (stale, below, moves the library on).
+        if not ns.Link.SongCovers.Received(songCovers, list, P) then return true end
     end
     -- A covers answer that carries no covers never blanks the index: the same
     -- rows are asked about again after COVER_ASK_SECONDS. Only stale (below)

@@ -2,7 +2,8 @@ local _, ns = ...
 
 -- SongCovers: works out which songs of an opened list are worth asking an album
 -- picture for, folds the answers into the rows, and remembers the pictures it
--- was given. Pure logic: no frames, no timers; time comes in as an argument.
+-- was given. The tracker is pure logic: no frames, no timers; time comes in as
+-- an argument. Only NewPoker (below) makes a timer.
 -- One tracker per scope (the library, the search). Tables are replaced, never
 -- mutated in place.
 
@@ -74,6 +75,17 @@ end
 -- caller dropped because it did not match.
 function Tracker:Answered()
     self.unanswered = 0
+end
+
+-- NoProgress(final): an answer came that put no picture on any row. The asking
+-- slows down (the spacing doubles, up to MAX_SPACING_SECONDS). When `final` the
+-- answer also says nothing more will come (the companion failed or has nothing),
+-- so it counts toward MAX_UNANSWERED and the asking stops after that many of
+-- them, until the view changes. A view change or an answer that changes a row
+-- starts both again.
+function Tracker:NoProgress(final)
+    self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
+    if final then self.stuck = self.stuck + 1 end
 end
 
 -- Moves a list to the most recently used end of the order.
@@ -220,8 +232,7 @@ function Tracker:Fold(open, list, identity, total)
     -- such answers are counted and the asking stops after MAX_UNANSWERED of them,
     -- until the view changes. "Still being fetched" answers are polled for ever
     -- at the slowest spacing, as a download can take a while.
-    self.spacing = math.min(MAX_SPACING_SECONDS, self.spacing * 2)
-    if (list.total or 0) == 0 then self.stuck = self.stuck + 1 end
+    self:NoProgress((list.total or 0) == 0)
     return nil
 end
 
@@ -252,4 +263,89 @@ function Tracker:Recall(identity, total, rows)
         end
     end
     return out
+end
+
+-- Shared by the two scopes (Link/Library.lua and Link/Search.lua), which differ
+-- only in the scope name that starts a list's identity and in what they do to
+-- their own open list.
+
+-- Identity(scope, rev, item): the name a list's pictures are remembered under.
+function SongCovers.Identity(scope, rev, item)
+    return scope .. ":" .. rev .. ":" .. item
+end
+
+-- Remembered(tracker, identity, rows, total) -> rows, picture: `rows` with the
+-- pictures remembered for the list put on the rows that have none, and whether
+-- any of them is a picture. The same table when nothing is remembered.
+function SongCovers.Remembered(tracker, identity, rows, total)
+    if not tracker or #rows == 0 then return rows, false end
+    local out = tracker:Recall(identity, total, rows)
+    if not out then return rows, false end
+    local picture = false
+    for i = 1, #out do
+        if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
+    end
+    return out, picture
+end
+
+-- Want(tracker, scope, open, rev, now, P) -> offset | nil, count: the next
+-- window of songs of the open list worth asking for, or nil.
+function SongCovers.Want(tracker, scope, open, rev, now, P)
+    if not tracker or #open.rows == 0 or P.IsAlbumRow(open.kind) then return nil end
+    return tracker:Wanted(open, SongCovers.Identity(scope, rev, open.item), open.total, rev, now, P)
+end
+
+-- Received(tracker, list, P) -> true when the answer carries pictures (ok) or
+-- names a newer revision (stale) and the caller goes on with it; false when it
+-- changes nothing and has been counted: an answer of this kind that was asked
+-- for is an answer, and one without pictures slows the asking down (final for
+-- failed and none, which say nothing more will come).
+function SongCovers.Received(tracker, list, P)
+    if tracker then tracker:Answered() end
+    if list.status == P.LIST_OK or list.status == P.LIST_STALE then return true end
+    if tracker then tracker:NoProgress(list.status == P.LIST_FAILED or list.status == P.LIST_NONE) end
+    return false
+end
+
+-- Apply(tracker, scope, list, open, live, patchOpen): folds an ok answer. The
+-- pictures are remembered under the list the answer names; the rows change only
+-- when `live` (that list is the one open now and the answer starts inside the
+-- rows loaded). When the pictures were only remembered (the tracker was not on
+-- this list at the moment), the open list is given what is remembered for it.
+-- patchOpen(changes) applies changes to the open list.
+function SongCovers.Apply(tracker, scope, list, open, live, patchOpen)
+    local identity = SongCovers.Identity(scope, list.rev, list.item)
+    local total = open ~= nil and open.item == list.item and open.total or nil
+    local patch = tracker:Fold(live and open or nil, list, identity, total)
+    if patch and live then
+        patchOpen({ rows = patch.rows, songArt = patch.songArt })
+    elseif live then
+        local shown, picture = SongCovers.Remembered(tracker, identity, open.rows, open.total)
+        if shown ~= open.rows then
+            patchOpen({ rows = shown, songArt = (picture or open.songArt) and true or nil })
+        end
+    end
+end
+
+-- NewPoker(poke) -> schedule(dueAt): one timer at a time that calls `poke` when
+-- the view being watched has rested. A view that changed meanwhile moved the
+-- time on, and the timer waits for it instead of another one being made.
+function SongCovers.NewPoker(poke)
+    local restDue, scheduled = nil, false
+    local function Fire()
+        local wait = restDue - GetTime()
+        if wait > EPSILON then
+            C_Timer.After(wait, Fire)
+            return
+        end
+        scheduled = false
+        poke()
+    end
+    return function(dueAt)
+        if not dueAt then return end
+        restDue = dueAt
+        if scheduled then return end
+        scheduled = true
+        C_Timer.After(math.max(0, dueAt - GetTime()), Fire)
+    end
 end

@@ -1653,12 +1653,54 @@ test("an answer with another status changes nothing and is not a failure", funct
     L.SetLastVisible(8)
     for _, status in ipairs({ P.LIST_LOADING, P.LIST_FAILED, P.LIST_NONE }) do
         local held = ns.State.Get().openList
-        local req = SongAsk(ns, L)
+        local req = SongAsk(ns, L, nil, 4.1)
         assertEqual(L.Apply(SongList(3, req.item, req.offset, 0, nil, status)), true, "status " .. status)
         assertEqual(ns.State.Get().openList, held, "unchanged")
         assertEqual(ns.State.Get().openList.status, "ok", "not failed")
     end
     assertEqual(ns.State.Get().libraryFailed, nil, "the index is not failed")
+end)
+
+-- Asks as soon as the tracker allows, answers with `status`; returns the seconds
+-- after the first ask at which each ask was made, over `seconds`.
+local function AskTimes(ns, L, status, seconds)
+    local times, start = {}, nil
+    for _ = 1, math.floor(seconds / 0.05) do
+        WowStub.SetTime(GetTime() + 0.05)
+        local req = NextOf(ns, L)
+        if req and req.kind == P.LIST_SONG_COVERS then
+            start = start or GetTime()
+            times[#times + 1] = GetTime() - start
+            L.MarkAsked(GetTime(), req)
+            assert(L.Apply(SongList(3, req.item, req.offset, 0, nil, status)))
+        end
+    end
+    return times
+end
+
+test("a companion that keeps answering loading is asked at a growing spacing, at most every 4 seconds", function()
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+    L.SetLastVisible(8)
+    local times = AskTimes(ns, L, P.LIST_LOADING, 38)
+    -- spacings 0.5, 1, 2, 4, 4, ...
+    local want = { 0, 0.5, 1.5, 3.5, 7.5, 11.5, 15.5, 19.5, 23.5, 27.5, 31.5, 35.5 }
+    assertEqual(#times, #want, "number of asks")
+    for i, w in ipairs(want) do
+        assertEqual(math.abs(times[i] - w) < 0.06, true, "ask " .. i .. " at " .. times[i])
+    end
+end)
+
+test("a companion that answers failed or none stops being asked until the view changes", function()
+    for _, status in ipairs({ P.LIST_FAILED, P.LIST_NONE }) do
+        local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
+        L.SetLastVisible(8)
+        local times = AskTimes(ns, L, status, 60)
+        assertEqual(#times, ns.Link.SongCovers.MAX_UNANSWERED, "asks for status " .. status)
+        assertEqual(NextOf(ns, L), nil, "stopped")
+        L.SetLastVisible(20)
+        WowStub.SetTime(GetTime() + 1)
+        assertEqual(NextOf(ns, L).kind, P.LIST_SONG_COVERS, "a new view asks again")
+    end
 end)
 
 test("a companion that never answers is asked MAX_UNANSWERED times, and the rest of the link goes on", function()

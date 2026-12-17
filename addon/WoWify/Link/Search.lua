@@ -98,11 +98,9 @@ end
 -- the pictures already known. The tracker is told the list's declared total
 -- (open.total), not the rows loaded, so a list loading page by page keeps its memo.
 local DEFAULT_VIEW_ROWS = 12 -- rows the window shows at once, until the window says
-local EPSILON = 1e-6
 local songCovers          -- the tracker, made on first use
 local viewRows = DEFAULT_VIEW_ROWS
-local restDue             -- when the view being watched has rested
-local pokeScheduled = false
+local poker               -- pokes the session when the view being watched has rested
 
 local function Tracker()
     if not songCovers and ns.Link.SongCovers then songCovers = ns.Link.SongCovers.New() end
@@ -110,43 +108,17 @@ local function Tracker()
 end
 
 local function SongIdentity(rev, item)
-    return "search:" .. rev .. ":" .. item
+    return ns.Link.SongCovers.Identity("search", rev, item)
 end
 
--- `rows` with the pictures remembered for the list put on the rows that have
--- none, and whether any of them is a picture. The same table when nothing is
--- remembered.
 local function WithRemembered(identity, rows, total)
-    local tracker = Tracker()
-    if not tracker or #rows == 0 then return rows, false end
-    local out = tracker:Recall(identity, total, rows)
-    if not out then return rows, false end
-    local picture = false
-    for i = 1, #out do
-        if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
-    end
-    return out, picture
-end
-
--- One timer at a time: it pokes the session when the view being watched has
--- rested. A view that changed meanwhile moved the time on, and the timer waits
--- for it instead of another one being made.
-local function FirePoke()
-    local wait = restDue - GetTime()
-    if wait > EPSILON then
-        C_Timer.After(wait, FirePoke)
-        return
-    end
-    pokeScheduled = false
-    Poke()
+    return ns.Link.SongCovers.Remembered(Tracker(), identity, rows, total)
 end
 
 local function SchedulePoke(dueAt)
     if not dueAt then return end
-    restDue = dueAt
-    if pokeScheduled then return end
-    pokeScheduled = true
-    C_Timer.After(math.max(0, dueAt - GetTime()), FirePoke)
+    poker = poker or ns.Link.SongCovers.NewPoker(Poke)
+    poker(dueAt)
 end
 
 -- Ends the wanted song id: forgets it and tells the one waiting, once.
@@ -569,9 +541,9 @@ function Search.NextRequest(now, state, windowVisible, busy)
             if cover then return cover end
         end
         -- The songs' pictures go last, so neither a page nor a cover waits for them.
-        local tracker = #open.rows > 0 and not P.IsAlbumRow(open.kind) and Tracker()
+        local tracker = Tracker()
         if tracker then
-            local offset = tracker:Wanted(open, SongIdentity(rev, open.item), open.total, rev, now, P)
+            local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
             if offset then
                 return { kind = P.LIST_SEARCH_SONG_COVERS, rev = rev, item = open.item, offset = offset }
             end
@@ -668,17 +640,7 @@ local function ApplySongCovers(list, s, askedRev)
     if not tracker or list.rev ~= askedRev then return end
     local open = s.open
     local live = open ~= nil and open.item == list.item and list.offset < #open.rows
-    local identity = SongIdentity(list.rev, list.item)
-    local total = open ~= nil and open.item == list.item and open.total or nil
-    local patch = tracker:Fold(live and open or nil, list, identity, total)
-    if patch and live then
-        PatchOpen({ rows = patch.rows, songArt = patch.songArt })
-    elseif live then
-        local shown, picture = WithRemembered(identity, open.rows, open.total)
-        if shown ~= open.rows then
-            PatchOpen({ rows = shown, songArt = (picture or open.songArt) and true or nil })
-        end
-    end
+    ns.Link.SongCovers.Apply(tracker, "search", list, open, live, PatchOpen)
 end
 
 -- Folds a decoded, display-safe MSG_LIST of a search kind into State. Returns
@@ -694,10 +656,9 @@ function Search.Apply(list)
     end
     asked = nil
     if songKind then
-        if songCovers then songCovers:Answered() end
         -- Nothing but an ok answer carries pictures; the rest changes nothing
-        -- (stale, below, names the revision to ask with next).
-        if list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then return true end
+        -- but the pace of the asking (stale, below, names the revision to ask with next).
+        if not ns.Link.SongCovers.Received(songCovers, list, P) then return true end
     end
     if list.kind == P.LIST_SEARCH_TRACK_ID then return ApplyTrackID(list) end
     local isCovers = list.kind == P.LIST_SEARCH_COVERS

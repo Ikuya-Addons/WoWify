@@ -994,13 +994,43 @@ test("a search answer with another status changes nothing and a stale one takes 
     S.SetLastVisible(8)
     local held = ns.State.Get().search
     for _, status in ipairs({ P.LIST_LOADING, P.LIST_FAILED, P.LIST_NONE }) do
-        local req = SongAsk(ns, S)
+        local req = SongAsk(ns, S, nil, 4.1)
         assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, nil, status)), true, "status " .. status)
         assertEqual(ns.State.Get().search, held, "unchanged")
     end
-    local req = SongAsk(ns, S)
+    local req = SongAsk(ns, S, nil, 4.1)
     assertEqual(S.Apply(SongList(5, req.item, req.offset, 0, nil, P.LIST_STALE)), true)
     assertEqual(ns.State.Get().searchRev, 5, "the revision to ask with next")
+end)
+
+test("a search companion answering loading is asked at a growing spacing; failed or none stops the asks", function()
+    local function Times(status, seconds)
+        local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+        S.SetLastVisible(8)
+        local times, start = {}, nil
+        for _ = 1, math.floor(seconds / 0.05) do
+            WowStub.SetTime(GetTime() + 0.05)
+            local req = Next(ns, S)
+            if req and req.kind == P.LIST_SEARCH_SONG_COVERS then
+                start = start or GetTime()
+                times[#times + 1] = GetTime() - start
+                S.MarkAsked(GetTime(), req)
+                assert(S.Apply(SongList(2, req.item, req.offset, 0, nil, status)))
+            end
+        end
+        return times, ns, S
+    end
+    local times = Times(P.LIST_LOADING, 20)
+    local want = { 0, 0.5, 1.5, 3.5, 7.5, 11.5, 15.5, 19.5 }
+    assertEqual(#times, #want, "loading: number of asks")
+    for i, w in ipairs(want) do
+        assertEqual(math.abs(times[i] - w) < 0.06, true, "ask " .. i .. " at " .. times[i])
+    end
+    for _, status in ipairs({ P.LIST_FAILED, P.LIST_NONE }) do
+        local t, ns, S = Times(status, 60)
+        assertEqual(#t, ns.Link.SongCovers.MAX_UNANSWERED, "asks for status " .. status)
+        assertEqual(Next(ns, S), nil, "stopped")
+    end
 end)
 
 test("a silent companion stops being asked; one that says 'still being fetched' keeps being asked", function()

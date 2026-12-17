@@ -585,6 +585,49 @@ test("a companion that keeps saying still being fetched is asked at the backed-o
     AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9, 15.9, 19.9, 23.9, 27.9 }, "still being fetched")
 end)
 
+local function RunNoProgress(t, open, seconds, final)
+    local times = {}
+    for k = 0, math.floor(seconds / 0.05) do
+        local now = 0.4 + k * 0.05
+        if t:Wanted(open, "i", nil, 1, now, P) then
+            times[#times + 1] = now
+            t:MarkAsked(now)
+            t:Answered()
+            t:NoProgress(final)
+        end
+    end
+    return times
+end
+
+test("answers that say still loading back off to one ask per 4 seconds and never stop", function()
+    local t = Fresh()
+    t:SetView(5, 5, 0)
+    local times = RunNoProgress(t, Open(50), 30, false)
+    AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9, 15.9, 19.9, 23.9, 27.9 }, "loading")
+end)
+
+test("final answers with no progress back off and stop after MAX_UNANSWERED asks", function()
+    local t = Fresh()
+    t:SetView(5, 5, 0)
+    local times = RunNoProgress(t, Open(50), 30, true)
+    AssertTimes(times, { 0.4, 0.9, 1.9, 3.9, 7.9, 11.9 }, "final")
+    t:SetView(6, 5, 100)
+    assertEqual(t:Wanted(Open(50), "i", nil, 1, 100.5, P) ~= nil, true, "a view change asks again")
+end)
+
+test("an answer that changes a row resets the back-off after no-progress answers", function()
+    local t = Fresh()
+    local open = Open(50)
+    t:SetView(5, 5, 0)
+    t:Wanted(open, "i", nil, 1, 0.4, P)
+    t:MarkAsked(0.4)
+    t:NoProgress(true)
+    t:NoProgress(true)
+    assertEqual(t:Wanted(open, "i", nil, 1, 1.0, P), nil, "backed off")
+    t:Fold(open, Answer(0, 3, { { file = 2, cell = 0 } }), "i")
+    assertEqual(t:Wanted(open, "i", nil, 1, 1.3, P) ~= nil, true, "spacing and stop count are reset")
+end)
+
 test("rows answered no picture are marked and not asked again", function()
     local t = Fresh()
     local open = Open(50)
