@@ -317,7 +317,8 @@ The companion keeps a small settings file and a log on your own PC, under `%APPD
 When it shows pictures from Spotify, in any of the three modes, it also keeps a folder there
 (`covers`, never more than 24 MB) of playlist, album and song pictures so they show sooner next
 time. The pictures used least recently are deleted when the folder is full, and a picture not
-used for 30 days is deleted too. You can delete the folder at any time.
+used for 30 days is deleted too. **Keep pictures on this PC** in the companion's settings turns
+this off and deletes the folder.
 
 ## Third-party notices
 
