@@ -1919,7 +1919,8 @@ local function EnsureBuilt()
         -- pass now puts the loading state up with the window, not half a
         -- second after what the player last knew.
         local session = ns.Link and ns.Link.Session
-        if session and session.Tick then session.Tick() end
+        -- Guarded: a fault in the pass must not leave the window undrawn.
+        if session and session.Tick then pcall(session.Tick) end
         FullRefresh()
     end)
     panel:HookScript("OnHide", function()
