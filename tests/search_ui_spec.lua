@@ -89,6 +89,16 @@ test("an opened list is its songs, numbered from 0", function()
     assertEqual(out[2].title, "T2")
 end)
 
+test("the header is the tall one for an opened list, the one line for an artist's page, and none otherwise", function()
+    local S = Fresh()
+    assertEqual(S.HeaderKind({ mode = "detail", canGoBack = true }), "detail", "an opened list")
+    assertEqual(S.HeaderKind({ mode = "results", canGoBack = true }), "line", "an artist's page")
+    assertEqual(S.HeaderKind({ mode = "results", canGoBack = false }), nil, "plain results")
+    assertEqual(S.HeaderKind({ mode = "idle", canGoBack = false }), nil, "idle")
+    assertEqual(S.HeaderKind({ mode = "none", canGoBack = false }), nil, "no search")
+    assertEqual(S.HeaderKind(nil), nil, "no view")
+end)
+
 test("a status row follows rows still loading or that failed, and nothing is drawn without rows", function()
     local S = Fresh()
     local rows = { Row(P.ROW_SONG, "S1") }

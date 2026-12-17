@@ -226,6 +226,19 @@ function List.BindButtonToList(button, listFrame)
     return isFirstBind
 end
 
+-- ns.Panes.List.HeaderHeight(header) -> the strip's height now: what
+-- `header.heightFor()` answers when it gives a number of 0 or more, otherwise
+-- `header.height`.
+function List.HeaderHeight(header)
+    if type(header.heightFor) == "function" then
+        local height = header.heightFor()
+        if type(height) == "number" and height >= 0 then
+            return height
+        end
+    end
+    return header.height
+end
+
 -- The pressed look of a row: the hover colour with twice its alpha (capped at
 -- 1), so it follows whatever the theme's row hover is.
 function List.PressedColor(color)
@@ -347,8 +360,10 @@ end
 --                on screen (and the data array), after a scroll and after each
 --                refresh. Without a way to read the visible range it is the
 --                last row of the list, so a caller that pages still proceeds.
---   header = { height, build(strip), update(strip), isShown() }, optional. A
---                strip above the list, built once and shown while isShown().
+--   header = { height, heightFor(), build(strip), update(strip), isShown() }, optional. A
+--                strip above the list, built once and shown while isShown(). `heightFor`,
+--                when given, answers the strip's height on each refresh while it is shown
+--                (see List.HeaderHeight); the list is laid out again when that changes.
 function List.Create(parent, opts)
     opts = opts or {}
     local rowHeight = opts.rowHeight or ROW_HEIGHT_DEFAULT
@@ -398,6 +413,7 @@ function List.Create(parent, opts)
         header.build(frame.Header)
     end
     local headerShown = false
+    local headerLaidOut = 0 -- the height the list was last laid out under
 
     local view = CreateScrollBoxListLinearView()
     List.ConfigureExtent(view, rowHeight, opts.rowHeightFor)
@@ -584,10 +600,17 @@ function List.Create(parent, opts)
         end
         if header then
             local want = header.isShown() and true or false
-            if want ~= headerShown then
-                headerShown = want
-                frame.Header:SetShown(want)
-                Layout(want and header.height or 0)
+            local height = want and List.HeaderHeight(header) or 0
+            if want ~= headerShown or height ~= headerLaidOut then
+                if want ~= headerShown then
+                    headerShown = want
+                    frame.Header:SetShown(want)
+                end
+                headerLaidOut = height
+                if want then
+                    frame.Header:SetHeight(height)
+                end
+                Layout(height)
             end
             if want then
                 header.update(frame.Header)

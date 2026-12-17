@@ -28,10 +28,23 @@ test("DetailMeta says what an opened list is, whose it is and how many songs it 
     assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "", total = 1 }), "Playlist - 1 song")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_COMPILATION, sub = "Deep Anvil", total = 0 }),
         "Compilation - Deep Anvil")
-    assertEqual(Browser.DetailMeta({ kind = P.ROW_SINGLE, sub = "Deep Anvil", total = 2 }), "Deep Anvil - 2 songs")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_PLAYLIST, sub = "Someone", total = 0 }), "Playlist - Someone")
     assertEqual(Browser.DetailMeta({ kind = P.ROW_LIKED, sub = "x", total = 300 }), "300 songs", "Liked Songs")
     assertEqual(Browser.DetailMeta(nil), "")
+end)
+
+test("DetailMeta labels every release of an artist's page as an album, except a compilation", function()
+    local Browser, ns = FreshBrowser()
+    local P = ns.Link.Protocol
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_SINGLE, sub = "Band", total = 3 }), "Album - Band - 3 songs")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_APPEARS_ON, sub = "Band", total = 3 }), "Album - Band - 3 songs")
+    assertEqual(Browser.DetailMeta({ kind = P.ROW_COMPILATION, sub = "Band", total = 3 }),
+        "Compilation - Band - 3 songs")
+end)
+
+test("the opened list's header height is shared by the windows that draw it", function()
+    local Browser = FreshBrowser()
+    assertEqual(Browser.Metrics().detailHeaderHeight, 76)
 end)
 
 -- ============================================================================

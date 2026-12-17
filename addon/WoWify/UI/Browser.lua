@@ -184,10 +184,10 @@ function Browser.DetailMeta(open)
     end
     local P = ns.Link.Protocol
     local parts = {}
-    if open.kind == P.ROW_ALBUM then
-        parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM
-    elseif open.kind == P.ROW_COMPILATION then
+    if open.kind == P.ROW_COMPILATION then
         parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_COMPILATION
+    elseif P.IsAlbumRow(open.kind) then
+        parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_ALBUM
     elseif open.kind == P.ROW_PLAYLIST then
         parts[#parts + 1] = ns.L.WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST
     end
@@ -743,11 +743,15 @@ local function GetViewKey()
     return open and (open.viewKey or open.item) or "index"
 end
 
-local function BuildHeaderStrip(strip)
+-- Browser.BuildDetailHeader(strip, handlers) builds the children of an opened
+-- list's header: Back at the top right, the cover, the name, a line about the
+-- list and Play. `handlers` = { onBack, onPlay, backTip, playTip }. Shared by
+-- the Playlists window and the Search window.
+function Browser.BuildDetailHeader(strip, handlers)
     strip.Back = ns.Widgets.CreateIconButton(strip, {
         icon = { glyph = ns.L.WOWIFY_UI_BACK_GLYPH },
-        tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_BACK_TIP,
-        onClick = function() ns.Link.Library.Back() end,
+        tooltip = handlers.backTip,
+        onClick = handlers.onBack,
     })
     strip.Back:SetSize(DETAIL_BACK_SIZE, DETAIL_BACK_SIZE)
     strip.Back:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -SCROLLBAR_GUTTER, 0)
@@ -760,13 +764,8 @@ local function BuildHeaderStrip(strip)
     strip.Play = ns.Widgets.CreateIconButton(strip, {
         size = DETAIL_PLAY_SIZE,
         icon = { texture = PLAY_ICON },
-        tooltip = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP,
-        onClick = function()
-            local open = ns.State.Get().openList
-            if open and MayPlayHere() then
-                ns.Link.Controls.PlayList(open.item, nil)
-            end
-        end,
+        tooltip = handlers.playTip,
+        onClick = handlers.onPlay,
     })
     -- Beside the cover, from its top: the name, the line about the list, and
     -- level with the cover's bottom the Play button.
@@ -782,14 +781,11 @@ local function BuildHeaderStrip(strip)
     strip.Play:SetPoint("BOTTOMLEFT", strip, "TOPLEFT", textLeft, -DETAIL_COVER_SIZE)
 end
 
--- The opened list's cover: its cell of the library's cover sheet, the heart
--- for Liked Songs, or nothing when it has none.
-local function UpdateDetailCover(strip, open)
-    local state = ns.State.Get()
-    local P = ns.Link.Protocol
+-- The opened list's cover: cell `cellItem` of the cover sheet `artFile`, the
+-- heart for Liked Songs, or nothing when it has none.
+local function UpdateDetailCover(strip, model)
     local cover = strip.Cover
-    local row = open and state.library and state.library.rows and state.library.rows[open.item + 1]
-    if open and open.kind == P.ROW_LIKED then
+    if model.liked then
         local side = math.floor(DETAIL_COVER_SIZE * 0.6)
         local inset = (DETAIL_COVER_SIZE - side) / 2
         local tint = ns.Themes.Current().buttonIcon
@@ -801,7 +797,7 @@ local function UpdateDetailCover(strip, open)
         cover:Show()
         return
     end
-    local path = row and ns.Player.ArtFilePath(row.art)
+    local path = model.artFile and ns.Player.ArtFilePath(model.artFile)
     if not path then
         cover:SetTexture(nil)
         cover:Hide()
@@ -810,7 +806,7 @@ local function UpdateDetailCover(strip, open)
     cover:SetSize(DETAIL_COVER_SIZE, DETAIL_COVER_SIZE)
     cover:SetPoint("TOPLEFT", strip, "TOPLEFT", ROW_PADDING, 0)
     cover:SetTexture(path)
-    cover:SetTexCoord(Browser.CoverCell(open.item, P.COVER_SHEET_SIDE))
+    cover:SetTexCoord(Browser.CoverCell(model.cellItem or 0, ns.Link.Protocol.COVER_SHEET_SIDE))
     cover:SetVertexColor(1, 1, 1, 1)
     cover:Show()
 end
@@ -832,10 +828,14 @@ function Browser.FitButton(button, text)
     button:SetWidth(Browser.PlayButtonWidth(ns.Widgets.NaturalTextWidth(glyph)))
 end
 
-local function UpdateHeaderStrip(strip)
-    strip.Play:SetShown(Browser.ShowPlayButton(pick ~= nil))
-    local open = ns.State.Get().openList
-    UpdateDetailCover(strip, open)
+-- Browser.UpdateDetailHeader(strip, model) draws an opened list's header.
+-- model = { open, artFile, cellItem, playShown, liked }: `open` is the opened
+-- list ({ name, kind, sub, total }), `artFile` and `cellItem` name its cover,
+-- `liked` shows the heart instead.
+function Browser.UpdateDetailHeader(strip, model)
+    strip.Play:SetShown(model.playShown == true)
+    local open = model.open
+    UpdateDetailCover(strip, model)
     local meta = Browser.DetailMeta(open)
     if strip.shownMeta ~= meta then
         strip.shownMeta = meta
@@ -856,6 +856,35 @@ local function UpdateHeaderStrip(strip)
         strip.shownName = name
         strip.Name:SetText(name)
     end
+end
+
+-- The Playlists window's header strip: the opened list's header with this
+-- window's own Back and Play.
+local function BuildHeaderStrip(strip)
+    Browser.BuildDetailHeader(strip, {
+        onBack = function() ns.Link.Library.Back() end,
+        onPlay = function()
+            local open = ns.State.Get().openList
+            if open and MayPlayHere() then
+                ns.Link.Controls.PlayList(open.item, nil)
+            end
+        end,
+        backTip = ns.L.WOWIFY_PANE_PLAYLISTS_BACK_TIP,
+        playTip = ns.L.WOWIFY_PANE_PLAYLISTS_PLAY_TIP,
+    })
+end
+
+local function UpdateHeaderStrip(strip)
+    local state = ns.State.Get()
+    local open = state.openList
+    local row = open and state.library and state.library.rows and state.library.rows[open.item + 1]
+    Browser.UpdateDetailHeader(strip, {
+        open = open,
+        artFile = row and row.art or nil,
+        cellItem = open and open.item or nil,
+        playShown = Browser.ShowPlayButton(pick ~= nil),
+        liked = open ~= nil and open.kind == ns.Link.Protocol.ROW_LIKED,
+    })
 end
 
 -- ============================================================================
@@ -1096,7 +1125,8 @@ end
 -- Sizes other windows built like this one share, in UI units.
 function Browser.Metrics()
     return { windowWidth = WINDOW_WIDTH, windowHeight = WINDOW_HEIGHT, rowHeight = ROW_HEIGHT,
-        headerStripHeight = HEADER_STRIP_HEIGHT, stripGap = HEADER_STRIP_GAP,
+        headerStripHeight = HEADER_STRIP_HEIGHT, detailHeaderHeight = DETAIL_HEADER_HEIGHT,
+        stripGap = HEADER_STRIP_GAP,
         scrollbarGutter = SCROLLBAR_GUTTER, noticeHeight = PICK_BANNER_HEIGHT,
         noticeSeconds = PICK_STATUS_SECONDS }
 end

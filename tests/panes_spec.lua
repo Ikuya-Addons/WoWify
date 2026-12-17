@@ -295,6 +295,24 @@ test("ConfigureExtent sets the fixed height when the view refuses the calculator
 end)
 
 -- ============================================================================
+-- ns.Panes.List.HeaderHeight: the strip's height, fixed or asked for
+-- ============================================================================
+
+test("HeaderHeight is the strip's height, or what heightFor answers", function()
+    local List = FreshList()
+    assertEqual(List.HeaderHeight({ height = 76 }), 76, "fixed")
+    assertEqual(List.HeaderHeight({ height = 76, heightFor = function() return 28 end }), 28, "asked for")
+    assertEqual(List.HeaderHeight({ height = 76, heightFor = function() return 0 end }), 0, "zero is a height")
+end)
+
+test("HeaderHeight falls back to the strip's height for an unusable answer", function()
+    local List = FreshList()
+    assertEqual(List.HeaderHeight({ height = 76, heightFor = function() return "x" end }), 76, "not a number")
+    assertEqual(List.HeaderHeight({ height = 76, heightFor = function() return -4 end }), 76, "below zero")
+    assertEqual(List.HeaderHeight({ height = 76, heightFor = function() return nil end }), 76, "nothing")
+end)
+
+-- ============================================================================
 -- ns.Panes.List.Create: what Refresh does with the scroll position
 -- ============================================================================
 

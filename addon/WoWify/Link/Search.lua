@@ -27,7 +27,9 @@ local _, ns = ...
 -- set has been on screen a moment: COVER_SETTLE_SECONDS for a search sent while
 -- typing (typing must not burn art files, of which there are 120 for the whole
 -- UI load, shared with the library), COVER_SETTLE_FAST_SECONDS for one the user
--- asked for outright; and never while a list is open. Nothing is asked while the window is hidden.
+-- asked for outright. While a list is open only its own row's cover is asked for,
+-- when it has none, under the same pace and limit. Nothing is asked while the
+-- window is hidden.
 --
 -- A NEW SET. Submit, OpenArtist and Back send a command and drop what is held
 -- (rows are shown as loading, not dimmed). The old revision is still what State
@@ -380,14 +382,18 @@ local function WantsMore(loaded, total)
 end
 
 -- The covers request that is due now, or nil: from the first result row
--- without an answer.
-local function CoverRequest(now, rev, s)
-    if s.open or coverAsks >= COVER_MAX_ASKS then return nil end
+-- without an answer, or for the one row `only` (1-based) when it has none.
+local function CoverRequest(now, rev, s, only)
+    if coverAsks >= COVER_MAX_ASKS then return nil end
     if not shownAt then shownAt = now end
     if now - shownAt < coverSettle then return nil end
     local missing
-    for i = 1, #s.rows do
-        if s.rows[i].art == nil then missing = i break end
+    if only then
+        if s.rows[only] and s.rows[only].art == nil then missing = only end
+    else
+        for i = 1, #s.rows do
+            if s.rows[i].art == nil then missing = i break end
+        end
     end
     if not missing then return nil end
     local wait = missing <= COVER_FAST_ROWS and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS
@@ -468,6 +474,11 @@ function Search.NextRequest(now, state, windowVisible, busy)
         -- An answered empty list (status "ok", no rows) is not asked again.
         if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
             return { kind = P.LIST_SEARCH_TRACKS, rev = rev, item = open.item, offset = loaded }
+        end
+        -- The opened list's own row may still have no cover: the header shows it.
+        local row = s.rows[open.item + 1]
+        if row and row.art == nil then
+            return CoverRequest(now, rev, s, open.item + 1)
         end
         return nil
     end

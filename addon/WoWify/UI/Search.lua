@@ -55,6 +55,16 @@ function Search.HeadingText(kind, depth)
     return ns.L.WOWIFY_SEARCH_PLAYLISTS
 end
 
+-- Search.HeaderKind(view) -> "detail" | "line" | nil: the strip over the list.
+-- An opened list gets the tall header (cover, name, a line about it, Play), an
+-- artist's page the one line (Back and the artist's name), anything else none.
+function Search.HeaderKind(view)
+    if type(view) ~= "table" then return nil end
+    if view.mode == "detail" then return "detail" end
+    if view.mode == "results" and view.canGoBack then return "line" end
+    return nil
+end
+
 -- Search.BuildRows(view) -> display rows for ns.Panes.List, from a
 -- Link.Search.View. Results carry a heading before each run of one kind:
 --   { type = "header", text }
@@ -484,49 +494,85 @@ end
 
 -- ---- The header strip of an opened list or an artist's page ------------------------
 
-local function BuildHeaderStrip(strip)
-    strip.Back = ns.Widgets.CreateIconButton(strip, {
+-- The strip holds two layouts, one shown at a time (Search.HeaderKind): an
+-- opened list's tall header, built by the Playlists window's own builder, and an
+-- artist's page's one line: Back and the artist's name.
+local function BuildLine(line)
+    line.Back = ns.Widgets.CreateIconButton(line, {
         icon = { glyph = ns.L.WOWIFY_UI_BACK_GLYPH },
         tooltip = ns.L.WOWIFY_SEARCH_BACK_TIP,
         onClick = function() Link().Back() end,
     })
-    strip.Back:SetPoint("LEFT", strip, "LEFT", 0, 0)
-    strip.Play = ns.Widgets.CreateIconButton(strip, {
-        icon = { texture = "Interface/AddOns/WoWify/media/play" },
-        tooltip = ns.L.WOWIFY_SEARCH_PLAY_TIP,
-        onClick = function()
+    line.Back:SetPoint("LEFT", line, "LEFT", 0, 0)
+    local m = Metrics()
+    line.Name = ns.Widgets.CreateLabel(line, "body")
+    line.Name:SetPoint("LEFT", line.Back, "RIGHT", m.stripGap, 0)
+    line.Name:SetPoint("RIGHT", line, "RIGHT", -m.scrollbarGutter, 0)
+    line.Name:SetHeight(m.headerStripHeight)
+end
+
+local function BuildHeaderStrip(strip)
+    strip.Detail = CreateFrame("Frame", nil, strip)
+    strip.Detail:SetAllPoints(strip)
+    ns.Browser.BuildDetailHeader(strip.Detail, {
+        onBack = function() Link().Back() end,
+        onPlay = function()
             local open = ns.State.Get().search and ns.State.Get().search.open
             if open then PlayRow(open.item, nil, ns.Link.Protocol.SEARCH_ACT_PLAY, false) end
         end,
+        backTip = ns.L.WOWIFY_SEARCH_BACK_TIP,
+        playTip = ns.L.WOWIFY_SEARCH_PLAY_TIP,
     })
-    local m = Metrics()
-    strip.Play:SetPoint("RIGHT", strip, "RIGHT", -m.scrollbarGutter, 0)
-    strip.Name = ns.Widgets.CreateLabel(strip, "body")
-    strip.Name:SetPoint("LEFT", strip.Back, "RIGHT", m.stripGap, 0)
-    strip.Name:SetPoint("RIGHT", strip.Play, "LEFT", -m.stripGap, 0)
-    strip.Name:SetHeight(m.headerStripHeight)
+    strip.Line = CreateFrame("Frame", nil, strip)
+    strip.Line:SetAllPoints(strip)
+    BuildLine(strip.Line)
+end
+
+local function UpdateLine(line, view)
+    local name = view.name or ""
+    local width = line.Name:GetWidth()
+    if type(width) == "number" and width > 0 then
+        local key = name .. ":" .. width
+        if line.shownName ~= key then
+            line.shownName = key
+            line.Name:SetTextTruncated(name)
+        end
+    elseif line.shownName ~= name then
+        line.shownName = name
+        line.Name:SetText(name)
+    end
 end
 
 local function UpdateHeaderStrip(strip)
     local view = CurrentView()
-    -- Only an opened list has songs to start from the top.
-    strip.Play:SetShown(view.mode == "detail")
-    local name = view.name or ""
-    local width = strip.Name:GetWidth()
-    if type(width) == "number" and width > 0 then
-        local key = name .. ":" .. width
-        if strip.shownName ~= key then
-            strip.shownName = key
-            strip.Name:SetTextTruncated(name)
-        end
-    elseif strip.shownName ~= name then
-        strip.shownName = name
-        strip.Name:SetText(name)
+    local kind = Search.HeaderKind(view)
+    strip.Detail:SetShown(kind == "detail")
+    strip.Line:SetShown(kind == "line")
+    if kind == "detail" then
+        local state = ns.State.Get()
+        local open = state.search and state.search.open
+        local row = open and state.search.rows[open.item + 1]
+        ns.Browser.UpdateDetailHeader(strip.Detail, {
+            open = open,
+            artFile = row and row.art or nil, -- a cover that has not arrived shows none
+            cellItem = open and open.item or nil,
+            playShown = true, -- an opened list has songs to start from the top
+            liked = false,
+        })
+    elseif kind == "line" then
+        UpdateLine(strip.Line, view)
     end
 end
 
 local function HeaderShown()
-    return CurrentView().canGoBack == true
+    return Search.HeaderKind(CurrentView()) ~= nil
+end
+
+-- The strip's height: the tall header's for an opened list, one line's for an
+-- artist's page.
+local function HeaderHeightNow()
+    local m = Metrics()
+    return Search.HeaderKind(CurrentView()) == "detail" and m.detailHeaderHeight or m.headerStripHeight
 end
 
 -- ---- The text box -------------------------------------------------------------------
@@ -731,8 +777,8 @@ local function EnsureBuilt()
         onLastVisible = OnLastVisible,
         getEmptyText = function() return Search.EmptyText(CurrentView()) end,
         emptyText = ns.L.WOWIFY_SEARCH_IDLE,
-        header = { height = m.headerStripHeight, build = BuildHeaderStrip, update = UpdateHeaderStrip,
-            isShown = HeaderShown },
+        header = { height = m.detailHeaderHeight, heightFor = HeaderHeightNow, build = BuildHeaderStrip,
+            update = UpdateHeaderStrip, isShown = HeaderShown },
     })
     local theme = ns.Themes.Current()
     list:ClearAllPoints()
