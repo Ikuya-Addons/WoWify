@@ -116,6 +116,97 @@ local hiddenCoverAsks = 0 -- covers requests made with the tab hidden, for this 
 
 local function Protocol() return ns.Link.Protocol end
 
+-- SONG PICTURES. The songs of an opened playlist or Liked Songs get the album
+-- picture the companion holds for them. Which songs, when, and what is
+-- remembered is the tracker's (Link/SongCovers.lua); this file asks, folds the
+-- answer into the open list's rows and hands pages the pictures already known.
+-- A tracker reads the size of a list as the length of the rows it is given, so
+-- it is given the loaded rows padded with a shared placeholder up to the
+-- list's total: a list loading page by page then keeps one size.
+local songCovers          -- the tracker, made on first use
+local padded              -- { src, total, rows }: the last padded copy and what it was made from
+local restDue             -- when the view being watched has rested
+local pokeScheduled = false
+local PLACEHOLDER = { art = 0, cell = 0 }
+local EPSILON = 1e-6
+
+local function Tracker()
+    if not songCovers and ns.Link.SongCovers then songCovers = ns.Link.SongCovers.New() end
+    return songCovers
+end
+
+local function SongIdentity(rev, item)
+    return "library:" .. rev .. ":" .. item
+end
+
+-- `rows` followed by placeholders up to `total` rows. Made again only when the
+-- rows table or the total changed.
+local function Padded(rows, total)
+    total = math.max(total or 0, #rows)
+    if padded and padded.src == rows and padded.total == total then return padded.rows end
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = #rows + 1, total do out[i] = PLACEHOLDER end
+    padded = { src = rows, total = total, rows = out }
+    return out
+end
+
+-- The first `count` rows of a padded table the tracker returned, as the rows to
+-- put in the list; the padded table is kept for the next time.
+local function Trimmed(full, count)
+    local rows = {}
+    for i = 1, count do rows[i] = full[i] end
+    padded = { src = rows, total = #full, rows = full }
+    return rows
+end
+
+-- The open list as the tracker reads it.
+local function Shim(open)
+    return { rows = Padded(open.rows, open.total), kind = open.kind, status = open.status,
+        songArt = open.songArt }
+end
+
+-- `rows` with the pictures remembered for the list put on the rows that have
+-- none, and whether any of them is a picture. The same table when nothing is
+-- remembered.
+local function WithRemembered(identity, rows, total)
+    local tracker = Tracker()
+    if not tracker or #rows == 0 then return rows, false end
+    local full = tracker:Recall(identity, Padded(rows, total))
+    if not full then return rows, false end
+    local out, picture = Trimmed(full, #rows), false
+    for i = 1, #out do
+        if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
+    end
+    return out, picture
+end
+
+local function PokeSession()
+    local session = ns.Link.Session
+    if session and session.Poke then session.Poke() end
+end
+
+-- One timer at a time: it pokes the session when the view being watched has
+-- rested. A view that changed meanwhile moved the time on, and the timer waits
+-- for it instead of another one being made.
+local function FirePoke()
+    local wait = restDue - GetTime()
+    if wait > EPSILON then
+        C_Timer.After(wait, FirePoke)
+        return
+    end
+    pokeScheduled = false
+    PokeSession()
+end
+
+local function SchedulePoke(dueAt)
+    if not dueAt then return end
+    restDue = dueAt
+    if pokeScheduled then return end
+    pokeScheduled = true
+    C_Timer.After(math.max(0, dueAt - GetTime()), FirePoke)
+end
+
 -- The one place the index status changes. Keeps State's `libraryFailed` in step
 -- and tells State only when that value changes. `patch` (optional) holds State
 -- changes the caller makes at the same moment: they go out in the same Set, so a
@@ -147,6 +238,8 @@ local function Drop()
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, rebuild, fresh = nil, nil, nil
+    padded = nil
+    if songCovers then songCovers:Reset() end
     local state = ns.State.Get()
     local patch
     if state.library ~= nil or state.openList ~= nil then
@@ -169,6 +262,8 @@ local function Rebase()
     coverAskedAt, lastWasCover, hiddenCoverAsks = nil, false, 0
     hoverItem, hoverAt, warm, warmOrder, warmRetryAt = nil, nil, {}, {}, nil
     noneSince, fresh = nil, nil
+    padded = nil
+    if songCovers then songCovers:Reset() end
     rebuild = { kind = open.kind, name = open.name, sub = open.sub, item = open.item, total = open.total }
     SetIndexStatus(nil, ns.State.Get().library ~= nil and { library = ns.State.CLEAR } or nil)
 end
@@ -306,6 +401,14 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
             if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
                 req = { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
             end
+            -- The songs' pictures go after the pages, so a page never waits for them.
+            local tracker = not req and #open.rows > 0 and not P.IsAlbumRow(open.kind) and Tracker()
+            if tracker then
+                local offset = tracker:Wanted(Shim(open), SongIdentity(rev, open.item), rev, now, P)
+                if offset then
+                    req = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+                end
+            end
         end
         if req or not split then return req end
     end
@@ -365,6 +468,8 @@ function Library.MarkAsked(now, request)
     if lastWasCover then
         coverAskedAt = now
         if request.hidden then hiddenCoverAsks = hiddenCoverAsks + 1 end
+    elseif request.kind == Protocol().LIST_SONG_COVERS and songCovers then
+        songCovers:MarkAsked(now)
     end
 end
 
@@ -463,15 +568,40 @@ local function FindOpenList(rows, total)
     end
 end
 
+-- Folds a song pictures answer (status ok) into the open list. The pictures are
+-- remembered under the list the answer names; the rows change only when that
+-- list is the one open now, at the revision now current, and the answer starts
+-- inside the rows loaded.
+local function ApplySongCovers(list, state)
+    local tracker = Tracker()
+    if not tracker or list.rev ~= state.libraryRev then return end
+    local open = state.openList
+    local live = open ~= nil and not open.stale and not rebuild and open.item == list.item
+        and list.offset < #open.rows
+    local patch = tracker:Fold(live and Shim(open) or nil, list, SongIdentity(list.rev, list.item))
+    if patch and live then
+        PatchOpen({ rows = Trimmed(patch.rows, #open.rows), songArt = patch.songArt })
+    end
+end
+
 -- Folds a decoded, display-safe MSG_LIST into State. Returns true when the
 -- answer was used, false and a reason when it was ignored.
 function Library.Apply(list)
     local P = Protocol()
     local a = asked
+    local songKind = list.kind == P.LIST_SONG_COVERS
     if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+        -- A companion that answers is not a silent one, whatever it answers.
+        if songKind and songCovers then songCovers:Answered() end
         return false, "not the list asked for"
     end
     asked = nil
+    if songKind then
+        if songCovers then songCovers:Answered() end
+        -- Nothing but an ok answer carries pictures; the rest changes nothing
+        -- (stale, below, is the one that moves the library on).
+        if list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then return true end
+    end
     -- A covers answer that carries no covers never blanks the index: the same
     -- rows are asked about again after COVER_ASK_SECONDS. Only stale (below)
     -- means the library moved on.
@@ -503,6 +633,10 @@ function Library.Apply(list)
         return true
     end
     local state = ns.State.Get()
+    if songKind then
+        ApplySongCovers(list, state)
+        return true
+    end
     if list.kind == P.LIST_TRACK_ID then
         local req = trackReq
         if not req or req.item ~= list.item or req.offset ~= list.offset then
@@ -595,12 +729,16 @@ function Library.Apply(list)
         if list.total ~= open.total or #rows >= #open.rows or #rows >= list.total then
             -- Enough to stand in for the old rows. The pane keeps its scroll
             -- only when the list is the same length as before.
-            PatchOpen({ rows = rows, total = list.total, status = "ok", stale = false,
-                viewKey = list.total == open.total and open.viewKey or false })
+            local shown, picture = WithRemembered(SongIdentity(list.rev, open.item), rows, list.total)
+            PatchOpen({ rows = shown, total = list.total, status = "ok", stale = false,
+                viewKey = list.total == open.total and open.viewKey or false,
+                songArt = picture })
             fresh = nil
         end
     else
-        PatchOpen({ rows = rows, total = list.total, status = "ok" })
+        local shown, picture = WithRemembered(SongIdentity(list.rev, open.item), rows, list.total)
+        PatchOpen({ rows = shown, total = list.total, status = "ok",
+            songArt = (picture or open.songArt) and true or nil })
     end
     return true
 end
@@ -633,6 +771,7 @@ function Library.Open(item)
     local row = state.library and state.library.rows[(tonumber(item) or -1) + 1]
     if not row then return false, "no such row" end
     retryAt, lastVisible = nil, 0
+    if songCovers then songCovers:ResetView() end
     local open = state.openList
     if open and open.item == item and not rebuild then
         if open.status == "failed" then PatchOpen({ status = "loading" }) end
@@ -641,8 +780,9 @@ function Library.Open(item)
     local ahead = warm[item]
     if ahead and ahead.rows then
         rebuild, fresh = nil, nil
+        local shown, picture = WithRemembered(SongIdentity(state.libraryRev, item), ahead.rows, ahead.total)
         ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
-            total = ahead.total, rows = ahead.rows, status = "ok" } })
+            total = ahead.total, rows = shown, status = "ok", songArt = picture or nil } })
         return true
     end
     rebuild, fresh = nil, nil
@@ -654,6 +794,7 @@ end
 -- Back to the index, which is tried again if it had failed.
 function Library.Back()
     retryAt, lastVisible = nil, 0
+    if songCovers then songCovers:ResetView() end
     rebuild, fresh = nil, nil
     local patch = ns.State.Get().openList ~= nil and { openList = ns.State.CLEAR } or nil
     if indexStatus == "failed" then
@@ -667,6 +808,8 @@ end
 -- list's, while split).
 function Library.SetLastVisible(index)
     lastVisible = tonumber(index) or 0
+    local tracker = lastVisible >= 1 and ns.State.Get().openList and Tracker()
+    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime())) end
 end
 
 -- While split: the 1-based index of the last index row on screen. Open and Back
@@ -697,7 +840,17 @@ function Library.Restore(open, rev)
     local row = library.rows[(tonumber(open.item) or -1) + 1]
     if not row or not Matches(row, open) then return false end
     retryAt, lastVisible = nil, 0
+    if songCovers then songCovers:ResetView() end
     rebuild, fresh = nil, nil
+    if not open.stale and type(open.rows) == "table" then
+        local shown, picture = WithRemembered(SongIdentity(rev, open.item), open.rows, open.total)
+        if shown ~= open.rows then
+            local copy = {}
+            for k, v in pairs(open) do copy[k] = v end
+            copy.rows, copy.songArt = shown, (picture or open.songArt) and true or nil
+            open = copy
+        end
+    end
     ns.State.Set({ openList = open })
     return true
 end
@@ -723,7 +876,7 @@ function Library.View(state)
     local open = state.openList
     if open then
         return { mode = "detail", rows = open.rows, total = open.total, name = open.name,
-            failed = open.status == "failed",
+            songArt = open.songArt == true, failed = open.status == "failed",
             loading = open.status ~= "failed" and #open.rows < open.total or open.status == "loading" }
     end
     local library = state.library

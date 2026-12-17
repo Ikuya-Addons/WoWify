@@ -614,3 +614,47 @@ test("a state without the library tag means no library, as the companion sends i
     assertEqual(ns.State.Get().library, nil, "library gone")
     assertEqual(ns.State.Get().openList, nil, "open list gone")
 end)
+
+-- A song covers body of kind `kind`: ok, rev 2, item 3, offset 4, total 0, two rows.
+local function SongCoversBody(kind)
+    return { kind, 0, 2, 0, 3, 0, 4, 0, 0, 2, 7, 5, 0, 0 }
+end
+
+test("a song covers answer reaches the library untouched and a search one reaches the search", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    local got = {}
+    ns.Link.Library.Apply = function(list) got.library = list return true end
+    ns.Link.Search = { Apply = function(list) got.search = list return true end }
+    assert(ns.Link.Ingest.ApplyList(SongCoversBody(P.LIST_SONG_COVERS)))
+    assertEqual(got.search, nil, "not the search")
+    assertEqual(got.library.kind, P.LIST_SONG_COVERS, "kind")
+    assertEqual(got.library.item, 3, "item echoed")
+    assertEqual(got.library.offset, 4, "offset echoed")
+    assertEqual(got.library.rows[1].file, 7, "file")
+    assertEqual(got.library.rows[1].cell, 5, "cell")
+    assertEqual(got.library.rows[2].file, 0, "no picture")
+    got = {}
+    assert(ns.Link.Ingest.ApplyList(SongCoversBody(P.LIST_SEARCH_SONG_COVERS)))
+    assertEqual(got.library, nil, "not the library")
+    assertEqual(got.search.kind, P.LIST_SEARCH_SONG_COVERS, "kind")
+    assertEqual(got.search.rows[1].file, 7, "file")
+end)
+
+test("the other search kinds still reach the search and the plain library kinds the library", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    local got = {}
+    ns.Link.Library.Apply = function(list) got.library = list.kind return true end
+    ns.Link.Search = { Apply = function(list) got.search = list.kind return true end }
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_SEARCH_TRACKS, 0, 2, 0, 1, 0, 0, 0, 0, 0 }))
+    assertEqual(got.search, P.LIST_SEARCH_TRACKS, "search tracks")
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_SEARCH_COVERS, 0, 2, 0, 0, 0, 0, 0, 0, 0 }))
+    assertEqual(got.search, P.LIST_SEARCH_COVERS, "search covers")
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_SEARCH_TRACK_ID, 0, 2, 0, 0, 0, 0, 0, 0, 0 }))
+    assertEqual(got.search, P.LIST_SEARCH_TRACK_ID, "search track id")
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_SEARCH, 0, 2, 0, 0, 0, 0, 0, 0, 0 }))
+    assertEqual(got.search, P.LIST_SEARCH, "search")
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_TRACKS, 0, 2, 0, 1, 0, 0, 0, 0, 0 }))
+    assertEqual(got.library, P.LIST_TRACKS, "library tracks")
+end)

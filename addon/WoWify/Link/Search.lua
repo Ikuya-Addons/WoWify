@@ -91,6 +91,94 @@ local function Poke()
     if session and session.Poke then session.Poke() end
 end
 
+-- SONG PICTURES. The songs of an opened playlist get the album picture the
+-- companion holds for them, as the library's do (see Link/Library.lua): which
+-- songs, when, and what is remembered is the tracker's (Link/SongCovers.lua);
+-- this file asks, folds the answer into the open list's rows and hands pages
+-- the pictures already known. A tracker reads the size of a list as the length
+-- of the rows it is given, so it is given the loaded rows padded with a shared
+-- placeholder up to the list's total: a list loading page by page keeps one size.
+local DEFAULT_VIEW_ROWS = 12 -- rows the window shows at once, until the window says
+local EPSILON = 1e-6
+local PLACEHOLDER = { art = 0, cell = 0 }
+local songCovers          -- the tracker, made on first use
+local padded              -- { src, total, rows }: the last padded copy and what it was made from
+local viewRows = DEFAULT_VIEW_ROWS
+local restDue             -- when the view being watched has rested
+local pokeScheduled = false
+
+local function Tracker()
+    if not songCovers and ns.Link.SongCovers then songCovers = ns.Link.SongCovers.New() end
+    return songCovers
+end
+
+local function SongIdentity(rev, item)
+    return "search:" .. rev .. ":" .. item
+end
+
+-- `rows` followed by placeholders up to `total` rows. Made again only when the
+-- rows table or the total changed.
+local function Padded(rows, total)
+    total = math.max(total or 0, #rows)
+    if padded and padded.src == rows and padded.total == total then return padded.rows end
+    local out = {}
+    for i = 1, #rows do out[i] = rows[i] end
+    for i = #rows + 1, total do out[i] = PLACEHOLDER end
+    padded = { src = rows, total = total, rows = out }
+    return out
+end
+
+-- The first `count` rows of a padded table the tracker returned, as the rows to
+-- put in the list; the padded table is kept for the next time.
+local function Trimmed(full, count)
+    local rows = {}
+    for i = 1, count do rows[i] = full[i] end
+    padded = { src = rows, total = #full, rows = full }
+    return rows
+end
+
+-- The open list as the tracker reads it.
+local function Shim(open)
+    return { rows = Padded(open.rows, open.total), kind = open.kind, status = open.status,
+        songArt = open.songArt }
+end
+
+-- `rows` with the pictures remembered for the list put on the rows that have
+-- none, and whether any of them is a picture. The same table when nothing is
+-- remembered.
+local function WithRemembered(identity, rows, total)
+    local tracker = Tracker()
+    if not tracker or #rows == 0 then return rows, false end
+    local full = tracker:Recall(identity, Padded(rows, total))
+    if not full then return rows, false end
+    local out, picture = Trimmed(full, #rows), false
+    for i = 1, #out do
+        if out[i] ~= rows[i] and (out[i].art or 0) > 0 then picture = true break end
+    end
+    return out, picture
+end
+
+-- One timer at a time: it pokes the session when the view being watched has
+-- rested. A view that changed meanwhile moved the time on, and the timer waits
+-- for it instead of another one being made.
+local function FirePoke()
+    local wait = restDue - GetTime()
+    if wait > EPSILON then
+        C_Timer.After(wait, FirePoke)
+        return
+    end
+    pokeScheduled = false
+    Poke()
+end
+
+local function SchedulePoke(dueAt)
+    if not dueAt then return end
+    restDue = dueAt
+    if pokeScheduled then return end
+    pokeScheduled = true
+    C_Timer.After(math.max(0, dueAt - GetTime()), FirePoke)
+end
+
 -- Ends the wanted song id: forgets it and tells the one waiting, once.
 local function FinishTrackID(id)
     local req = trackReq
@@ -104,6 +192,8 @@ local function ForgetRequests()
     asked, retryAt, noneSince = nil, nil, nil
     coverAskedAt, coverAsks, lastWasCover = nil, 0, false
     shownAt, lastVisible = nil, 0
+    padded = nil
+    if songCovers then songCovers:Reset() end
 end
 
 -- Replaces the search with a copy that has `changes` applied (NIL clears).
@@ -258,6 +348,7 @@ function Search.Open(item)
     if not row or not (P.IsAlbumRow(row.kind) or row.kind == P.ROW_PLAYLIST) then return false, "no such list" end
     if s.open and s.open.item == item then return true end
     retryAt, lastVisible = nil, 0
+    if songCovers then songCovers:ResetView() end
     Patch({ open = { item = item, name = row.name, sub = row.sub, kind = row.kind,
         total = row.count or 0, rows = {}, status = "loading" } })
     Poke()
@@ -272,6 +363,7 @@ function Search.Back()
     if not s then return false, "nothing to go back from" end
     if s.open then
         retryAt, lastVisible = nil, 0
+        if songCovers then songCovers:ResetView() end
         Patch({ open = NIL })
         return true
     end
@@ -336,14 +428,35 @@ function Search.RestoreOpen(open, rev)
     local row = s.rows[(tonumber(open.item) or -1) + 1]
     if not row or row.kind ~= open.kind or row.name ~= open.name or row.sub ~= open.sub then return false end
     retryAt, lastVisible = nil, 0
+    if songCovers then songCovers:ResetView() end
+    if type(open.rows) == "table" then
+        local shown, picture = WithRemembered(SongIdentity(rev, open.item), open.rows, open.total)
+        if shown ~= open.rows then
+            local copy = {}
+            for k, v in pairs(open) do copy[k] = v end
+            copy.rows, copy.songArt = shown, (picture or open.songArt) and true or nil
+            open = copy
+        end
+    end
     Patch({ open = open })
     Poke()
     return true
 end
 
--- The 1-based index of the last row of an opened list that is on screen.
+-- The 1-based index of the last row of an opened list that is on screen. The
+-- songs' pictures are asked for once the view has rested (see SongCovers).
 function Search.SetLastVisible(index)
     lastVisible = tonumber(index) or 0
+    local s = ns.State.Get().search
+    local tracker = lastVisible >= 1 and s and s.open and Tracker()
+    if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime())) end
+end
+
+-- How many rows of an opened list the window shows at once; the pictures asked
+-- for ahead of time are those of this many rows each side of the last one.
+function Search.SetViewRows(count)
+    count = tonumber(count)
+    viewRows = (count and count >= 1) and math.floor(count) or DEFAULT_VIEW_ROWS
 end
 
 -- Characters (not bytes) in the clipped text.
@@ -478,7 +591,16 @@ function Search.NextRequest(now, state, windowVisible, busy)
         -- The opened list's own row may still have no cover: the header shows it.
         local row = s.rows[open.item + 1]
         if row and row.art == nil then
-            return CoverRequest(now, rev, s, open.item + 1)
+            local cover = CoverRequest(now, rev, s, open.item + 1)
+            if cover then return cover end
+        end
+        -- The songs' pictures go last, so neither a page nor a cover waits for them.
+        local tracker = #open.rows > 0 and not P.IsAlbumRow(open.kind) and Tracker()
+        if tracker then
+            local offset = tracker:Wanted(Shim(open), SongIdentity(rev, open.item), rev, now, P)
+            if offset then
+                return { kind = P.LIST_SEARCH_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+            end
         end
         return nil
     end
@@ -494,6 +616,8 @@ function Search.MarkAsked(now, request)
     if lastWasCover then
         coverAskedAt = now
         coverAsks = coverAsks + 1
+    elseif request.kind == Protocol().LIST_SEARCH_SONG_COVERS and songCovers then
+        songCovers:MarkAsked(now)
     end
 end
 
@@ -559,15 +683,39 @@ local function ApplyTrackID(list)
     return true
 end
 
+-- Folds a song pictures answer (status ok, set already checked) into the open
+-- list. The pictures are remembered under the list the answer names; the rows
+-- change only when that list is the one open now and the answer starts inside
+-- the rows loaded.
+local function ApplySongCovers(list, s)
+    local tracker = Tracker()
+    if not tracker then return end
+    local open = s.open
+    local live = open ~= nil and open.item == list.item and list.offset < #open.rows
+    local patch = tracker:Fold(live and Shim(open) or nil, list, SongIdentity(list.rev, list.item))
+    if patch and live then
+        PatchOpen({ rows = Trimmed(patch.rows, #open.rows), songArt = patch.songArt })
+    end
+end
+
 -- Folds a decoded, display-safe MSG_LIST of a search kind into State. Returns
 -- true when the answer was used, false and a reason when it was ignored.
 function Search.Apply(list)
     local P = Protocol()
     local a = asked
+    local songKind = list.kind == P.LIST_SEARCH_SONG_COVERS
     if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+        -- A companion that answers is not a silent one, whatever it answers.
+        if songKind and songCovers then songCovers:Answered() end
         return false, "not the list asked for"
     end
     asked = nil
+    if songKind then
+        if songCovers then songCovers:Answered() end
+        -- Nothing but an ok answer carries pictures; the rest changes nothing
+        -- (stale, below, names the revision to ask with next).
+        if list.status ~= P.LIST_OK and list.status ~= P.LIST_STALE then return true end
+    end
     if list.kind == P.LIST_SEARCH_TRACK_ID then return ApplyTrackID(list) end
     local isCovers = list.kind == P.LIST_SEARCH_COVERS
     -- A covers answer that carries no covers changes nothing: the same rows are
@@ -598,6 +746,10 @@ function Search.Apply(list)
     local s = state.search
     if not s then return false, "no search" end
     if list.rev ~= state.searchRev or s.rev ~= list.rev then return false, "another search" end
+    if songKind then
+        ApplySongCovers(list, s)
+        return true
+    end
     local open = s.open
     if list.kind == P.LIST_SEARCH_TRACKS and not (open and open.item == list.item) then
         return false, "list no longer open"
@@ -627,7 +779,9 @@ function Search.Apply(list)
     end
     local rows = Appended(held, list.rows)
     if isTracks then
-        PatchOpen({ rows = rows, total = list.total, status = "ok" })
+        local shown, picture = WithRemembered(SongIdentity(list.rev, open.item), rows, list.total)
+        PatchOpen({ rows = shown, total = list.total, status = "ok",
+            songArt = (picture or open.songArt) and true or nil })
     else
         WithoutUnknownArt(held, rows)
         Patch({ rows = rows, total = list.total, status = "ok" })
@@ -653,6 +807,7 @@ function Search.View(state)
     if open then
         return { mode = "detail", rows = open.rows, total = open.total, name = open.name, query = s.query,
             depth = depth, canGoBack = true, failed = open.status == "failed", empty = false,
+            songArt = open.songArt == true,
             loading = open.status ~= "failed" and (#open.rows < open.total or open.status == "loading") }
     end
     local failed = s.status == "failed"

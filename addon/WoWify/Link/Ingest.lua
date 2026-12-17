@@ -314,7 +314,8 @@ function Ingest.ApplyList(bytes)
     -- A covers answer is plain file numbers and a song id answer a validated id:
     -- nothing to make display-safe in either.
     local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID or list.kind == P.LIST_SEARCH_TRACK_ID
-        or list.kind == P.LIST_SEARCH_COVERS
+        or list.kind == P.LIST_SEARCH_COVERS or list.kind == P.LIST_SONG_COVERS
+        or list.kind == P.LIST_SEARCH_SONG_COVERS
     for i, row in ipairs(plain and {} or list.rows) do
         if list.kind == P.LIST_INDEX or list.kind == P.LIST_SEARCH then
             list.rows[i] = { kind = row.kind, name = EscapeDisplay(row.name),
@@ -334,8 +335,10 @@ function Ingest.ApplyList(bytes)
         return ns.Link.Lyrics.Apply(list)
     end
     -- Search answers are not the library's: they go to the search module, and
-    -- are dropped while there is none.
-    if list.kind >= P.LIST_SEARCH then
+    -- are dropped while there is none. The set is explicit: the song covers
+    -- kind of the library (9) is numerically above LIST_SEARCH.
+    if list.kind == P.LIST_SEARCH or list.kind == P.LIST_SEARCH_TRACKS or list.kind == P.LIST_SEARCH_COVERS
+        or list.kind == P.LIST_SEARCH_TRACK_ID or list.kind == P.LIST_SEARCH_SONG_COVERS then
         if not ns.Link.Search then return false, "no search module" end
         return ns.Link.Search.Apply(list)
     end

@@ -20,6 +20,7 @@ local function Fresh(searchRev)
     local base = WOWIFY_REPO_ROOT .. "/addon/WoWify/"
     assert(loadfile(base .. "State.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Protocol.lua"))("WoWify", ns)
+    assert(loadfile(base .. "Link/SongCovers.lua"))("WoWify", ns)
     assert(loadfile(base .. "Link/Search.lua"))("WoWify", ns)
     P = ns.Link.Protocol
     sent, pokes = {}, 0
@@ -882,4 +883,211 @@ test("a song id answer nobody waits for is ignored", function()
     assertEqual(ns.State.Get().search, nil, "the search is gone")
     local ok = S.Apply(IdAnswer(2, req, P.LIST_OK, "4uLU6hMCjMI75M1A2tKUQC"))
     assertEqual(ok, false, "ignored")
+end)
+
+-- ---- Album pictures of the songs of an opened list ----------------------------------
+
+local function SongList(rev, item, offset, total, files, status)
+    return { kind = P.LIST_SEARCH_SONG_COVERS, status = status or P.LIST_OK, rev = rev, item = item,
+        offset = offset, total = total, rows = files or {} }
+end
+
+local function Pics(count)
+    local files = {}
+    for i = 1, count do files[i] = { file = 2, cell = (i - 1) % 16 } end
+    return files
+end
+
+-- Results of `kind` (a playlist by default) with result row 1 (item 0) open and
+-- `loaded` of `total` songs loaded; the cover of that row is known.
+local function OpenSongs(kind, loaded, total)
+    local ns, S = Searched(2, 3, kind or P.ROW_PLAYLIST)
+    ns.State.Get().search.rows[1].art = 4
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, total, loaded) end)
+    return ns, S
+end
+
+local function SongAsk(ns, S, answer, wait)
+    WowStub.SetTime(GetTime() + (wait or 0.5))
+    local req = Next(ns, S)
+    assertEqual(req and req.kind, P.LIST_SEARCH_SONG_COVERS, "a song covers request is due")
+    S.MarkAsked(GetTime(), req)
+    if answer then assert(S.Apply(answer(req))) end
+    return req
+end
+
+test("search song pictures are asked once the view has rested, for a playlist and never an album", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    assertEqual(Next(ns, S), nil, "nothing before the view has rested")
+    WowStub.SetTime(GetTime() + 0.5)
+    local req = Next(ns, S)
+    assertEqual(req.kind, P.LIST_SEARCH_SONG_COVERS, "kind")
+    assertEqual(req.rev, 2, "revision")
+    assertEqual(req.item, 0, "the opened result")
+    assertEqual(req.offset, 0, "the first song without a picture")
+    ns, S = OpenSongs(P.ROW_ALBUM, 40, 40)
+    S.SetLastVisible(8)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S), nil, "an album")
+end)
+
+test("the opened row's own cover and the next page of songs go before the song pictures", function()
+    local ns, S = Searched(2, 3, P.ROW_PLAYLIST)
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 100, 50) end)
+    S.SetLastVisible(40)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_TRACKS, "the page")
+    ns, S = Searched(2, 3, P.ROW_PLAYLIST)
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 40, 40) end)
+    assertEqual(Next(ns, S), nil, "the clock of the set starts")
+    S.SetLastVisible(8)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_COVERS, "the opened row's own cover")
+end)
+
+test("a search answer puts the pictures in new rows and marks the list", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local before = ns.State.Get().search.open
+    SongAsk(ns, S, function(r) return SongList(2, r.item, r.offset, 0, Pics(3)) end)
+    local open = ns.State.Get().search.open
+    assertEqual(open.songArt, true, "marked")
+    assertEqual(open.rows ~= before.rows, true, "a new rows table")
+    assertEqual(before.rows[1].art, nil, "the old rows are untouched")
+    assertEqual(open.rows[3].art, 2, "file")
+    assertEqual(open.rows[3].cell, 2, "cell")
+    assertEqual(open.rows[4].art, nil, "no answer yet")
+    assertEqual(#open.rows, 40, "no row gained or lost")
+    assertEqual(S.View(ns.State.Get()).songArt, true, "the view says so")
+end)
+
+test("a list without pictures says songArt false", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 10, 10)
+    assertEqual(S.View(ns.State.Get()).songArt, false)
+end)
+
+test("a search answer for an older set, another list or a closed list changes nothing", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local held = ns.State.Get().search
+    local req = SongAsk(ns, S)
+    ns.State.Set({ searchRev = 3 })
+    assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, Pics(3))), false, "another set")
+    ns.State.Set({ searchRev = 2 })
+    assertEqual(ns.State.Get().search, held, "unchanged")
+    S.MarkAsked(GetTime(), { kind = P.LIST_SEARCH_SONG_COVERS, rev = 2, item = 1, offset = 0 })
+    assertEqual(S.Apply(SongList(2, 1, 0, 0, Pics(3))), true, "another list")
+    assertEqual(ns.State.Get().search, held, "not painted")
+    req = SongAsk(ns, S)
+    S.Back()
+    local closed = ns.State.Get().search
+    assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, Pics(3))), true, "after Back")
+    assertEqual(ns.State.Get().search, closed, "nothing open to paint")
+end)
+
+test("a search answer with another status changes nothing and a stale one takes the new revision", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    local held = ns.State.Get().search
+    for _, status in ipairs({ P.LIST_LOADING, P.LIST_FAILED, P.LIST_NONE }) do
+        local req = SongAsk(ns, S)
+        assertEqual(S.Apply(SongList(2, req.item, req.offset, 0, nil, status)), true, "status " .. status)
+        assertEqual(ns.State.Get().search, held, "unchanged")
+    end
+    local req = SongAsk(ns, S)
+    assertEqual(S.Apply(SongList(5, req.item, req.offset, 0, nil, P.LIST_STALE)), true)
+    assertEqual(ns.State.Get().searchRev, 5, "the revision to ask with next")
+end)
+
+test("a silent companion stops being asked; one that says 'still being fetched' keeps being asked", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    for _ = 1, ns.Link.SongCovers.MAX_UNANSWERED do SongAsk(ns, S) end
+    WowStub.SetTime(GetTime() + 30)
+    assertEqual(Next(ns, S), nil, "silent: no more asks")
+    ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    for _ = 1, ns.Link.SongCovers.MAX_UNANSWERED * 2 do
+        SongAsk(ns, S, function(r)
+            return SongList(2, r.item, r.offset, 3, { { file = 0, cell = 0 }, { file = 0, cell = 0 } })
+        end, 4.1)
+    end
+end)
+
+test("a search list reopened after Back gets its pictures back and asks for none of them", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetLastVisible(8)
+    SongAsk(ns, S, function(r) return SongList(2, r.item, r.offset, 0, Pics(20)) end)
+    S.Back()
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 40, 40) end)
+    local open = ns.State.Get().search.open
+    assertEqual(open.rows[1].art, 2, "recalled")
+    assertEqual(open.rows[20].cell, 3, "with its cell")
+    assertEqual(open.songArt, true, "marked again")
+    S.SetLastVisible(8)
+    WowStub.SetTime(GetTime() + 1)
+    local req = Next(ns, S)
+    assertEqual(req == nil or req.kind ~= P.LIST_SEARCH_SONG_COVERS, true, "nothing to ask")
+end)
+
+test("a search list loading page by page keeps its memo, a new set forgets it", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 50, 100)
+    S.SetLastVisible(8)
+    SongAsk(ns, S, function(r) return SongList(2, r.item, r.offset, 0, Pics(20)) end)
+    S.SetLastVisible(50)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 100, 40) end)
+    assertEqual(ns.State.Get().search.open.rows[1].art, 2, "kept while a page came")
+    S.Back()
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(2, r.item, r.offset, 100, 40) end)
+    assertEqual(ns.State.Get().search.open.rows[20].art, 2, "recalled from the first page")
+    assertEqual(ns.State.Get().search.open.rows[21].art, nil, "and no further")
+    S.Back()
+    assertEqual(S.Submit("again"), true)
+    ns.State.Set({ searchRev = 6 })
+    Ask(ns, S, function(r) return ResultList(6, r.offset, 3, Rows(1, 3, P.ROW_PLAYLIST)) end)
+    ns.State.Get().search.rows[1].art = 4
+    S.Open(0)
+    Ask(ns, S, function(r) return TracksList(6, r.item, r.offset, 100, 40) end)
+    assertEqual(ns.State.Get().search.open.rows[1].art, nil, "nothing recalled for another set")
+end)
+
+test("SetViewRows widens the window of the song pictures asked", function()
+    local ns, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    S.SetViewRows(4)
+    S.SetLastVisible(4)
+    SongAsk(ns, S, function(r) return SongList(2, r.item, r.offset, 0, Pics(30)) end)
+    -- rows 1 to 8 are the window (last 4 plus 4): all answered, so a view that rests asks nothing.
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S), nil, "the narrow window is answered")
+    S.SetViewRows(30)
+    S.SetLastVisible(5)
+    WowStub.SetTime(GetTime() + 1)
+    local req = Next(ns, S)
+    assertEqual(req.kind, P.LIST_SEARCH_SONG_COVERS, "a wider window reaches rows without pictures")
+    assertEqual(req.offset, 30, "from the first row without one")
+end)
+
+test("one coalesced timer pokes the session once the view has rested", function()
+    local _, S = OpenSongs(P.ROW_PLAYLIST, 40, 40)
+    local timers = 0
+    WowStub.AdvanceTime(0.1) -- timers left over from setting the set up
+    pokes = 0
+    local real = C_Timer.After
+    C_Timer.After = function(seconds, fn) timers = timers + 1 return real(seconds, fn) end
+    S.SetLastVisible(8)
+    assertEqual(timers, 1, "one timer")
+    WowStub.AdvanceTime(0.2)
+    S.SetLastVisible(9)
+    assertEqual(timers, 1, "a second change schedules nothing new")
+    WowStub.AdvanceTime(0.25)
+    assertEqual(pokes, 0, "not before the view rested")
+    WowStub.AdvanceTime(0.3)
+    assertEqual(pokes, 1, "poked once it had")
+    C_Timer.After = real
 end)
