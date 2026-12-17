@@ -65,6 +65,11 @@ local COVER_ASK_FAST_SECONDS = 0.25 -- the same while a row near the top still h
 local COVER_FAST_ROWS = 10
 local COVER_MAX_ASKS = 12       -- per result set, so a companion that never answers finally is left alone
 local WAIT_SECONDS = 4
+-- After a batch that held a suggest command has moved the revision once but fewer times
+-- than it had commands, how long the revision must rest before it is taken as settled
+-- (an older companion never answers the suggest command; a current one answers the
+-- next command within this time).
+local SUGGEST_SETTLE_SECONDS = 1.5
 local NONE_GRACE_SECONDS = 8
 local NONE_RETRY_SECONDS = 1
 local TRACK_ID_SECONDS = 20 -- a song id not answered by then is given up, as the library's
@@ -206,7 +211,7 @@ end
 -- Search.NewPending(rev, now) -> the wait for the revision after one command sent
 -- while the companion announced `rev`.
 function Search.NewPending(rev, now)
-    return { from = rev, at = now, expected = 1, last = rev, changes = 0, changedAt = nil }
+    return { from = rev, at = now, expected = 1, last = rev, changes = 0, changedAt = nil, suggest = false }
 end
 
 -- Search.AddCommand(p, now, withdrawn) -> the wait after one more command was
@@ -215,7 +220,7 @@ end
 function Search.AddCommand(p, now, withdrawn)
     local expected = math.max(p.expected - (tonumber(withdrawn) or 0), 0) + 1
     return { from = p.from, at = now, expected = expected, last = p.last, changes = p.changes,
-        changedAt = p.changedAt }
+        changedAt = p.changedAt, suggest = p.suggest }
 end
 
 -- Search.Step(p, now, rev) -> verdict, p'
@@ -233,11 +238,21 @@ function Search.Step(p, now, rev)
         verdict = "settled"
     elseif changes > 0 and now - changedAt >= WAIT_SECONDS then
         verdict = "settled"
+    elseif p.suggest and changes > 0 and Search.Missing(p, rev) and now - changedAt >= SUGGEST_SETTLE_SECONDS then
+        -- A batch with a suggest command whose answers are fewer than the commands: an
+        -- older companion, which ignored the suggest command, has said all it will.
+        verdict = "settled"
     elseif changes == 0 and now - p.at >= WAIT_SECONDS then
         verdict = "lost"
     end
     return verdict, { from = p.from, at = p.at, expected = p.expected, last = last, changes = changes,
-        changedAt = changedAt }
+        changedAt = changedAt, suggest = p.suggest }
+end
+
+-- Search.Missing(p, rev) -> true when the revision moved by fewer steps than the commands
+-- of the batch (two bumps seen in one state still count as two).
+function Search.Missing(p, rev)
+    return (rev - p.from) % 256 < p.expected
 end
 
 -- Search.Unescape(text, escaped) -> the text as the user typed it. A box that
@@ -268,6 +283,7 @@ local function BeginSet(query, depth, title, withdrawn, key, mixed, backMixed)
         end
         pending = Search.NewPending(ns.State.Get().searchRev or 0, now)
     end
+    if key == "suggest" and mixed then pending.suggest = true end
     ForgetRequests()
     ns.State.Set({ [key] = { query = query, title = title, rev = 0, status = "loading", total = 0,
         rows = {}, depth = depth, mixed = mixed == true or nil, backMixed = backMixed == true or nil } })
@@ -601,7 +617,11 @@ function Search.NextRequest(now, state, windowVisible, busy)
             return want
         end
     end
-    if not windowVisible then
+    -- A typed search is fetched for the dropdown that wants it whatever is on show (the
+    -- Full Player's Home and library pages show no search): its first rows page, never
+    -- covers, songs or pictures (see `previewing` below). The hosts end it with Restore
+    -- or Promote when the dropdown closes, which is when it stops being asked for.
+    if not windowVisible and not state.suggest then
         shownAt = nil
         return nil
     end
@@ -615,6 +635,11 @@ function Search.NextRequest(now, state, windowVisible, busy)
             return nil
         end
         pending = nil
+        if verdict == "settled" and after.suggest and Search.Missing(after, rev) then
+            -- The batch held a suggest command and the revision moved fewer times than it
+            -- had commands: this companion does not know the operation.
+            suggestUnsupported = true
+        end
         if verdict == "lost" then
             -- The companion never heard the command: what it holds is what is shown.
             ForgetRequests()
