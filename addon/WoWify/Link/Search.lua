@@ -60,6 +60,7 @@ local RETRY_SECONDS = 0.15
 local LOOK_AHEAD = 40
 local COVER_SETTLE_SECONDS = 0.7
 local COVER_SETTLE_FAST_SECONDS = 0.1
+local DROPDOWN_COVER_SETTLE_SECONDS = 0.3 -- how long its lines are shown before their pictures are asked
 local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
 local COVER_ASK_FAST_SECONDS = 0.25 -- the same while a row near the top still has no answer
 local COVER_FAST_ROWS = 10
@@ -604,10 +605,11 @@ end
 
 -- The covers request that is due now, or nil: from the first result row
 -- without an answer, or for the one row `only` (1-based) when it has none.
-local function CoverRequest(now, rev, s, only)
+-- `settle` is how long the set waits on screen first (the current set's own when nil).
+local function CoverRequest(now, rev, s, only, settle)
     if coverAsks >= COVER_MAX_ASKS then return nil end
     if not shownAt then shownAt = now end
-    if now - shownAt < coverSettle then return nil end
+    if now - shownAt < (settle or coverSettle) then return nil end
     local missing
     if only then
         if s.rows[only] and s.rows[only].art == nil then missing = only end
@@ -722,13 +724,17 @@ function Search.NextRequest(now, state, windowVisible, busy)
     if busy or (retryAt and now < retryAt) then return nil end
     local P = Protocol()
     if s.status == "failed" then return nil end
-    if previewing and s.status ~= "loading" then return nil end -- the first page is all it is given
+    if previewing and s.status ~= "loading" then
+        -- The first page is all the dropdown is given: only the pictures of its lines
+        -- are asked for, and only of a companion that places rows (never songs or tracks).
+        local ingest = ns.Link.Ingest
+        if not (ingest and ingest.RowPlacesKnown()) then return nil end
+        return CoverRequest(now, rev, s, nil, DROPDOWN_COVER_SETTLE_SECONDS)
+    end
     if s.status == "loading" or #s.rows < s.total then
         -- The rows carry no picture number: the game draws them from places.
         return { kind = P.LIST_SEARCH, rev = rev, item = P.NO_ROW_ART, offset = #s.rows }
     end
-    -- Typing never burns covers or art files, nor asks for an opened list's songs.
-    if previewing then return nil end
     local open = s.open
     if open then
         if open.status == "failed" then return nil end
