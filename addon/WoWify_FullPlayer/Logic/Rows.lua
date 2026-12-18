@@ -49,7 +49,8 @@ function Rows.Sidebar(indexView, filter, protocol)
     for i = 1, #src do
         local r = src[i]
         if not filter or FilterOf(r.kind, protocol) == filter then
-            out[#out + 1] = { type = "item", item = i - 1, kind = r.kind, name = r.name, sub = r.sub, art = r.art }
+            out[#out + 1] = { type = "item", item = i - 1, kind = r.kind, name = r.name, sub = r.sub, art = r.art,
+                cell = r.cell }
         end
     end
     if indexView.failed then
@@ -71,7 +72,8 @@ function Rows.Tiles(tiles, columns)
             strip = {}
             strips[#strips + 1] = strip
         end
-        strip[#strip + 1] = { item = t.item or (i - 1), kind = t.kind, name = t.name, sub = t.sub, art = t.art }
+        strip[#strip + 1] = { item = t.item or (i - 1), kind = t.kind, name = t.name, sub = t.sub, art = t.art,
+            cell = t.cell }
     end
     return strips
 end
@@ -159,7 +161,8 @@ function Rows.Results(view, columns, isArtistPage, protocol, strings)
             if kind == protocol.ROW_SONG then
                 out[#out + 1] = { type = "song", item = i - 1, title = r.name, artist = r.sub, duration = r.count }
             else
-                run[#run + 1] = { item = i - 1, kind = kind, name = r.name, sub = r.sub, art = r.art }
+                run[#run + 1] = { item = i - 1, kind = kind, name = r.name, sub = r.sub, art = r.art,
+                    cell = r.cell }
             end
             o = o + 1
         end

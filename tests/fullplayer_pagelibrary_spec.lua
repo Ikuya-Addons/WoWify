@@ -101,7 +101,7 @@ local function Rig(opts)
             Themes = { Current = function() return {} end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
-                CoverCell = function() return 0, 1, 0, 1 end,
+                CoverRect = function() return 0, 1, 0, 1 end,
                 CutTooltip = function() return nil end,
             },
             Link = {

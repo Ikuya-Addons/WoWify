@@ -270,7 +270,7 @@ local function DrawCover(button, data, theme, c)
         local tint = theme.buttonIcon
         if tint then cover:SetVertexColor(tint.r, tint.g, tint.b, tint.a or 1) else cover:SetVertexColor(1, 1, 1, 1) end
     else
-        cover:SetTexCoord(Api().Browser.CoverCell(data.item, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetTexCoord(Api().Browser.CoverRect(data.item, data.cell))
         cover:SetVertexColor(1, 1, 1, 1)
     end
     cover:Show()

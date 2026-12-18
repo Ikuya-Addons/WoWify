@@ -764,6 +764,32 @@ test("the header of an album comes from its result row, else from what was saved
     assertEqual(h.meta, 8)
 end)
 
+test("pages: header tables carry artCell", function()
+    local env = Env()
+    -- an index row with a cell: the header and the saved address carry it
+    env.state.library.rows[1].cell = 11
+    env.pages:Open({ kind = "list", item = 0 })
+    assertEqual(env.pages:Header().artCell, 11, "from the index row")
+    assertEqual(env.pages:Current().cell, 11, "the address keeps it")
+    -- an index row that moved away: what the address saved is drawn
+    env.state.library.rows[1].name = "Other"
+    assertEqual(env.pages:Header().artCell, 11, "from the saved address")
+    env.state.library.rows[1].cell = nil
+    env.state.library.rows[1].name = "Mix A"
+    assertEqual(env.pages:Header().artCell, nil, "a row without one")
+    -- a result row's own cell
+    local env2 = Env()
+    env2.pages:Open({ kind = "searchList", query = "band", item = 2, name = "Record", sub = "Saved sub",
+        kindRow = P.ROW_SINGLE, art = "sa", cell = 4 })
+    assertEqual(env2.pages:Header().artCell, 4, "saved cell of a result")
+    SetLoaded(env2, "band", 0, nil, ArtistRows())
+    assertEqual(env2.pages:Header().artCell, nil, "the answered row has none")
+    env2.state.search.rows[3].cell = 13
+    assertEqual(env2.pages:Header().artCell, 13, "the answered row's cell")
+    env2.pages:Open({ kind = "artist", query = "band", item = 1, name = "Band", art = "ba", cell = 2 })
+    assertEqual(env2.pages:Header().artCell, 2, "an artist page")
+end)
+
 test("ShowsSearch is true for the search chain only", function()
     local env = Env()
     env.pages:Open({ kind = "library" })

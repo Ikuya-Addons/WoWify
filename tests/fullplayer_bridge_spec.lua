@@ -412,7 +412,7 @@ test("Api.lua publishes the table the second addon reads and nothing else", func
     Load("Api.lua", ns)
 
     local api = rawget(_G, "WoWify")
-    assertEqual(api.apiVersion, 5, "apiVersion")
+    assertEqual(api.apiVersion, 6, "apiVersion")
     for _, key in ipairs({ "State", "Link", "Themes", "Widgets", "Panes", "Player", "Browser", "Suggest", "Views",
         "FullPlayer", "Settings", "L" }) do
         assertEqual(api[key], ns[key], key)

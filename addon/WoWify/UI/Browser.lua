@@ -310,11 +310,6 @@ function Browser.CoverRect(item, cell)
     return Browser.CellRect(item % (side * side), side)
 end
 
--- Temporary: the Full Player still calls this; it goes with its move to CoverRect.
-function Browser.CoverCell(item)
-    return Browser.CoverRect(item, nil)
-end
-
 -- Browser.CellRect(cell, side) -> left, right, top, bottom
 --
 -- Pure: texture coordinates of cell `cell` (0 to side * side - 1, counted along

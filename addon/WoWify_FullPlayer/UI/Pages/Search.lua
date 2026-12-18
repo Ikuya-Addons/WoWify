@@ -95,7 +95,8 @@ function PageSearch.TileAddress(tile, current, protocol)
         return address
     end
     local address = { kind = "searchList", query = current.query, item = tile.item, name = tile.name,
-        sub = tile.sub, kindRow = tile.kind, art = tile.art }
+        sub = tile.sub, kindRow = tile.kind, art = tile.art,
+        cell = tile.cell }
     if current.kind == "artist" then
         address.artist, address.artistItem = current.name, current.item
         address.fromArtist, address.fromArtistItem = current.fromArtist, current.fromArtistItem

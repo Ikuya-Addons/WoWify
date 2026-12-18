@@ -171,6 +171,17 @@ test("the plan for a Spotify album opens its songs", function()
     assertEqual(plan.address.item, 2, "item")
 end)
 
+test("suggestions: a tile made from a line keeps the cell", function()
+    local rig = Rig()
+    local plan = rig.S.Plan({ type = "spotify", item = 2, kind = rig.P.ROW_ALBUM, name = "Rocket Album",
+        sub = "Some Band", art = 3, cell = 12 }, { query = "rocket" }, rig.P)
+    assertEqual(plan.address.art, 3, "file")
+    assertEqual(plan.address.cell, 12, "cell")
+    plan = rig.S.Plan({ type = "spotify", item = 2, kind = rig.P.ROW_ALBUM, name = "Rocket Album",
+        sub = "Some Band", art = 3 }, { query = "rocket" }, rig.P)
+    assertEqual(plan.address.cell, nil, "no cell")
+end)
+
 test("the plan for a Spotify song plays it", function()
     local rig = Rig()
     local plan = rig.S.Plan({ type = "spotify", item = 0, kind = rig.P.ROW_SONG, name = "Rocket Song" },

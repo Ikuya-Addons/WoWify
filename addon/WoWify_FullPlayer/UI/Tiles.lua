@@ -226,7 +226,7 @@ function Instance:DrawCover(tile, data, side, c)
             cover:SetVertexColor(1, 1, 1, 1)
         end
     else
-        cover:SetTexCoord(browser.CoverCell(data.item, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetTexCoord(browser.CoverRect(data.item, data.cell))
         cover:SetVertexColor(1, 1, 1, 1)
     end
     cover:Show()

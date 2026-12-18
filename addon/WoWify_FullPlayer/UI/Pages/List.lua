@@ -568,7 +568,7 @@ local function DrawCover(header)
             cover:SetVertexColor(1, 1, 1, 1)
         end
     else
-        cover:SetTexCoord(browser.CoverCell(header.artItem, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetTexCoord(browser.CoverRect(header.artItem, header.artCell))
         cover:SetVertexColor(1, 1, 1, 1)
     end
     cover:Show()
@@ -593,8 +593,10 @@ local function PaintHeader()
         shownHeader.meta = meta
         metaText:SetText(meta)
     end
-    if shownHeader.art ~= header.art or shownHeader.item ~= header.artItem or shownHeader.coverKind ~= header.kind then
+    if shownHeader.art ~= header.art or shownHeader.item ~= header.artItem
+        or shownHeader.cell ~= header.artCell or shownHeader.coverKind ~= header.kind then
         shownHeader.art, shownHeader.item, shownHeader.coverKind = header.art, header.artItem, header.kind
+        shownHeader.cell = header.artCell
         DrawCover(header)
     end
     if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("header") end

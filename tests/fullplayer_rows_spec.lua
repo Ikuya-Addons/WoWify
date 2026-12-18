@@ -96,6 +96,26 @@ test("five tiles in three columns make two strips", function()
     assertEqual(#Rows.Tiles(list, 0), 5, "columns clamp to one")
 end)
 
+test("rows: item rows, strips and runs carry cell", function()
+    local Rows = Fresh()
+    local view = Index()
+    view.rows[2].cell = 6
+    view.rows[4].cell = 255
+    local items = Rows.Sidebar(view, nil, P)
+    assertEqual(items[2].cell, 6, "sidebar row")
+    assertEqual(items[1].cell, nil, "a row without one")
+    assertEqual(items[4].cell, 255, "a whole file")
+    local strips = Rows.Tiles({ { kind = P.ROW_ALBUM, name = "N", art = 2, cell = 9 },
+        { kind = P.ROW_ALBUM, name = "M", art = 2 } }, 2)
+    assertEqual(strips[1][1].cell, 9, "tile")
+    assertEqual(strips[1][2].cell, nil, "tile without one")
+    local results = Rows.Results({ rows = {
+        { kind = P.ROW_ALBUM, name = "Al1", art = 3, cell = 14 }, { kind = P.ROW_ALBUM, name = "Al2", art = 3 },
+    }, loading = false }, 2, false, P, S)
+    assertEqual(results[2].tiles[1].cell, 14, "result run")
+    assertEqual(results[2].tiles[2].cell, nil, "result run without one")
+end)
+
 test("a song is playing when title and artist both match", function()
     local Rows = Fresh()
     local view = { rows = { { title = "T", artist = "A", duration = 60 }, { title = "T", artist = "B" } } }
