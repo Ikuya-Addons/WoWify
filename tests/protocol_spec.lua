@@ -1421,3 +1421,45 @@ test("ART_FILES is the number of cover files the art folder holds", function()
     local P = FreshProtocol()
     assertEqual(P.ART_FILES, 255, "mirrors art.PoolSize in the companion (no golden vector lists it)")
 end)
+
+test("golden: a list request with the no-hold flag is the kind byte plus 0x80", function()
+    local P = FreshProtocol()
+    local g = golden.listRequestNoHold
+    assert(g, "golden.json has no listRequestNoHold section")
+    assertEqual(P.LIST_NO_HOLD, 0x80, "flag")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset, true)), g.hex:sub(9), "flagged")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset)), "0607" .. "0000" .. "001e",
+        "unflagged is unchanged")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset, false)),
+        BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset)), "false is no flag")
+end)
+
+test("golden: the state request's flags byte constant", function()
+    local P = FreshProtocol()
+    assertEqual(P.REQUEST_NO_HOLD, golden.requestFlags.noHold:sub(9) == "01" and 1 or -1, "bit 0")
+end)
+
+test("golden tokens: TokenCaps and HasCap agree with the companion", function()
+    local P = FreshProtocol()
+    local g = golden.tokens
+    assert(g, "golden.json has no tokens section")
+    assertEqual(P.TOKEN_MARKER, g.marker, "marker")
+    assertEqual(P.CAP_NO_HOLD, 1, "no hold bit")
+    assertEqual(P.CAP_ROW_PLACES, 2, "row places bit")
+    local seen = {}
+    for i, c in ipairs(g.cases) do
+        assertEqual(P.TokenCaps(c.token), c.caps, "caps of case " .. i)
+        assertEqual(P.HasCap(P.TokenCaps(c.token), P.CAP_NO_HOLD), c.caps % 2 == 1, "no hold, case " .. i)
+        assertEqual(P.HasCap(P.TokenCaps(c.token), P.CAP_ROW_PLACES), math.floor(c.caps / 2) % 2 == 1,
+            "row places, case " .. i)
+        seen[c.caps] = true
+    end
+    for caps = 0, 3 do assert(seen[caps], "no golden token with caps " .. caps) end
+    for i, token in ipairs(g.noMarker) do
+        assertEqual(P.TokenCaps(token), 0, "no marker, token " .. i)
+    end
+    assertEqual(P.HasCap(0, P.CAP_NO_HOLD), false, "no caps")
+    assertEqual(P.HasCap(15, 8), true, "the fourth bit")
+    assertEqual(P.HasCap(7, 8), false, "the fourth bit unset")
+    assertEqual(P.TokenCaps(nil), 0, "no token")
+end)

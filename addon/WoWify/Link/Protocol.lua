@@ -400,12 +400,42 @@ local function u16(v)
     return math.floor(v / 256), v % 256
 end
 
+-- Bit 0x80 of a list request's kind byte: the game asks for the answer at once,
+-- without the companion holding it. The answer names the base kind.
+Protocol.LIST_NO_HOLD = 0x80
+-- Bit 0 of the optional flags byte that may follow the slot in a MSG_REQUEST
+-- payload: the same ask for a state request.
+Protocol.REQUEST_NO_HOLD = 0x01
+
+-- A companion that knows the flags draws its session token as
+-- random16 << 16 | marker12 << 4 | caps4. A token without the marker means no
+-- capabilities. The capabilities are separate bits of caps4.
+Protocol.TOKEN_MARKER = 0x5A7
+Protocol.CAP_NO_HOLD = 1   -- obeys REQUEST_NO_HOLD and LIST_NO_HOLD
+Protocol.CAP_ROW_PLACES = 2 -- answers row pictures by place (ROW_PLACES)
+
+-- Protocol.TokenCaps(token) -> caps (0 to 15), 0 when the token has no marker.
+-- Integer arithmetic only: Lua 5.1 has no bit operators.
+function Protocol.TokenCaps(token)
+    if type(token) ~= "number" or token < 0 or token % 1 ~= 0 then return 0 end
+    if math.floor(token / 16) % 4096 ~= Protocol.TOKEN_MARKER then return 0 end
+    return token % 16
+end
+
+-- Protocol.HasCap(caps, cap) -> whether bit `cap` (1, 2, 4 or 8) is set in `caps`.
+function Protocol.HasCap(caps, cap)
+    if type(caps) ~= "number" or type(cap) ~= "number" or cap < 1 then return false end
+    return math.floor(caps / cap) % 2 == 1
+end
+
 -- ListRequestTail returns the 6 bytes of a MSG_LIST_REQUEST payload that
 -- follow the 4-byte slot: kind, rev, item (u16 BE), offset (u16 BE). A
 -- LIST_COVERS request sends item 0 and the first library row as the offset.
-function Protocol.ListRequestTail(kind, rev, item, offset)
+-- A truthy `noHold` adds LIST_NO_HOLD to the kind byte.
+function Protocol.ListRequestTail(kind, rev, item, offset, noHold)
     local ih, il = u16(item)
     local oh, ol = u16(offset)
+    if noHold then kind = kind + Protocol.LIST_NO_HOLD end
     return { kind, rev, ih, il, oh, ol }
 end
 
