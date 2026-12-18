@@ -157,6 +157,7 @@ local function MakeRig()
             function dd:OnEnter() return false end
             function dd:OnEscape() return false end
             function dd:IsOpen() return false end
+            function dd:IsMouseOver() return self.over == true end
             rig.dd = dd
             return dd
         end,
@@ -268,6 +269,35 @@ test("losing focus puts the window's set back with one command", function()
         rig.box:SetFocus()
         rig.box:ClearFocus()
         assertEqual(#rig.sent, 1, "a second focus loss sends nothing")
+    end)
+end)
+
+test("a mouse press on a dropdown line that takes the focus first still opens that line", function()
+    With(function(rig)
+        Typing(rig)
+        local g = rig.ns.State.Get().suggest
+        rig.dd.over = true
+        rig.box:ClearFocus() -- the press takes the focus before the line hears it
+        assertEqual(rig.ns.State.Get().suggest, g, "the typed set is kept for the line")
+        assertEqual(#rig.sent, 0, "nothing sent yet")
+        rig.dd.opts.onPick({ type = "spotify", kind = rig.P.ROW_SONG, item = 1, name = "N2", sub = "S" })
+        assertEqual(rig.ns.State.Get().search, g, "the window shows the typed set")
+        assertEqual(#rig.played, 1, "the song plays")
+        WowStub.AdvanceTime(0.05)
+        assertEqual(#rig.sent, 0, "the set is not asked for again afterwards")
+    end)
+end)
+
+test("a mouse press on the dropdown that picks nothing puts the window's set back", function()
+    With(function(rig)
+        Typing(rig)
+        rig.dd.over = true
+        rig.box:ClearFocus()
+        assertEqual(#rig.sent, 0, "nothing sent at the press")
+        WowStub.AdvanceTime(0.05)
+        assertEqual(rig.ns.State.Get().suggest, nil, "ended")
+        assertEqual(#rig.sent, 1, "one command")
+        assertEqual(rig.sent[1].text, "abba", "the window's query")
     end)
 end)
 
