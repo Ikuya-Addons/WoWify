@@ -632,6 +632,98 @@ test("golden song covers: bad bodies return nil with the reason", function()
     end
 end)
 
+test("row places: the requests encode as the golden hex", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    assert(g, "golden.json has no rowPlaces section")
+    assertEqual(P.ROW_PLACES, 1, "row places flag")
+    assertEqual(P.NO_ROW_ART, 2, "no row art flag")
+    for _, name in ipairs({ "request", "searchRequest", "indexRequest", "searchRowsRequest" }) do
+        local r = g[name]
+        assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), name)
+    end
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_COVERS, 7, P.ROW_PLACES, 40)), g.request.hex:sub(9), "covers")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_SEARCH_COVERS, 7, P.ROW_PLACES, 40)),
+        g.searchRequest.hex:sub(9), "search covers")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_INDEX, 7, P.NO_ROW_ART, 0)), g.indexRequest.hex:sub(9), "index")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_SEARCH, 7, P.NO_ROW_ART, 0)),
+        g.searchRowsRequest.hex:sub(9), "search rows")
+end)
+
+test("row places: decodes file and cell rows", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    for _, name in ipairs({ "answer", "answerNone" }) do
+        local a = g[name]
+        local l, err = P.DecodeList(a.bytes)
+        assert(l, err)
+        assertEqual(l.kind, a.kind, name .. " kind")
+        assertEqual(l.rev, a.rev, name .. " rev")
+        assertEqual(l.item, a.item, name .. " item")
+        assertEqual(l.offset, a.offset, name .. " offset")
+        assertEqual(l.total, a.total, name .. " total")
+        assertEqual(l.places, true, name .. " places")
+        assertEqual(#l.rows, #a.rows, name .. " row count")
+        for i, want in ipairs(a.rows) do
+            assertEqual(l.rows[i].file, want[1], name .. " file " .. i)
+            assertEqual(l.rows[i].cell, want[2], name .. " cell " .. i)
+        end
+    end
+    local stale, err = P.DecodeList(g.answerStale.bytes)
+    assert(stale, err)
+    assertEqual(stale.status, 2, "stale status")
+    assertEqual(#stale.rows, 0, "stale has no rows")
+end)
+
+test("row places: a search covers answer decodes the same", function()
+    local P = FreshProtocol()
+    local a = golden.rowPlaces.searchAnswer
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(l.places, true, "places")
+    for i, want in ipairs(a.rows) do
+        assertEqual(l.rows[i].file, want[1], "file " .. i)
+        assertEqual(l.rows[i].cell, want[2], "cell " .. i)
+    end
+    assertEqual(l.rows[3].cell, 255, "whole file cell is kept")
+end)
+
+test("row places: item 0 stays one byte per row", function()
+    local P = FreshProtocol()
+    local a = golden.rowPlaces.oldForm
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.item, 0, "item")
+    assertEqual(l.places, nil, "not the places form")
+    assertEqual(l.total, a.total, "total")
+    assertEqual(#l.rows, #a.rows, "row count")
+    for i, want in ipairs(a.rows) do
+        assertEqual(l.rows[i], want, "plain number " .. i)
+    end
+end)
+
+test("row places: refuses cell 16 and cell 3 with file 0", function()
+    local P = FreshProtocol()
+    assert(#golden.rowPlaces.rejects >= 2, "too few reject cases")
+    for _, c in ipairs(golden.rowPlaces.rejects) do
+        local r, why = P.DecodeList(c.bytes)
+        assertEqual(r, nil, c.name)
+        assertEqual(why, c.error, c.name .. " reason")
+    end
+end)
+
+test("row places: refuses 31 rows and every truncation", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    local l, err = P.DecodeList(g.tooMany.bytes)
+    assertEqual(l, nil, "thirty-one rows")
+    assertEqual(err, "too many rows", "reason")
+    for n = 0, #g.answer.bytes - 1 do
+        assertEqual(P.DecodeList(Slice(g.answer.bytes, 1, n)), nil, "length " .. n)
+    end
+end)
+
 test("golden list: DecodeList reads the tracks body", function()
     local P = FreshProtocol()
     local g = golden.list.tracks
