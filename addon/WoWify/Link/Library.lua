@@ -351,17 +351,26 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         else
             local loaded = #open.rows
             -- An answered empty list (status "ok", no rows) is not asked again.
-            if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+            local wantsMore = loaded > 0 and WantsMore(loaded, open.total)
+            if (loaded == 0 and open.status ~= "ok") or wantsMore then
                 req = { kind = P.LIST_TRACKS, rev = rev, item = open.item, offset = loaded }
             end
-            -- The songs' pictures go after the pages, so a page never waits for them.
-            local tracker = not req and Tracker()
+            -- The songs' pictures go after the pages, so a page never waits for them,
+            -- except that a page more of songs is not urgent while a screen of rows is
+            -- loaded below the view: then the pictures of rows in view go first, once
+            -- (see SongCovers.BeforePage), and the page after them.
+            local tracker = (not req or wantsMore) and Tracker()
             if tracker then
                 local offset = ns.Link.SongCovers.Want(tracker, "library", open, rev, now, P)
                 if offset then
                     songReq = { kind = P.LIST_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+                    local SongCovers = ns.Link.SongCovers
+                    if req and not SongCovers.BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong) then
+                        songReq = nil
+                    end
                 end
             end
+            if req and songReq then return songReq end
         end
         if req then return req end
         if not split then return songReq end

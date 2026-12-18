@@ -88,7 +88,8 @@ local asked          -- the request last shown: { kind, rev, item, offset }
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local noneSince      -- when the first of the current run of "none" answers came
 local coverAskedAt, coverAsks, lastWasCover = nil, 0, false
-local shownAt        -- when the current set was first seen with the window visible
+local lastWasSong = false -- was the request last shown a song pictures request?
+local shownAt       -- when the current set was first seen with the window visible
 local coverSettle = COVER_SETTLE_FAST_SECONDS -- how long the current set waits before its covers are asked
 local lastVisible = 0
 local pending        -- commands waiting for their revisions: see Search.NewPending
@@ -150,6 +151,7 @@ local function ForgetRequests()
     FinishTrackID(nil)
     asked, retryAt, noneSince = nil, nil, nil
     coverAskedAt, coverAsks, lastWasCover = nil, 0, false
+    lastWasSong = false
     shownAt, lastVisible = nil, 0
     if songCovers then songCovers:Reset() end
 end
@@ -750,7 +752,18 @@ function Search.NextRequest(now, state, windowVisible, busy)
         if open.status == "failed" then return nil end
         local loaded = #open.rows
         -- An answered empty list (status "ok", no rows) is not asked again.
-        if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+        local wantsMore = loaded > 0 and WantsMore(loaded, open.total)
+        if (loaded == 0 and open.status ~= "ok") or wantsMore then
+            -- A page more of songs is not urgent while a screen of rows is loaded below
+            -- the view: the pictures of rows in view go first, once (see
+            -- SongCovers.BeforePage), and the page after them.
+            local tracker = wantsMore and Tracker()
+            if tracker then
+                local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
+                if offset and ns.Link.SongCovers.BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong) then
+                    return { kind = P.LIST_SEARCH_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+                end
+            end
             return { kind = P.LIST_SEARCH_TRACKS, rev = rev, item = open.item, offset = loaded }
         end
         -- The opened list's own row may still have no cover: the header shows it.
@@ -759,7 +772,8 @@ function Search.NextRequest(now, state, windowVisible, busy)
             local cover = CoverRequest(now, rev, s, open.item + 1)
             if cover then return cover end
         end
-        -- The songs' pictures go last, so neither a page nor a cover waits for them.
+        -- The songs' pictures go after the opened row's cover and after any page that is
+        -- due (a page that is not urgent is the exception, above).
         local tracker = Tracker()
         if tracker then
             local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
@@ -778,6 +792,7 @@ function Search.MarkAsked(now, request)
     asked = { kind = request.kind, rev = request.rev, item = request.item, offset = request.offset }
     retryAt = nil
     lastWasCover = request.kind == Protocol().LIST_SEARCH_COVERS
+    lastWasSong = request.kind == Protocol().LIST_SEARCH_SONG_COVERS
     if lastWasCover then
         coverAskedAt = now
         coverAsks = coverAsks + 1

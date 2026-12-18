@@ -11,7 +11,11 @@ ns.Link = ns.Link or {}
 local SongCovers = {}
 ns.Link.SongCovers = SongCovers
 
-SongCovers.REST_SECONDS = 0.4
+SongCovers.REST_SECONDS = 0.2
+-- Rows past the last visible one that are worth a picture: a page of rows, so the
+-- pictures of what a reader scrolls to next are already there. A view taller than
+-- this looks as far ahead as it is tall.
+SongCovers.AHEAD_ROWS = 40
 SongCovers.MAX_UNANSWERED = 6
 SongCovers.KEEP_LISTS = 8
 SongCovers.ASK_SPACING_SECONDS = 0.25
@@ -148,7 +152,9 @@ end
 -- Wanted(open, identity, total, rev, now, P) -> offset | nil, count
 -- total is the list's declared number of songs, nil when not known: only a known
 -- total is compared with the one the memo was made for. The window is worked out
--- from the rows loaded.
+-- from the rows loaded: the rows on screen and, below them, the larger of a view
+-- and AHEAD_ROWS. The walk goes from the top, so a row in view is always asked
+-- before a row ahead.
 function Tracker:Wanted(open, identity, total, _, now, P)
     if identity and self.memo[identity] then Touch(self, identity) end
     local rows = open and open.rows
@@ -163,7 +169,7 @@ function Tracker:Wanted(open, identity, total, _, now, P)
     local memo = Memo(self, identity, total)
     local cells = memo and memo.cells
     local first = math.max(1, self.last - self.viewRows + 1)
-    local lastRow = math.min(#rows, self.last + self.viewRows)
+    local lastRow = math.min(#rows, self.last + math.max(self.viewRows, SongCovers.AHEAD_ROWS))
     for i = first, lastRow do
         if rows[i].art == nil and not (cells and cells[i]) then
             return i - 1, math.min(P.MAX_SONG_COVER_ROWS, lastRow - i + 1)
@@ -319,6 +325,16 @@ end
 function SongCovers.Want(tracker, scope, open, rev, now, P)
     if not tracker or #open.rows == 0 or P.IsAlbumRow(open.kind) then return nil end
     return tracker:Wanted(open, SongCovers.Identity(scope, rev, open.item), open.total, rev, now, P)
+end
+
+-- BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong) -> boolean: a
+-- page of songs is due and the pictures wanted from `offset` (0-based) could go
+-- first. They do when the first missing picture is in view (not only ahead of
+-- it), a screen or more of rows is already loaded below the view, so the page is
+-- not urgent, and the request before was not a pictures one: at most one pictures
+-- request goes ahead of a due page, so a page is never starved.
+function SongCovers.BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong)
+    return offset < lastVisible and loaded - lastVisible >= viewRows and not lastWasSong
 end
 
 -- Received(tracker, list, P) -> true when the answer carries pictures (ok) or

@@ -55,10 +55,10 @@ test("nothing is asked before the view has rested", function()
     local open = Open(50)
     assertEqual(t:Wanted(open, "lib:1:2", nil, 1, 100, P), nil, "no view yet")
     assertEqual(t:SetView(5, 5, 100), 100 + SC.REST_SECONDS, "poke time")
-    assertEqual(t:Wanted(open, "lib:1:2", nil, 1, 100.2, P), nil, "still resting")
-    local offset, count = t:Wanted(open, "lib:1:2", nil, 1, 100.41, P)
+    assertEqual(t:Wanted(open, "lib:1:2", nil, 1, 100.1, P), nil, "still resting")
+    local offset, count = t:Wanted(open, "lib:1:2", nil, 1, 100.21, P)
     assertEqual(offset, 0, "first row")
-    assertEqual(count, 10, "visible rows and as many again")
+    assertEqual(count, P.MAX_SONG_COVER_ROWS, "the visible rows and a page ahead, capped by the protocol")
 end)
 
 test("a view that did not change restarts nothing", function()
@@ -69,11 +69,16 @@ test("a view that did not change restarts nothing", function()
     assertEqual(t:SetView(6, 5, 100.5) ~= nil, true, "a changed view pokes")
 end)
 
-test("a 500 song list with the view at the top asks rows 1 to 10 only", function()
+test("a 500 song list with the view at the top asks rows 1 to 45 at most", function()
     local t, now = Rested(5, 5)
     local offset, count = t:Wanted(Open(500), "i", nil, 1, now, P)
     assertEqual(offset, 0, "offset")
-    assertEqual(count, 10, "count")
+    assertEqual(count, P.MAX_SONG_COVER_ROWS, "count")
+    local open = Open(500)
+    for i = 1, 44 do open.rows[i].art = 0; open.rows[i].cell = 0 end
+    local offset2, count2 = t:Wanted(open, "i", nil, 1, now, P)
+    assertEqual(offset2, 44, "row 45 is the last of the window")
+    assertEqual(count2, 1, "only that row")
 end)
 
 test("the first row without an answer starts the range", function()
@@ -82,14 +87,14 @@ test("the first row without an answer starts the range", function()
     for i = 1, 3 do open.rows[i].art = (i == 2) and 0 or 2; open.rows[i].cell = 0 end
     local offset, count = t:Wanted(open, "i", nil, 1, now, P)
     assertEqual(offset, 3, "rows 1 to 3 are answered")
-    assertEqual(count, 7, "to the end of the window")
+    assertEqual(count, 30, "up to the protocol's row limit, inside the window")
 end)
 
 test("rows above the window are not asked", function()
     local t, now = Rested(100, 8)
     local offset, count = t:Wanted(Open(500), "i", nil, 1, now, P)
     assertEqual(offset, 92, "first row of the window is 93")
-    assertEqual(count, 16, "window is 93 to 108")
+    assertEqual(count, 30, "window is 93 to 140, capped by the protocol")
 end)
 
 test("the count is capped and ends inside the window", function()
@@ -110,10 +115,10 @@ test("a fling asks nothing until the last change has rested, then for the final 
     local t = Fresh()
     local open = Open(500)
     for i = 1, 20 do t:SetView(i * 20, 5, 100 + i * 0.005) end
-    assertEqual(t:Wanted(open, "i", nil, 1, 100.3, P), nil, "too soon after the last change")
+    assertEqual(t:Wanted(open, "i", nil, 1, 100.2, P), nil, "too soon after the last change")
     local offset, count = t:Wanted(open, "i", nil, 1, 100.1 + SC.REST_SECONDS + 0.01, P)
-    assertEqual(offset, 395, "the window of the final position, 396 to 405")
-    assertEqual(count, 10, "count")
+    assertEqual(offset, 395, "the window of the final position, 396 to 445")
+    assertEqual(count, 30, "count, capped by the protocol")
 end)
 
 test("an album, a failed list and an empty list yield nothing", function()
@@ -129,8 +134,42 @@ end)
 test("a row answered with no picture is never asked again", function()
     local t, now = Rested(5, 5)
     local open = Open(50)
-    for i = 1, 10 do open.rows[i].art = 0; open.rows[i].cell = 0 end
+    for i = 1, 45 do open.rows[i].art = 0; open.rows[i].cell = 0 end
     assertEqual(t:Wanted(open, "i", nil, 1, now, P), nil, "everything in the window is answered")
+end)
+
+test("the window reaches a page of rows ahead of the view", function()
+    assertEqual(SC.AHEAD_ROWS, 40, "a page of rows")
+    local t, now = Rested(10, 10)
+    local offset, count = t:Wanted(Open(100), "i", nil, 1, now, P)
+    assertEqual(offset, 0, "offset")
+    assertEqual(count, 30, "rows 1 to 50 are the window, capped by the protocol's row limit")
+    local all = Open(100)
+    for i = 1, 50 do all.rows[i].art = 0; all.rows[i].cell = 0 end
+    assertEqual(t:Wanted(all, "i", nil, 1, now, P), nil, "rows 1 to 50 answered: nothing more is in the window")
+    all.rows[50].art = nil
+    local offset2, count2 = t:Wanted(all, "i", nil, 1, now, P)
+    assertEqual(offset2, 49, "row 50 is the last of the window")
+    assertEqual(count2, 1, "only that row")
+end)
+
+test("a view taller than a page still reaches its own height ahead", function()
+    local t, now = Rested(10, 50)
+    local open = Open(200)
+    for i = 1, 59 do open.rows[i].art = 0; open.rows[i].cell = 0 end
+    local offset, count = t:Wanted(open, "i", nil, 1, now, P)
+    assertEqual(offset, 59, "row 60 is the last of the window")
+    assertEqual(count, 1, "only that row")
+    open.rows[60].art = 0
+    assertEqual(t:Wanted(open, "i", nil, 1, now, P), nil, "nothing past row 60")
+end)
+
+test("the view rests for two tenths of a second", function()
+    local t = Fresh()
+    assertEqual(SC.REST_SECONDS, 0.2, "rest")
+    t:SetView(5, 5, 100)
+    assertEqual(t:Wanted(Open(50), "i", nil, 1, 100.19, P), nil, "still resting")
+    assertEqual(t:Wanted(Open(50), "i", nil, 1, 100.2, P), 0, "rested")
 end)
 
 test("asks keep their spacing", function()
@@ -281,7 +320,7 @@ test("ResetView keeps the memo and a reopened list asks nothing for rows it know
     local open = Open(50)
     Ask(t, open, "lib:1:2", now)
     local answers = {}
-    for i = 1, 10 do answers[i] = { file = 2, cell = i - 1 } end
+    for i = 1, 45 do answers[i] = { file = 2, cell = (i - 1) % 16 } end
     t:Fold(open, Answer(0, 0, answers), "lib:1:2")
     t:ResetView()
     assertEqual(t:Wanted(open, "lib:1:2", nil, 1, now + 10, P), nil, "view is gone")
@@ -376,7 +415,7 @@ end)
 test("a view with no rows to show or a last row past the list asks nothing", function()
     local t = Fresh()
     t:SetView(5, 0, 100)
-    assertEqual(t:Wanted(Open(50), "i", nil, 1, 101, P), nil, "no rows fit")
+    assertEqual(t:Wanted(Open(50), "i", nil, 1, 101, P), 5, "no rows fit: only the rows ahead are asked")
     t:SetView(5, nil, 102)
     assertEqual(t:Wanted(Open(50), "i", nil, 1, 103, P), nil, "no row count")
     t:SetView(80, 5, 104)
@@ -649,7 +688,7 @@ test("rows answered no picture are marked and not asked again", function()
     local open = Open(50)
     t:SetView(5, 5, 0)
     local none = {}
-    for i = 1, 10 do none[i] = { file = 0, cell = 0 } end
+    for i = 1, 45 do none[i] = { file = 0, cell = 0 } end
     local times = Run(t, open, 30, Answer(0, 0, none))
     assertEqual(#times, 1, "one ask resolves the window")
 end)
@@ -666,8 +705,8 @@ end)
 
 test("two windows reporting in turn restart nothing once each has reported", function()
     local t = Fresh()
-    assertEqual(t:SetView(8, 12, 100, "small"), 100.4, "the first report")
-    assertEqual(t:SetView(20, 12, 100.1, "full"), 100.5, "the second window is the one that counts")
+    assertEqual(t:SetView(8, 12, 100, "small"), 100.2, "the first report")
+    assertEqual(t:SetView(20, 12, 100.1, "full"), 100.3, "the second window is the one that counts")
     for i = 1, 6 do
         assertEqual(t:SetView(8, 12, 100.1 + i * 0.01, "small"), nil, "a refresh of the first changes nothing")
         assertEqual(t:SetView(20, 12, 100.1 + i * 0.01, "full"), nil, "a refresh of the second changes nothing")
