@@ -416,7 +416,7 @@ Pump = function()
             c.left = c.left - 1
             stats.commandRepeats = stats.commandRepeats + 1
             queue[#queue + 1] = showing
-            queue[#queue + 1] = { ask = true }
+            queue[#queue + 1] = { ask = true, of = c }
         end
     end
     showing = nil
@@ -705,7 +705,7 @@ function Session.Command(payload, watchKeys, supersedes)
     command.done = done
     stats.commands = stats.commands + 1
     queue[#queue + 1] = { bytes = frame, command = command }
-    queue[#queue + 1] = { ask = true } -- its slot is chosen when it is shown: see Pump
+    queue[#queue + 1] = { ask = true, of = command } -- its slot is chosen when it is shown: see Pump
     nextHeartbeatAt = Now() + HEARTBEAT_SECONDS
     Pump()
     return true, withdrawn
@@ -740,24 +740,33 @@ end
 local AskNext -- the chain of asks, defined with Tick
 
 -- A state answer was just applied: every command it confirmed has had its
--- effect, so its repeats and follow-up requests are dropped instead of being
--- shown (and read) for nothing. Commands not yet confirmed, or of other
--- kinds, stay as they are.
+-- effect, so its unsent repeats are dropped instead of being shown (and read)
+-- for nothing. The follow-up request of a confirmed SEARCH command goes with
+-- them: it was only there to bring the confirmation back. Any other command's
+-- follow-up stays, because it also picks up what changes a moment after the
+-- command (a new cover, the queue, the settled position). Commands not yet
+-- confirmed, or of other kinds, stay as they are.
 local function PruneConfirmed()
-    local kept, i = {}, 1
-    while i <= #queue do
-        local item = queue[i]
-        if item.command and item.command.done() then
-            if queue[i + 1] and queue[i + 1].ask then i = i + 1 end
+    local dropAsksOf = {}
+    local function Settled(command)
+        if command.kind == "search" and command.done() then dropAsksOf[command] = true end
+    end
+    local kept = {}
+    for _, item in ipairs(queue) do
+        if item.command then
+            Settled(item.command)
+            if not item.command.done() then kept[#kept + 1] = item end
         else
             kept[#kept + 1] = item
         end
-        i = i + 1
     end
-    queue = kept
     if showing and showing.command and showing.command.done() then
         showing.command.left = 0
-        if queue[1] and queue[1].ask then table.remove(queue, 1) end
+        Settled(showing.command)
+    end
+    queue = {}
+    for _, item in ipairs(kept) do
+        if not (item.ask and item.of and dropAsksOf[item.of]) then queue[#queue + 1] = item end
     end
 end
 

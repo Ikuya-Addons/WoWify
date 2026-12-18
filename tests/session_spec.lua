@@ -1331,7 +1331,7 @@ local function ConfirmingCompanion(ns, disk, seconds, titleOf, onCommand)
     end
 end
 
-test("a confirmed command's queued repeat and follow-up are dropped when its state answer is applied", function()
+test("a confirmed search command's queued repeat and follow-up are dropped when its state answer is applied", function()
     local ns, disk = Fresh()
     Connected(ns, disk)
     Step(2)
@@ -1341,7 +1341,7 @@ test("a confirmed command's queued repeat and follow-up are dropped when its sta
     ns.State.Subscribe("title", function(_, s)
         if s.title == "B" and not appliedAt then appliedAt = GetTime() end
     end)
-    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }, "search"), true, "accepted")
     ConfirmingCompanion(ns, disk, 2.5, function() return "B" end)
     assert(appliedAt, "the effect was seen")
     local after = 0
@@ -1355,33 +1355,87 @@ test("a confirmed command's queued repeat and follow-up are dropped when its sta
     ns.Link.Session.Stop()
 end)
 
-test("a state answer whose request is answered releases the strip at once", function()
+-- The frames of `log` shown after `at` (exclusive) up to `within` seconds later.
+local function ShownAfter(log, at, within, msgType)
+    local n = 0
+    for _, e in ipairs(log) do
+        if e.at > at + 0.001 and e.at <= at + within and e.type == msgType then n = n + 1 end
+    end
+    return n
+end
+
+test("a confirmed command of another kind keeps its follow-up state request, its repeat is dropped", function()
     local ns, disk = Fresh()
     Connected(ns, disk)
     Step(2)
     local P = ns.Link.Protocol
     local log = RecordFrames(ns)
-    local appliedAt, shownBefore
+    local appliedAt
     ns.State.Subscribe("title", function(_, s)
-        if s.title == "B" and not appliedAt then appliedAt, shownBefore = GetTime(), #log end
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    ConfirmingCompanion(ns, disk, 2.5, function() return "B" end)
+    assert(appliedAt, "the effect was seen")
+    assertEqual(ShownAfter(log, appliedAt, 1.5, P.MSG_COMMAND), 0, "the command is not repeated")
+    assert(ShownAfter(log, appliedAt, 1.5, P.MSG_REQUEST) >= 1, "the follow-up state request still goes out")
+    ns.Link.Session.Stop()
+end)
+
+test("a hello queued between a search command and its follow-up does not leave the follow-up behind", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(5.5) -- no answer for longer than a heartbeat and two seconds: a hello is due
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }, "search"), true, "accepted")
+    ConfirmingCompanion(ns, disk, 6, function() return "B" end)
+    assert(#OfType(log, P.MSG_HELLO) >= 1, "a hello went out between")
+    assert(appliedAt, "the effect was seen")
+    assertEqual(ShownAfter(log, appliedAt, 1, P.MSG_REQUEST), 0, "no orphaned follow-up request")
+    ns.Link.Session.Stop()
+end)
+
+test("a state answer whose request is answered releases the strip at once", function()
+    local ns, disk = Fresh()
+    ns.Player = { IsShown = function() return true end, IsQueueTabVisible = function() return true end }
+    Connected(ns, disk)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("queueRev", function(_, s)
+        if s.queueRev == 7 and not appliedAt then appliedAt = GetTime() end
     end)
     assertEqual(ns.Link.Session.Request(), true, "a request goes out")
     local answered
-    for _ = 1, 100 do
-        WowStub.AdvanceTime(0.05)
+    for _ = 1, 500 do
+        WowStub.AdvanceTime(0.01)
         local f = OnStrip(ns)
         if f and f.msgType == P.MSG_REQUEST and not answered then
             answered = true
-            Answer(ns, disk, "0badcafe", GenOf(f), Body("B", true, 0, 100))
+            local b = Body("A", true, 0, 100)
+            b[#b + 1] = 0x13
+            b[#b + 1] = 7 -- a new queue revision: the queue is asked for next
+            Answer(ns, disk, "0badcafe", GenOf(f), b)
         end
         if appliedAt then break end
     end
     assert(appliedAt, "the answer was applied")
-    -- What is asked next (the chain of asks runs when the state is applied) is
-    -- not held back for the rest of the dwell of the request just answered.
-    local nextAt = log[shownBefore + 1] and log[shownBefore + 1].at
-    assert(nextAt, "a frame followed the answer")
-    assert(nextAt - appliedAt <= 0.15, "the next frame waited " .. (nextAt - appliedAt) .. " s")
+    -- The queue request that the new revision calls for is shown at once, not
+    -- after the rest of the dwell of the state request just answered (a plain
+    -- state request is held a second).
+    local queueAt
+    for _ = 1, 30 do
+        for _, e in ipairs(OfType(log, P.MSG_QUEUE_REQUEST)) do queueAt = queueAt or e.at end
+        if queueAt then break end
+        WowStub.AdvanceTime(0.01)
+    end
+    assert(queueAt, "the queue was asked for")
+    assert(queueAt - appliedAt <= 0.05, "the queue request waited " .. (queueAt - appliedAt) .. " s")
     ns.Link.Session.Stop()
 end)
 
@@ -2187,8 +2241,8 @@ test("rows are asked for in the frame the state answer with the new search revis
     end)
     assertEqual(ns.Link.Search.Submit("abba"), true, "submitted")
     local seen = {}
-    for _ = 1, 12 * 20 do
-        WowStub.AdvanceTime(0.05)
+    for _ = 1, 12 * 100 do
+        WowStub.AdvanceTime(0.01)
         local f = OnStrip(ns)
         if f and not seen[f.msgType .. ":" .. (f.seq or 0) .. ":" .. (f.payload and f.payload[4] or 0)] then
             if f.msgType == P.MSG_COMMAND then
@@ -2214,9 +2268,12 @@ test("rows are asked for in the frame the state answer with the new search revis
         if e.payload[5] == P.LIST_SEARCH then listAt = e.at break end
     end
     assert(listAt, "the rows were asked for")
-    -- The frame on the strip keeps its short dwell (the companion must get to
-    -- see it), so at most that dwell's remainder is waited.
-    assert(listAt - appliedAt <= 0.15, "rows asked " .. (listAt - appliedAt) .. " s after the revision was applied")
+    -- Not 0.05 s: when the state is applied the follow-up request of the command
+    -- is on the strip, shown 0.2 s before (the read comes 0.5 s after the first
+    -- request, the follow-up follows it by the 0.3 s command dwell). That frame
+    -- keeps its full 0.3 s dwell so the companion is sure to see it, which
+    -- leaves 0.1 s to wait.
+    assert(listAt - appliedAt <= 0.12, "rows asked " .. (listAt - appliedAt) .. " s after the revision was applied")
     ns.Link.Session.Stop()
 end)
 
