@@ -45,6 +45,20 @@ local function Many(n, prefix)
     return out
 end
 
+test("suggest: a result line carries the row's cell", function()
+    Fresh()
+    local library = Row(P.ROW_PLAYLIST, "Mix")
+    library.art, library.cell = 2, 6
+    local spotify = Row(P.ROW_ALBUM, "Mixtape")
+    spotify.art, spotify.cell = 3, 255
+    local plain = Row(P.ROW_ALBUM, "Mixed")
+    local lines = S.Build({ typed = "mix", recents = {}, libraryRows = { library },
+        spotify = { arrived = true, rows = { spotify, plain } } })
+    assertEqual(lines[1].cell, 6, "a library line")
+    assertEqual(lines[2].cell, 255, "a Spotify line")
+    assertEqual(lines[3].cell, nil, "no cell stays none")
+end)
+
 test("the limits are the ones the list is built for", function()
     Fresh()
     assertEqual(S.MAX_VISIBLE, 8, "MAX_VISIBLE")

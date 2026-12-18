@@ -200,10 +200,19 @@ test("the Playlists window's row drawing reads a search row", function()
         "3 songs", "library rows are as before")
 end)
 
+test("search ui: a result row keeps its cell", function()
+    local S = Fresh()
+    local withCell = Row(P.ROW_ALBUM, "Al")
+    withCell.art, withCell.cell = 4, 9
+    local out = S.BuildRows(Results({ withCell, Row(P.ROW_ALBUM, "Bl") }))
+    assertEqual(out[2].cell, 9, "the cell")
+    assertEqual(out[3].cell, nil, "no cell stays none")
+end)
+
 test("a search row's cover is the cell of its place in the set, on the sheet it names", function()
     local _, ns = Fresh()
     local Browser = ns.Browser
-    local l, r, t, b = Browser.CoverCell(17, P.COVER_SHEET_SIDE)
+    local l, r, t, b = Browser.CoverRect(17, nil)
     assertEqual(l, 0.25, "row 17 is cell 1 of the second sheet")
     assertEqual(r, 0.5)
     assertEqual(t, 0)

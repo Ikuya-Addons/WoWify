@@ -291,17 +291,28 @@ function Browser.CoverPath(data)
     return ns.Player.ArtFilePath(data.art)
 end
 
--- Browser.CoverCell(item, side) -> left, right, top, bottom
+-- Browser.CoverRect(item, cell) -> left, right, top, bottom
 --
--- The part of a cover sheet that holds library row `item` (0-based), as
--- texture coordinates: `side` covers along each edge, row `item` in cell
--- item % (side * side), cells counted along the rows from the top left. The
--- whole picture when there is no item or no sheet.
-function Browser.CoverCell(item, side)
-    if type(item) ~= "number" or type(side) ~= "number" or side < 1 then
+-- The one place every draw site takes a row's cover rectangle from. `cell` is
+-- the row's own cell (0 to 15 of the sheet, or 255 for a whole file) when the
+-- companion placed it; nil means the older form, where row `item` (0-based)
+-- sits in cell item % (side * side) of its sheet. The whole picture when there
+-- is neither a cell nor a numeric item. Returns four numbers, builds nothing.
+function Browser.CoverRect(item, cell)
+    local protocol = ns.Link and ns.Link.Protocol
+    local side = protocol and protocol.COVER_SHEET_SIDE or 4
+    if cell ~= nil then
+        return Browser.CellRect(cell, side)
+    end
+    if type(item) ~= "number" then
         return 0, 1, 0, 1
     end
     return Browser.CellRect(item % (side * side), side)
+end
+
+-- Temporary: the Full Player still calls this; it goes with its move to CoverRect.
+function Browser.CoverCell(item)
+    return Browser.CoverRect(item, nil)
 end
 
 -- Browser.CellRect(cell, side) -> left, right, top, bottom
@@ -928,8 +939,8 @@ function Browser.BuildDetailHeader(strip, handlers)
         -(DETAIL_NAME_HEIGHT + ROW_LINE_GAP + DETAIL_META_HEIGHT + DETAIL_PLAY_GAP))
 end
 
--- The opened list's cover: cell `cellItem` of the cover sheet `artFile`, the
--- heart for Liked Songs, or nothing when it has none.
+-- The opened list's cover: cell `artCell` of the cover sheet `artFile` (the
+-- place of row `cellItem` when the row has no cell), the heart for Liked Songs, or nothing when it has none.
 local function UpdateDetailCover(strip, model)
     local cover = strip.Cover
     if model.liked then
@@ -953,7 +964,7 @@ local function UpdateDetailCover(strip, model)
     cover:SetSize(DETAIL_COVER_SIZE, DETAIL_COVER_SIZE)
     cover:SetPoint("TOPLEFT", strip, "TOPLEFT", ROW_PADDING, 0)
     cover:SetTexture(path)
-    cover:SetTexCoord(Browser.CoverCell(model.cellItem or 0, ns.Link.Protocol.COVER_SHEET_SIDE))
+    cover:SetTexCoord(Browser.CoverRect(model.cellItem or 0, model.artCell))
     cover:SetVertexColor(1, 1, 1, 1)
     cover:Show()
 end
@@ -976,8 +987,8 @@ function Browser.FitButton(button, text)
 end
 
 -- Browser.UpdateDetailHeader(strip, model) draws an opened list's header.
--- model = { open, artFile, cellItem, playShown, liked }: `open` is the opened
--- list ({ name, kind, sub, total }), `artFile` and `cellItem` name its cover,
+-- model = { open, artFile, artCell, cellItem, playShown, liked }: `open` is the opened
+-- list ({ name, kind, sub, total }), `artFile`, `artCell` and `cellItem` name its cover,
 -- `liked` shows the heart instead.
 function Browser.UpdateDetailHeader(strip, model)
     strip.Play:SetShown(model.playShown == true)
@@ -1028,6 +1039,7 @@ local function UpdateHeaderStrip(strip)
     Browser.UpdateDetailHeader(strip, {
         open = open,
         artFile = row and row.art or nil,
+        artCell = row and row.cell or nil,
         cellItem = open and open.item or nil,
         playShown = Browser.ShowPlayButton(pick ~= nil),
         liked = open ~= nil and open.kind == ns.Link.Protocol.ROW_LIKED,
@@ -1278,7 +1290,7 @@ local function RenderRowFor(button, data, picking, isFirstBind)
         if isIcon then
             cover:SetTexCoord(0, 1, 0, 1)
         else
-            cover:SetTexCoord(Browser.CoverCell(data.item, ns.Link.Protocol.COVER_SHEET_SIDE))
+            cover:SetTexCoord(Browser.CoverRect(data.item, data.cell))
         end
         local tint = isIcon and theme.buttonIcon
         if tint then

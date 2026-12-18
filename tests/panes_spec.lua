@@ -607,6 +607,19 @@ test("index rows get a header before the first recent, playlist and album row", 
     assertEqual(out[9].sub, "Artist")
 end)
 
+test("panes: an index row keeps its cell through the list model", function()
+    local List = FreshList()
+    local view = { mode = "index", total = 2, loading = false, failed = false, rows = {
+        { kind = P.ROW_PLAYLIST, name = "A", sub = "", count = 3, art = 4, cell = 7 },
+        { kind = P.ROW_PLAYLIST, name = "B", sub = "", count = 3, art = 4 },
+    } }
+    local out = List.BuildLibraryRows(view, P)
+    local rows = {}
+    for _, r in ipairs(out) do if r.type == "index" then rows[#rows + 1] = r end end
+    assertEqual(rows[1].cell, 7, "the cell")
+    assertEqual(rows[2].cell, nil, "no cell stays none")
+end)
+
 test("a loading or failed index ends with a status row", function()
     local List = FreshList()
     local rows = { { kind = P.ROW_LIKED, name = "Liked Songs", sub = "", count = 1 } }

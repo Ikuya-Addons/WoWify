@@ -289,13 +289,36 @@ end)
 
 test("a row's cover is its cell of the sheet", function()
     local Browser = FreshBrowser()
-    local function cell(item) return { Browser.CoverCell(item, 4) } end
+    local function cell(item) return { Browser.CoverRect(item, nil) } end
     assertEqual(table.concat(cell(0), " "), "0 0.25 0 0.25", "the first cell is the top left")
     assertEqual(table.concat(cell(3), " "), "0.75 1 0 0.25", "the end of the first row")
     assertEqual(table.concat(cell(4), " "), "0 0.25 0.25 0.5", "the second row")
     assertEqual(table.concat(cell(15), " "), "0.75 1 0.75 1", "the last cell")
     assertEqual(table.concat(cell(21), " "), "0.25 0.5 0.25 0.5", "row 21 is cell 5 of the next sheet")
-    assertEqual(table.concat({ Browser.CoverCell(nil, 4) }, " "), "0 1 0 1", "no item: the whole picture")
+    assertEqual(table.concat({ Browser.CoverRect(nil, nil) }, " "), "0 1 0 1", "no item: the whole picture")
+end)
+
+test("CoverRect with no cell is the old position by row", function()
+    local Browser = FreshBrowser()
+    local function rect(item) return table.concat({ Browser.CoverRect(item, nil) }, " ") end
+    assertEqual(rect(0), "0 0.25 0 0.25", "item 0 is cell 0")
+    assertEqual(rect(5), "0.25 0.5 0.25 0.5", "item 5 is cell 5")
+    assertEqual(rect(16), "0 0.25 0 0.25", "item 16 is cell 0 of the next sheet")
+    assertEqual(rect(17), "0.25 0.5 0 0.25", "item 17 is cell 1")
+end)
+
+test("CoverRect with a cell uses the cell", function()
+    local Browser = FreshBrowser()
+    local function rect(item, cell) return table.concat({ Browser.CoverRect(item, cell) }, " ") end
+    assertEqual(rect(5, 3), "0.75 1 0 0.25", "the cell, not the row's place")
+    assertEqual(rect(5, 255), "0 1 0 1", "255 is the whole picture")
+    assertEqual(rect(5, 16), "0 1 0 1", "a number past the sheet is the whole picture")
+end)
+
+test("CoverRect without a number item is the whole picture", function()
+    local Browser = FreshBrowser()
+    assertEqual(table.concat({ Browser.CoverRect(nil, nil) }, " "), "0 1 0 1", "no item")
+    assertEqual(table.concat({ Browser.CoverRect("x", nil) }, " "), "0 1 0 1", "not a number")
 end)
 
 test("the art files to load ahead are the new ones the rows name, each once", function()
@@ -611,6 +634,37 @@ test("RenderRow draws a song picture, an index cover, the same picture again, no
     local sets = cover.sets
     Browser.RenderRow(button, SongRow(11, 15))
     assertEqual(cover.sets, sets, "nothing set for an unchanged cover")
+end)
+
+test("an index row bound with a cell draws that cell", function()
+    local Browser, ns, button = RowRig()
+    local P = ns.Link.Protocol
+    local row = IndexRow(P, 7)
+    row.item, row.cell = 5, 3
+    Browser.RenderRow(button, row)
+    assertEqual(button.texture.coord, "0.75 1 0 0.25", "the given cell")
+    row = IndexRow(P, 7)
+    row.item = 5
+    Browser.RenderRow(button, row)
+    assertEqual(button.texture.coord, "0.25 0.5 0.25 0.5", "no cell: the row's place")
+end)
+
+test("the detail header draws the opened row's cell", function()
+    local Browser, ns = RowRig()
+    local P = ns.Link.Protocol
+    local cover = FakeTexture()
+    local function Label()
+        return { SetTextTruncated = function() end, SetText = function() end, GetWidth = function() return 0 end }
+    end
+    local strip = { Cover = cover, Meta = Label(), Name = Label(), Play = { SetShown = function() end } }
+    strip.Cover.SetSize = function() end
+    local model = { open = { name = "L", kind = P.ROW_PLAYLIST, sub = "", total = 3 }, artFile = 4, cellItem = 5,
+        artCell = 3, playShown = false, liked = false }
+    Browser.UpdateDetailHeader(strip, model)
+    assertEqual(cover.coord, "0.75 1 0 0.25", "the row's cell")
+    model.artCell = nil
+    Browser.UpdateDetailHeader(strip, model)
+    assertEqual(cover.coord, "0.25 0.5 0.25 0.5", "no cell: the row's place")
 end)
 
 test("RenderRow keeps a song row without room plain, and hides an index cover under it", function()

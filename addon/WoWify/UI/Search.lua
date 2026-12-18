@@ -106,7 +106,7 @@ function Search.BuildRows(view)
                 out[#out + 1] = { type = "header", text = Search.HeadingText(r.kind, view.depth) }
             end
             out[#out + 1] = { type = "index", search = true, item = i - 1, kind = r.kind, name = r.name,
-                sub = r.sub, count = r.count, art = r.art }
+                sub = r.sub, count = r.count, art = r.art, cell = r.cell }
         end
     else
         return out
@@ -673,6 +673,7 @@ local function UpdateHeaderStrip(strip)
         ns.Browser.UpdateDetailHeader(strip.Detail, {
             open = open,
             artFile = row and row.art or nil, -- a cover that has not arrived shows none
+            artCell = row and row.cell or nil,
             cellItem = open and open.item or nil,
             playShown = true, -- an opened list has songs to start from the top
             liked = false,

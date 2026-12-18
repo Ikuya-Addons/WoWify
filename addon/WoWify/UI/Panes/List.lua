@@ -126,7 +126,7 @@ function List.BuildLibraryRows(view, protocol)
                 out[#out + 1] = { type = "header", kind = kind }
             end
             out[#out + 1] = { type = "index", item = i - 1, kind = kind, name = r.name,
-                sub = r.sub, count = r.count, art = r.art }
+                sub = r.sub, count = r.count, art = r.art, cell = r.cell }
         end
     end
     if view.failed then

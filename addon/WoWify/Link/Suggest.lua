@@ -3,8 +3,9 @@ local _, ns = ...
 -- Suggest: the lines of the suggestion list under a search box, and how a
 -- match is ranked. Pure logic: no frames, no timers. A line is one of
 --   { type = "recent", text }
---   { type = "library", item, kind, name, sub, art, count }   item: 0-based row of the library index
---   { type = "spotify", item, kind, name, sub, art, count }   item: 0-based row of the search result
+--   { type = "library", item, kind, name, sub, art, cell, count }   item: 0-based row of the library index
+--   { type = "spotify", item, kind, name, sub, art, cell, count }   item: 0-based row of the search result
+-- (`art` is the picture's file and `cell` its cell, nil for the place item % 16)
 -- (both with `label`: what the line is, then its sub, see Suggest.Label)
 --   { type = "searching" }                                     always last, cannot be picked
 --   { type = "clear" }                                         last when present
@@ -96,7 +97,7 @@ end
 
 local function ResultLine(kind, item, row)
     return { type = kind, item = item, kind = row.kind, name = row.name,
-        sub = row.sub, art = row.art, count = row.count, label = Suggest.Label(row.kind, row.sub) }
+        sub = row.sub, art = row.art, cell = row.cell, count = row.count, label = Suggest.Label(row.kind, row.sub) }
 end
 
 -- The kind family a playlist or album line is compared within; nil for any other.

@@ -170,6 +170,7 @@ local function AsRow(line)
     scratch.search = line.type == "spotify"
     scratch.item, scratch.kind, scratch.name = line.item, line.kind, line.name
     scratch.sub, scratch.art, scratch.count = line.sub, line.art, line.count
+    scratch.cell = line.cell
     return scratch
 end
 
@@ -185,8 +186,8 @@ end
 
 -- Suggest.PictureFor(line) -> path, kind, left, right, top, bottom | nil
 -- kind "cover": a stored cover and its cell; "icon": the Liked Songs heart;
--- "glass": a recent search's magnifier. A line with no stored cover has none:
--- nothing is fetched for the dropdown.
+-- "glass": a recent search's magnifier. A line whose cover has not arrived has
+-- none; the cell is the line's own, or the row's place when it has none.
 function Suggest.PictureFor(line)
     local kind = line.type
     if kind == "recent" then return GLASS_TEXTURE, "glass", 0, 1, 0, 1 end
@@ -194,7 +195,7 @@ function Suggest.PictureFor(line)
     local path, isIcon = ns.Browser.CoverPath(AsRow(line))
     if not path then return nil end
     if isIcon then return path, "icon", 0, 1, 0, 1 end
-    return path, "cover", ns.Browser.CoverCell(line.item, ns.Link.Protocol.COVER_SHEET_SIDE)
+    return path, "cover", ns.Browser.CoverRect(line.item, line.cell)
 end
 
 -- ============================================================================
