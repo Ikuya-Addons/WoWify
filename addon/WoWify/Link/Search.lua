@@ -534,6 +534,11 @@ function Search.RestoreOpen(open, rev)
     return true
 end
 
+-- Rows, from the loaded end, still wanted by an opened list?
+local function WantsMore(loaded, total)
+    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
+end
+
 -- The 1-based index of the last row of an opened list that is on screen. The
 -- songs' pictures are asked for once the view has rested (see SongCovers).
 -- `reporter` (optional, any value) names the window that reports: two windows
@@ -541,8 +546,14 @@ end
 -- that window's previous one asks nothing new of the song pictures.
 function Search.SetLastVisible(index, reporter)
     if Stale() then return false end
-    lastVisible = tonumber(index) or 0
+    -- A view that comes within the look-ahead of the loaded end asks for the next
+    -- page now, not at the next tick (once, on the way in).
     local s = ns.State.Get().search
+    local open = s and s.status == "ok" and s.open
+    local live = open and open.status == "ok"
+    local wantedBefore = live and WantsMore(#open.rows, open.total)
+    lastVisible = tonumber(index) or 0
+    if live and not wantedBefore and WantsMore(#open.rows, open.total) then Poke() end
     local tracker = lastVisible >= 1 and s and s.open and Tracker()
     if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime(), reporter)) end
 end
@@ -589,11 +600,6 @@ function Search.AutoAction(enabled, text, current)
         return "clear"
     end
     return nil
-end
-
--- Rows, from the loaded end, still wanted by an opened list?
-local function WantsMore(loaded, total)
-    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
 end
 
 -- The covers request that is due now, or nil: from the first result row

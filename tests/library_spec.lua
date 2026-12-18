@@ -2041,3 +2041,35 @@ test("a list that stays open across a revision change keeps room for its picture
     assertEqual(open.rows[1].art, nil, "the old pictures are gone")
     assertEqual(open.songArt, true, "the room stays, so rows do not shift twice")
 end)
+
+test("a view that comes within the look-ahead of the end asks for the next page at once", function()
+    local ns, L = WithOpenList(100, 300)
+    local pokes = 0
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(10)
+    assertEqual(pokes, 0, "far from the end: nothing")
+    L.SetLastVisible(70)
+    assertEqual(pokes, 1, "within the look-ahead: asked at once")
+    L.SetLastVisible(72)
+    assertEqual(pokes, 1, "still within it: not again")
+    L.SetLastVisible(10)
+    L.SetLastVisible(71)
+    assertEqual(pokes, 2, "out and in again: once more")
+end)
+
+test("a list that is complete or still loading is never poked for", function()
+    local ns, L = WithOpenList(30, 30)
+    local pokes = 0
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(1)
+    L.SetLastVisible(30)
+    assertEqual(pokes, 0, "complete")
+    ns, L = Fresh()
+    Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3)) end)
+    L.Open(1)
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(1)
+    L.SetLastVisible(50)
+    assertEqual(ns.State.Get().openList.status, "loading", "still loading")
+    assertEqual(pokes, 0, "loading")
+end)

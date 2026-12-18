@@ -773,7 +773,13 @@ end
 -- showing one list each report under their own name, and a report equal to
 -- that window's previous one asks nothing new of the song pictures.
 function Library.SetLastVisible(index, reporter)
+    -- A view that comes within the look-ahead of the loaded end asks for the next
+    -- page now, not at the next tick (once, on the way in).
+    local open = ns.State.Get().openList
+    local live = open and open.status == "ok"
+    local wantedBefore = live and WantsMore(#open.rows, open.total)
     lastVisible = tonumber(index) or 0
+    if live and not wantedBefore and WantsMore(#open.rows, open.total) then PokeSession() end
     local tracker = lastVisible >= 1 and ns.State.Get().openList and Tracker()
     if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime(), reporter)) end
 end
