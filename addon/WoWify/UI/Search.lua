@@ -842,8 +842,17 @@ local function BuildInput()
         UpdateInput()
         -- A typing session that led nowhere: the window's own set is put back. A
         -- pick or Enter has promoted or searched already, so this does nothing then.
+        -- Pressing the mouse on a line of the dropdown takes the focus before the
+        -- line hears the press: the set that line belongs to is kept until the
+        -- press has been handled, and put back a moment later if nothing picked it.
         typingSeq = typingSeq + 1
-        Link().Restore()
+        if dd and dd:IsMouseOver() then
+            C_Timer.After(0, function()
+                if not box:HasFocus() then Link().Restore() end
+            end)
+        else
+            Link().Restore()
+        end
         if dd then dd:OnFocusLost() end
     end)
     box:SetScript("OnTextChanged", OnTextChanged)
