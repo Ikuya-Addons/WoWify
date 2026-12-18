@@ -25,29 +25,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Same Lua specs CI runs, same interpreter and command, before anything is built.
-  lua:
-    runs-on: ubuntu-latest
+  # Every check of the CI workflow, before anything is built.
+  checks:
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Ikuya-Addons/ikuya-addons-companion
-          path: _companion
-          persist-credentials: false
-      - name: Put the companion beside this repository
-        run: ln -s "$GITHUB_WORKSPACE/_companion" "$GITHUB_WORKSPACE/../companion"
-      - name: Install Lua 5.1
-        run: sudo apt-get update && sudo apt-get install -y lua5.1
-      - name: Lua specs
-        run: lua5.1 tests/run.lua "$PWD" tests/*_spec.lua
+    uses: ./.github/workflows/ci.yml
 
   release:
-    needs: lua
+    needs: checks
     # Windows runner: 7z is preinstalled, and the steps are PowerShell.
     runs-on: windows-latest
     defaults:

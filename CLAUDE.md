@@ -126,7 +126,10 @@ git tag v0.1.1          # the next number; three numbers, with the leading v
 git push origin v0.1.1  # this one tag only: never --tags, --mirror or other refs
 ```
 
-- Tag only a commit that is on `origin/main` with a green CI run. Pick the next number up from
+- Tag only a commit that is on `origin/main`, after the checks under Commands pass on your
+  machine. The checks do not run on every push: the release workflow runs them first and
+  publishes nothing unless they pass (they also run on pull requests, and by hand from the
+  Actions tab). Pick the next number up from
   `git tag --list 'v*' --sort=-v:refname | head -1`; a tag that is not `vA.B.C` is refused.
 - Assets: `WoWify-A.B.C.zip` with two top-level folders, `WoWify/` and `WoWify_FullPlayer/`
   (no `linkdata` or `art` inside `WoWify/`), `checksums.txt` and `checksums.txt.sig`. The addon
