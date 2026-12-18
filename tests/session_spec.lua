@@ -2736,7 +2736,7 @@ test("the first page of a list and a covers request are never flagged, a further
     AssertFlagsMatchDelay(log)
 end)
 
-test("a lost short read turns the short pause off for the rest of the run", function()
+test("a lost short read turns the short pause off for a while, and a new start allows it again", function()
     local ns = TokenSession(NEW_TOKEN)
     local log = Watch(ns)
     local S = ns.Link.Session
@@ -2926,26 +2926,103 @@ test("a lost short read is forgiven when the link has been lost and comes back",
     S.Stop()
 end)
 
-test("while the link stays up a lost short read keeps the short pause off", function()
+-- A short read lost while the link stays up costs a cool-off: 30 s, doubling with
+-- each further loss up to 480 s. Returns the seconds the cool-off has left.
+local function Lose(ns)
+    local lostSlot = LoseOneShortRead(ns)
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
+    return ns.Link.Session.Stats().shortOffFor, lostSlot
+end
+
+-- Lets the cool-off run out with the link up, answering everything.
+local function WaitOutCooloff(ns)
+    ShortCompanion(ns, ns.Link.Session.Stats().shortOffFor + 4, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "the link never dropped")
+end
+
+test("a lost short read keeps the short pause off for 30 s, then it is allowed again", function()
     local ns = TokenSession(NEW_TOKEN)
     local log = Watch(ns)
     local S = ns.Link.Session
     S.Start("0badcafe")
     ShortCompanion(ns, 3, "0badcafe")
-    local lostSlot = LoseOneShortRead(ns)
-    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
-    ShortCompanion(ns, 45, "0badcafe")
-    assertEqual(ns.State.Get().connected, true, "the link never dropped")
-    local after = 0
+    local left, lostSlot = Lose(ns)
+    assertEqual(left > 0 and left <= 30, true, "a cool-off of at most 30 s, got " .. left)
+    assertEqual(S.Stats().noHoldAllowed, false, "off")
+    -- 29 s after the loss: still off.
+    ShortCompanion(ns, left - 1, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, false, "still off just before the end")
+    assertEqual(S.Stats().shortOffFor > 0, true, "time is left")
     for _, e in ipairs(log) do
-        if e.slot > lostSlot and e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then
-            after = after + 1
-            assertEqual(e.flagged ~= true, true, "no flag after the loss")
+        if e.slot > lostSlot then
+            assertEqual(e.flagged ~= true, true, "no flag during the cool-off")
             assertEqual(e.delay, nil, "read at 0.5 s")
         end
     end
-    assertEqual(after >= 10, true, "ten requests later, got " .. after)
-    assertEqual(S.Stats().noHoldAllowed, false, "still off")
+    -- Past the end the next state request is flagged again.
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again")
+    assertEqual(S.Stats().shortOffFor, 0, "nothing left")
+    assertEqual(S.Stats().shortLost, 1, "the loss stays counted")
+    local last = LastStateRequest(ns, log)
+    assertEqual(last.flagged, true, "flagged again")
+    assertEqual(last.delay, 0.2, "read at 0.2 s")
+    S.Stop()
+end)
+
+test("the cool-off counts down and each further loss doubles it, up to 480 s", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local left = Lose(ns)
+    assertEqual(left > 0 and left <= 30, true, "first loss: 30 s, got " .. left)
+    ShortCompanion(ns, 5, "0badcafe")
+    local later = S.Stats().shortOffFor
+    assertEqual(later < left, true, "counts down, " .. left .. " then " .. later)
+    local bounds = { 60, 120, 240, 480, 480 }
+    for i, top in ipairs(bounds) do
+        WaitOutCooloff(ns)
+        left = Lose(ns)
+        assertEqual(left > top / 2 and left <= top, true,
+            "loss " .. (i + 1) .. " costs " .. top .. " s, got " .. left)
+    end
+    assertEqual(S.Stats().shortLost, 6, "every loss counted")
+    S.Stop()
+end)
+
+test("a link that is established again starts the cool-off afresh", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    Lose(ns)
+    WaitOutCooloff(ns)
+    local second = Lose(ns)
+    assertEqual(second > 30, true, "the second loss costs more than 30 s, got " .. second)
+    ns.State.Set({ connected = false })
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again at once")
+    assertEqual(S.Stats().shortOffFor, 0, "no cool-off")
+    local again = Lose(ns)
+    assertEqual(again > 0 and again <= 30, true, "the cost is 30 s again, got " .. again)
+    S.Stop()
+end)
+
+test("an old companion's token is never flagged, however long the run", function()
+    local ns = TokenSession(OLD_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 70, "0badcafe")
+    assertEqual(#log >= 10, true, "requests went out")
+    for _, e in ipairs(log) do
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
+    end
+    assertEqual(S.Stats().noHoldAllowed, false, "not allowed")
+    assertEqual(S.Stats().shortOffFor, 0, "no cool-off")
     S.Stop()
 end)
 

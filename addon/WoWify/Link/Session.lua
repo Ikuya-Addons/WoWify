@@ -110,10 +110,12 @@ local _, ns = ...
 -- WantsNoHold names (state requests, further pages), a request carries the flag, so
 -- the companion answers at once, and its slot is read after
 -- Reader.SHORT_READ_DELAY instead of Reader.READ_DELAY. The first short read that
--- is abandoned turns the short pause off until the link is next established (a
--- link that was lost and comes back starts afresh): Stats() shows
--- noHoldAllowed, shortRequests and shortLost (the last counts the whole UI load). The same token tells Ingest whether
--- the companion places row pictures (CAP_ROW_PLACES).
+-- is abandoned turns the short pause off for a cool-off of 30 s, doubled by each
+-- further loss on the same connection up to 480 s; after it the short pause is
+-- allowed again, and a link that is established again starts afresh. Stats() shows
+-- noHoldAllowed, shortRequests, shortLost (the last counts the whole UI load) and
+-- shortOffFor. The same token tells Ingest whether the companion places row
+-- pictures (CAP_ROW_PLACES).
 --
 -- HARNESS CADENCE (checkpoint only, NOT the production scheme). The linkcheck
 -- harness has no screen capture, so it cannot read a request and cannot learn
@@ -240,15 +242,22 @@ end
 local cadence             -- nil, or { base, startedAt?, index, queuedIndex, expectedGen }
 local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0,
                 shortRequests = 0, shortLost = 0 }
--- May requests carry the no-hold flag and be read after the short pause? True only
--- while the session token read at Start proves the companion knows the flag and no
--- short read has been lost since.
-local noHoldAllowed = false
+-- Does the session token read at Start prove the companion knows the no-hold flag?
+-- Whether a request built now may use it is NoHoldNow: a lost short read also
+-- switches the short pause off for a cool-off.
+local noHoldCap = false
+-- A lost short read costs EARLY_COOLOFF_SECONDS, and each further loss on the same
+-- connection doubles it, up to EARLY_COOLOFF_MAX_SECONDS. `earlyOffUntil` is the
+-- clock time the cool-off ends and `earlyCost` the cost of the last loss (0 for none);
+-- both start afresh when the link is established again and at Start. No timer: the
+-- check is made when a request is built.
+local EARLY_COOLOFF_SECONDS = 30
+local EARLY_COOLOFF_MAX_SECONDS = 480
+Session.EARLY_COOLOFF_SECONDS, Session.EARLY_COOLOFF_MAX_SECONDS = EARLY_COOLOFF_SECONDS, EARLY_COOLOFF_MAX_SECONDS
+local earlyOffUntil, earlyCost = 0, 0
 -- The capabilities of the token read at Start (0 until read), kept so that the
 -- memory of row places, forgotten when the link is lost, is noted again when the
--- link comes back; the short pause is allowed again then too if they have
--- CAP_NO_HOLD (a lost short read keeps it off only until the link is next
--- established).
+-- link comes back, and the short pause is judged afresh then too.
 local tokenCaps = 0
 
 -- Pure. Does a request of this kind get the no-hold flag (and the short pause)?
@@ -269,6 +278,22 @@ local lastAppliedAskedAt       -- when the request answered by the latest one wa
 local messageAskedAt           -- the first chunk's request time of the message in progress
 
 local function Now() return GetTime() end
+
+-- Would a request built now be flagged and read after the short pause?
+local function NoHoldNow()
+    return noHoldCap and Now() >= earlyOffUntil
+end
+
+-- Seconds left of the cool-off after a lost short read, 0 when there is none.
+local function EarlyOffFor()
+    local left = earlyOffUntil - Now()
+    return left > 0 and left or 0
+end
+
+-- The cool-off and its doubling start afresh.
+local function ResetCooloff()
+    earlyOffUntil, earlyCost = 0, 0
+end
 
 -- Does a registered view (see Views.lua) answer `true` to `question`? False
 -- where the registry is not loaded.
@@ -463,7 +488,7 @@ Pump = function()
     while item and item.ask do
         if ns.Link.Reader.HasPending() then return end -- try again next tick
         table.remove(queue, 1)
-        local noHold = noHoldAllowed
+        local noHold = NoHoldNow()
         local request, gen = NewRequest(nil, noHold and { ns.Link.Protocol.REQUEST_NO_HOLD } or nil)
         if request then
             item = { bytes = request, gen = gen }
@@ -515,10 +540,10 @@ local function RequestOfKind(msgType, tail, isList, want)
     local P = ns.Link.Protocol
     local noHold = false
     if want then
-        noHold = noHoldAllowed and Session.WantsNoHold(msgType, want.kind, want.offset)
+        noHold = NoHoldNow() and Session.WantsNoHold(msgType, want.kind, want.offset)
         tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset, noHold)
     elseif msgType == nil or msgType == P.MSG_REQUEST then
-        noHold = noHoldAllowed
+        noHold = NoHoldNow()
         if noHold then tail = { P.REQUEST_NO_HOLD } end
     end
     local frame, gen = NewRequest(msgType, tail)
@@ -1060,11 +1085,13 @@ function Session.Stats()
         commandRepeats = stats.commandRepeats,
         stale = stats.stale,
         hellos = stats.hellos,
-        -- The short pause: whether it may be used now, how many requests asked for it,
-        -- and how many short reads were lost (the first one turns it off).
-        noHoldAllowed = noHoldAllowed,
+        -- The short pause: whether a request built now would be read short, how many
+        -- requests asked for it, how many short reads were lost (over the whole UI load)
+        -- and the seconds left of the cool-off a loss costs.
+        noHoldAllowed = NoHoldNow(),
         shortRequests = stats.shortRequests,
         shortLost = stats.shortLost,
+        shortOffFor = EarlyOffFor(),
         lastPayloadAge = lastPayloadAt and (Now() - lastPayloadAt) or nil,
         probes = reader.probes,
         -- Every generation consumed, then what became of them. A climbing
@@ -1173,18 +1200,19 @@ local function OnSession(token)
     -- a companion replaced while the game runs is noticed at the next client restart.
     local caps = P.TokenCaps(token)
     tokenCaps = caps
-    noHoldAllowed = P.HasCap(caps, P.CAP_NO_HOLD)
+    noHoldCap = P.HasCap(caps, P.CAP_NO_HOLD)
     if P.HasCap(caps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
     ns.Link.Strip.SetSessionToken(token or 0)
     ns.Link.Strip.Start(nonce, DisconnectedFrame)
 end
 
 -- A slot read after the short pause was not answered in time: the companion is
--- slower than it promised, so the short pause is off until the link is next
--- established.
+-- slower than it promised, so the short pause is off for a cool-off: 30 s the first
+-- time on a connection, twice as long with each further loss, 480 s at most.
 local function OnLost()
     stats.shortLost = stats.shortLost + 1
-    noHoldAllowed = false
+    earlyCost = earlyCost == 0 and EARLY_COOLOFF_SECONDS or math.min(earlyCost * 2, EARLY_COOLOFF_MAX_SECONDS)
+    earlyOffUntil = Now() + earlyCost
 end
 
 local function OnMissing()
@@ -1202,7 +1230,8 @@ function Session.Start(fixedNonce)
     ns.Link.Reader.SetOnAnswer(OnAnswer)
     ns.Link.Reader.SetOnMissing(OnMissing)
     ns.Link.Reader.SetOnLost(OnLost)
-    noHoldAllowed, tokenCaps = false, 0
+    noHoldCap, tokenCaps = false, 0
+    ResetCooloff()
     running = true
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
@@ -1223,7 +1252,8 @@ function Session.Start(fixedNonce)
             if P.HasCap(tokenCaps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
             -- A new connection starts afresh: a short read lost on the last one
             -- (a companion that went away) does not count against this one.
-            noHoldAllowed = P.HasCap(tokenCaps, P.CAP_NO_HOLD)
+            noHoldCap = P.HasCap(tokenCaps, P.CAP_NO_HOLD)
+            ResetCooloff()
             lastPayloadAt = lastPayloadAt or Now()
             -- Next frame, not now: Strip's own connected handler idles the
             -- strip when it stops announcing, and which handler runs first is

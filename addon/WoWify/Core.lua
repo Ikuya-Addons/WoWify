@@ -209,7 +209,8 @@ local function HandleSlashCommand(msg)
                 link.requests, link.commands, link.commandRepeats, link.stale,
                 link.probes, link.generations,
                 link.decoded, link.noChange, link.abandoned, link.discarded, link.refused,
-                tostring(link.noHoldAllowed), link.shortRequests or 0, link.shortLost or 0))
+                tostring(link.noHoldAllowed), link.shortRequests or 0, link.shortLost or 0,
+                math.floor((link.shortOffFor or 0) + 0.5)))
         end
         if ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.DebugLine then
             print(ns.Link.TogetherWire.DebugLine())

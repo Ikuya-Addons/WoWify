@@ -463,7 +463,7 @@ L.WOWIFY_TOGETHER_DEBUG = "WoWify listen along: me=%s running=%s sent=%d refused
     .. "invite not shown: %s"
 L.WOWIFY_LINK_DEBUG = "WoWify link: nonce=%s connected=%s cadence=%s gen=%d lastPayload=%s requests=%d commands=%d "
     .. "repeats=%d stale=%d probes=%d generations=%d (decoded=%d nochange=%d abandoned=%d discarded=%d) "
-    .. "refused=%d earlyRead=%s early=%d earlyLost=%d"
+    .. "refused=%d earlyRead=%s early=%d earlyLost=%d earlyOff=%ds"
 
 -- %s is the nonce, %d the first slot the harness must write.
 L.WOWIFY_LINK_CADENCE_ARMED = "WoWify link: harness test armed, requests paused. Run: linkcheck -nonce %s -slot %d "
