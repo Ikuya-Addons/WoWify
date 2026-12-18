@@ -354,6 +354,14 @@ Protocol.LIST_SONG_COVERS = 9
 Protocol.LIST_SEARCH_SONG_COVERS = 10
 Protocol.MAX_SONG_COVER_ROWS = 30
 Protocol.CELL_WHOLE = 255
+-- ROW_PLACES is the item of a LIST_COVERS or LIST_SEARCH_COVERS request that asks
+-- for the place of each row's picture: the answer echoes item ROW_PLACES and a row
+-- is file(1) cell(1), as for the song covers. Any other item gets the old answer,
+-- one file byte per row and item 0. NO_ROW_ART is the item of a LIST_INDEX or
+-- LIST_SEARCH request that says the game draws pictures from places, so its rows
+-- carry art 0.
+Protocol.ROW_PLACES = 1
+Protocol.NO_ROW_ART = 2
 Protocol.LYRIC_LINE_BYTES = 180
 Protocol.MAX_LYRIC_LINES = 400
 Protocol.LIST_OK = 0
@@ -392,12 +400,42 @@ local function u16(v)
     return math.floor(v / 256), v % 256
 end
 
+-- Bit 0x80 of a list request's kind byte: the game asks for the answer at once,
+-- without the companion holding it. The answer names the base kind.
+Protocol.LIST_NO_HOLD = 0x80
+-- Bit 0 of the optional flags byte that may follow the slot in a MSG_REQUEST
+-- payload: the same ask for a state request.
+Protocol.REQUEST_NO_HOLD = 0x01
+
+-- A companion that knows the flags draws its session token as
+-- random16 << 16 | marker12 << 4 | caps4. A token without the marker means no
+-- capabilities. The capabilities are separate bits of caps4.
+Protocol.TOKEN_MARKER = 0x5A7
+Protocol.CAP_NO_HOLD = 1   -- obeys REQUEST_NO_HOLD and LIST_NO_HOLD
+Protocol.CAP_ROW_PLACES = 2 -- answers row pictures by place (ROW_PLACES)
+
+-- Protocol.TokenCaps(token) -> caps (0 to 15), 0 when the token has no marker.
+-- Integer arithmetic only: Lua 5.1 has no bit operators.
+function Protocol.TokenCaps(token)
+    if type(token) ~= "number" or token < 0 or token % 1 ~= 0 then return 0 end
+    if math.floor(token / 16) % 4096 ~= Protocol.TOKEN_MARKER then return 0 end
+    return token % 16
+end
+
+-- Protocol.HasCap(caps, cap) -> whether bit `cap` (1, 2, 4 or 8) is set in `caps`.
+function Protocol.HasCap(caps, cap)
+    if type(caps) ~= "number" or type(cap) ~= "number" or cap < 1 then return false end
+    return math.floor(caps / cap) % 2 == 1
+end
+
 -- ListRequestTail returns the 6 bytes of a MSG_LIST_REQUEST payload that
 -- follow the 4-byte slot: kind, rev, item (u16 BE), offset (u16 BE). A
 -- LIST_COVERS request sends item 0 and the first library row as the offset.
-function Protocol.ListRequestTail(kind, rev, item, offset)
+-- A truthy `noHold` adds LIST_NO_HOLD to the kind byte.
+function Protocol.ListRequestTail(kind, rev, item, offset, noHold)
     local ih, il = u16(item)
     local oh, ol = u16(offset)
+    if noHold then kind = kind + Protocol.LIST_NO_HOLD end
     return { kind, rev, ih, il, oh, ol }
 end
 
@@ -418,7 +456,8 @@ end
 -- number (0 for none), and its total is how many rows are still being fetched.
 -- A LIST_TRACK_ID or LIST_SEARCH_TRACK_ID body has no rows or one, a track id as a plain string.
 -- A LIST_SONG_COVERS or LIST_SEARCH_SONG_COVERS row is file(1) cell(1), returned
--- as { file, cell }.
+-- as { file, cell }; so is a LIST_COVERS or LIST_SEARCH_COVERS row when item is
+-- ROW_PLACES, and the list then has places = true.
 -- A LIST_LYRICS row is timeMs(u32) text(str).
 -- Returns { kind, status, rev, item, offset, total, rows }
 -- (index rows { kind, name, sub, count, art }, track rows as DecodeQueue's, cover rows
@@ -442,11 +481,18 @@ function Protocol.DecodeList(payload)
     if list.status > Protocol.LIST_NONE then return nil, "bad status" end
     -- Rows of a search kind have the shape of their library twin.
     local covers = list.kind == Protocol.LIST_COVERS or list.kind == Protocol.LIST_SEARCH_COVERS
-    local songCovers = list.kind == Protocol.LIST_SONG_COVERS or list.kind == Protocol.LIST_SEARCH_SONG_COVERS
+    local places = covers and list.item == Protocol.ROW_PLACES
+    if places then
+        -- Rows of file and cell, read as the song covers are.
+        covers = false
+        list.places = true
+    end
+    local songCovers = places or list.kind == Protocol.LIST_SONG_COVERS
+        or list.kind == Protocol.LIST_SEARCH_SONG_COVERS
     local index = list.kind == Protocol.LIST_INDEX or list.kind == Protocol.LIST_SEARCH
     local lastRowKind = list.kind == Protocol.LIST_SEARCH and Protocol.ROW_APPEARS_ON or Protocol.ROW_ALBUM
     local maxRows = Protocol.MAX_LIST_ROWS
-    if covers then
+    if covers or places then
         maxRows = Protocol.MAX_COVER_ROWS
     elseif songCovers then
         maxRows = Protocol.MAX_SONG_COVER_ROWS

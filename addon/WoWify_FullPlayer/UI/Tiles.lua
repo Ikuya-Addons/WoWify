@@ -215,6 +215,8 @@ function Instance:DrawCover(tile, data, side, c)
     cover:SetSize(drawn, drawn)
     cover:SetTexture(path)
     if not isIcon and ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("art") end
+    local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+    if not isIcon and timing and timing.on then timing.Tex("covers", data.item) end
     if isIcon then
         cover:SetTexCoord(0, 1, 0, 1)
         local tint = self.iconTint and self.iconTint()
@@ -224,7 +226,7 @@ function Instance:DrawCover(tile, data, side, c)
             cover:SetVertexColor(1, 1, 1, 1)
         end
     else
-        cover:SetTexCoord(browser.CoverCell(data.item, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetTexCoord(browser.CoverRect(data.item, data.cell))
         cover:SetVertexColor(1, 1, 1, 1)
     end
     cover:Show()

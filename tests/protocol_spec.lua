@@ -632,6 +632,98 @@ test("golden song covers: bad bodies return nil with the reason", function()
     end
 end)
 
+test("row places: the requests encode as the golden hex", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    assert(g, "golden.json has no rowPlaces section")
+    assertEqual(P.ROW_PLACES, 1, "row places flag")
+    assertEqual(P.NO_ROW_ART, 2, "no row art flag")
+    for _, name in ipairs({ "request", "searchRequest", "indexRequest", "searchRowsRequest" }) do
+        local r = g[name]
+        assertEqual(BytesToHex(P.ListRequestTail(r.kind, r.rev, r.item, r.offset)), r.hex:sub(9), name)
+    end
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_COVERS, 7, P.ROW_PLACES, 40)), g.request.hex:sub(9), "covers")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_SEARCH_COVERS, 7, P.ROW_PLACES, 40)),
+        g.searchRequest.hex:sub(9), "search covers")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_INDEX, 7, P.NO_ROW_ART, 0)), g.indexRequest.hex:sub(9), "index")
+    assertEqual(BytesToHex(P.ListRequestTail(P.LIST_SEARCH, 7, P.NO_ROW_ART, 0)),
+        g.searchRowsRequest.hex:sub(9), "search rows")
+end)
+
+test("row places: decodes file and cell rows", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    for _, name in ipairs({ "answer", "answerNone" }) do
+        local a = g[name]
+        local l, err = P.DecodeList(a.bytes)
+        assert(l, err)
+        assertEqual(l.kind, a.kind, name .. " kind")
+        assertEqual(l.rev, a.rev, name .. " rev")
+        assertEqual(l.item, a.item, name .. " item")
+        assertEqual(l.offset, a.offset, name .. " offset")
+        assertEqual(l.total, a.total, name .. " total")
+        assertEqual(l.places, true, name .. " places")
+        assertEqual(#l.rows, #a.rows, name .. " row count")
+        for i, want in ipairs(a.rows) do
+            assertEqual(l.rows[i].file, want[1], name .. " file " .. i)
+            assertEqual(l.rows[i].cell, want[2], name .. " cell " .. i)
+        end
+    end
+    local stale, err = P.DecodeList(g.answerStale.bytes)
+    assert(stale, err)
+    assertEqual(stale.status, 2, "stale status")
+    assertEqual(#stale.rows, 0, "stale has no rows")
+end)
+
+test("row places: a search covers answer decodes the same", function()
+    local P = FreshProtocol()
+    local a = golden.rowPlaces.searchAnswer
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(l.places, true, "places")
+    for i, want in ipairs(a.rows) do
+        assertEqual(l.rows[i].file, want[1], "file " .. i)
+        assertEqual(l.rows[i].cell, want[2], "cell " .. i)
+    end
+    assertEqual(l.rows[3].cell, 255, "whole file cell is kept")
+end)
+
+test("row places: item 0 stays one byte per row", function()
+    local P = FreshProtocol()
+    local a = golden.rowPlaces.oldForm
+    local l, err = P.DecodeList(a.bytes)
+    assert(l, err)
+    assertEqual(l.item, 0, "item")
+    assertEqual(l.places, nil, "not the places form")
+    assertEqual(l.total, a.total, "total")
+    assertEqual(#l.rows, #a.rows, "row count")
+    for i, want in ipairs(a.rows) do
+        assertEqual(l.rows[i], want, "plain number " .. i)
+    end
+end)
+
+test("row places: refuses cell 16 and cell 3 with file 0", function()
+    local P = FreshProtocol()
+    assert(#golden.rowPlaces.rejects >= 2, "too few reject cases")
+    for _, c in ipairs(golden.rowPlaces.rejects) do
+        local r, why = P.DecodeList(c.bytes)
+        assertEqual(r, nil, c.name)
+        assertEqual(why, c.error, c.name .. " reason")
+    end
+end)
+
+test("row places: refuses 31 rows and every truncation", function()
+    local P = FreshProtocol()
+    local g = golden.rowPlaces
+    local l, err = P.DecodeList(g.tooMany.bytes)
+    assertEqual(l, nil, "thirty-one rows")
+    assertEqual(err, "too many rows", "reason")
+    for n = 0, #g.answer.bytes - 1 do
+        assertEqual(P.DecodeList(Slice(g.answer.bytes, 1, n)), nil, "length " .. n)
+    end
+end)
+
 test("golden list: DecodeList reads the tracks body", function()
     local P = FreshProtocol()
     local g = golden.list.tracks
@@ -1328,4 +1420,46 @@ end)
 test("ART_FILES is the number of cover files the art folder holds", function()
     local P = FreshProtocol()
     assertEqual(P.ART_FILES, 255, "mirrors art.PoolSize in the companion (no golden vector lists it)")
+end)
+
+test("golden: a list request with the no-hold flag is the kind byte plus 0x80", function()
+    local P = FreshProtocol()
+    local g = golden.listRequestNoHold
+    assert(g, "golden.json has no listRequestNoHold section")
+    assertEqual(P.LIST_NO_HOLD, 0x80, "flag")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset, true)), g.hex:sub(9), "flagged")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset)), "0607" .. "0000" .. "001e",
+        "unflagged is unchanged")
+    assertEqual(BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset, false)),
+        BytesToHex(P.ListRequestTail(g.kind, g.rev, g.item, g.offset)), "false is no flag")
+end)
+
+test("golden: the state request's flags byte constant", function()
+    local P = FreshProtocol()
+    assertEqual(P.REQUEST_NO_HOLD, golden.requestFlags.noHold:sub(9) == "01" and 1 or -1, "bit 0")
+end)
+
+test("golden tokens: TokenCaps and HasCap agree with the companion", function()
+    local P = FreshProtocol()
+    local g = golden.tokens
+    assert(g, "golden.json has no tokens section")
+    assertEqual(P.TOKEN_MARKER, g.marker, "marker")
+    assertEqual(P.CAP_NO_HOLD, 1, "no hold bit")
+    assertEqual(P.CAP_ROW_PLACES, 2, "row places bit")
+    local seen = {}
+    for i, c in ipairs(g.cases) do
+        assertEqual(P.TokenCaps(c.token), c.caps, "caps of case " .. i)
+        assertEqual(P.HasCap(P.TokenCaps(c.token), P.CAP_NO_HOLD), c.caps % 2 == 1, "no hold, case " .. i)
+        assertEqual(P.HasCap(P.TokenCaps(c.token), P.CAP_ROW_PLACES), math.floor(c.caps / 2) % 2 == 1,
+            "row places, case " .. i)
+        seen[c.caps] = true
+    end
+    for caps = 0, 3 do assert(seen[caps], "no golden token with caps " .. caps) end
+    for i, token in ipairs(g.noMarker) do
+        assertEqual(P.TokenCaps(token), 0, "no marker, token " .. i)
+    end
+    assertEqual(P.HasCap(0, P.CAP_NO_HOLD), false, "no caps")
+    assertEqual(P.HasCap(15, 8), true, "the fourth bit")
+    assertEqual(P.HasCap(7, 8), false, "the fourth bit unset")
+    assertEqual(P.TokenCaps(nil), 0, "no token")
 end)

@@ -25,6 +25,7 @@ local function NewNode(kind, parent)
     function f:SetWidth(w) self.width = w end
     function f:GetWidth() return self.width end
     function f:SetText(t) self.text = t end
+    function f:SetTexCoord(l, r, t, b) self.coords = { l, r, t, b } end
     function f:GetStringWidth() return 10 end
     function f:CreateTexture() return NewNode("Texture", self) end
     function f:CreateFontString() return NewNode("FontString", self) end
@@ -48,7 +49,7 @@ end
 local function Rig()
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), C_Timer = rawget(_G, "C_Timer"),
         GetCursorPosition = rawget(_G, "GetCursorPosition") }
-    local rig = { tickers = {}, clicks = {}, cursor = 0 }
+    local rig = { tickers = {}, clicks = {}, cursor = 0, rects = {} }
     rawset(_G, "CreateFrame", function(kind, _, parent) return NewNode(kind, parent) end)
     rawset(_G, "C_Timer", { NewTicker = function(_, fn)
         local ticker = { cancelled = false, fn = fn }
@@ -62,8 +63,13 @@ local function Rig()
         Window = { GAP = 8, GetLayout = function() return { tile = 200, columns = 3 } end },
         api = {
             Browser = {
-                CoverPath = function() return nil end,
-                CoverCell = function() return 0, 1, 0, 1 end,
+                CoverPath = function(d) if d.art then return "file" .. d.art, false end return nil end,
+                -- Records what the draw site asked for; the numbers say which cell it was.
+                CoverRect = function(item, cell)
+                    rig.rects[#rig.rects + 1] = { item = item, cell = cell }
+                    local n = cell or (item % 16)
+                    return n, n + 1, 0, 1
+                end,
                 CutTooltip = function() return nil end,
             },
             Link = { Protocol = P },
@@ -201,6 +207,34 @@ test("strips are drawn at the width and columns they were given, at 2, 3 and 5 c
             instance:Render(button, data)
             assertEqual(button.FGTiles[columns].back.points[1][4], (columns - 1) * 900 / columns + 8)
         end
+    end)
+end)
+
+test("tiles: a tile with a cell draws that cell", function()
+    With(function(rig)
+        local instance, list = rig.instance(2, 600)
+        local tiles = Tiles(2)
+        tiles[1].art, tiles[1].cell = 3, 9
+        tiles[2].art, tiles[2].cell = 3, 255
+        local button, data = rig.button(list, tiles)
+        instance:Render(button, data)
+        assertEqual(button.FGTiles[1].cover.coords[1], 9, "the placed cell")
+        assertEqual(button.FGTiles[2].cover.coords[1], 255, "a whole file")
+        assertEqual(rig.rects[1].cell, 9, "cell handed over")
+        assertEqual(rig.rects[2].cell, 255, "whole-file cell handed over")
+    end)
+end)
+
+test("tiles: a tile without one draws the cell of its row", function()
+    With(function(rig)
+        local instance, list = rig.instance(2, 600)
+        local tiles = Tiles(2)
+        tiles[1].art, tiles[2].art = 3, 3
+        local button, data = rig.button(list, tiles)
+        instance:Render(button, data)
+        assertEqual(rig.rects[1].cell, nil, "no cell")
+        assertEqual(rig.rects[2].item, 1, "the row")
+        assertEqual(button.FGTiles[2].cover.coords[1], 1, "item % 16")
     end)
 end)
 

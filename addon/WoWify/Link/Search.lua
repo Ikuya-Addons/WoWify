@@ -60,6 +60,10 @@ local RETRY_SECONDS = 0.15
 local LOOK_AHEAD = 40
 local COVER_SETTLE_SECONDS = 0.7
 local COVER_SETTLE_FAST_SECONDS = 0.1
+-- The dropdown's pictures are asked 0.3 s after the link first looks at its lines (the session
+-- is woken then, so it does not wait for its next tick), and only when a line has none.
+local DROPDOWN_COVER_SETTLE_SECONDS = 0.3
+local SETTLE_EPSILON = 0.000001 -- a wait that ends on its due time is over despite float dust
 local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
 local COVER_ASK_FAST_SECONDS = 0.25 -- the same while a row near the top still has no answer
 local COVER_FAST_ROWS = 10
@@ -84,7 +88,8 @@ local asked          -- the request last shown: { kind, rev, item, offset }
 local retryAt        -- do not ask before this time (after a "loading" answer)
 local noneSince      -- when the first of the current run of "none" answers came
 local coverAskedAt, coverAsks, lastWasCover = nil, 0, false
-local shownAt        -- when the current set was first seen with the window visible
+local lastWasSong = false -- was the request last shown a song pictures request?
+local shownAt       -- when the current set was first seen with the window visible
 local coverSettle = COVER_SETTLE_FAST_SECONDS -- how long the current set waits before its covers are asked
 local lastVisible = 0
 local pending        -- commands waiting for their revisions: see Search.NewPending
@@ -146,6 +151,7 @@ local function ForgetRequests()
     FinishTrackID(nil)
     asked, retryAt, noneSince = nil, nil, nil
     coverAskedAt, coverAsks, lastWasCover = nil, 0, false
+    lastWasSong = false
     shownAt, lastVisible = nil, 0
     if songCovers then songCovers:Reset() end
 end
@@ -374,8 +380,12 @@ function Search.Submit(text, escaped, typed)
     if typed then
         -- Typing changes only the dropdown: the set begins in `suggest`.
         local op = suggestUnsupported and P.SEARCH_OP_QUERY or P.SEARCH_OP_SUGGEST
+        if ns.TimingOn then ns.Timing.SearchBegin(true) end
         local ok, withdrawn = ns.Link.Controls.Search(op, 0, text)
-        if not ok then return false, withdrawn end
+        if not ok then
+            if ns.TimingOn then ns.Timing.Cancel("search") end
+            return false, withdrawn
+        end
         BeginSet(text, 0, nil, withdrawn, "suggest", op == P.SEARCH_OP_SUGGEST)
         coverSettle = COVER_SETTLE_SECONDS
         return true
@@ -389,8 +399,12 @@ function Search.Submit(text, escaped, typed)
             return true
         end
     end
+    if ns.TimingOn then ns.Timing.SearchBegin(false) end
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
-    if not ok then return false, withdrawn end
+    if not ok then
+        if ns.TimingOn then ns.Timing.Cancel("search") end
+        return false, withdrawn
+    end
     if g then ns.State.Set({ suggest = ns.State.CLEAR }) end
     BeginSet(text, 0, nil, withdrawn)
     coverSettle = COVER_SETTLE_FAST_SECONDS
@@ -422,6 +436,7 @@ function Search.Open(item)
     if s.open and s.open.item == item then return true end
     retryAt, lastVisible = nil, 0
     if songCovers then songCovers:ResetView() end
+    if ns.TimingOn then ns.Timing.ListOpened("search", item, row.kind, false) end
     Patch({ open = { item = item, name = row.name, sub = row.sub, kind = row.kind,
         total = row.count or 0, rows = {}, status = "loading" } })
     Poke()
@@ -525,6 +540,11 @@ function Search.RestoreOpen(open, rev)
     return true
 end
 
+-- Rows, from the loaded end, still wanted by an opened list?
+local function WantsMore(loaded, total)
+    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
+end
+
 -- The 1-based index of the last row of an opened list that is on screen. The
 -- songs' pictures are asked for once the view has rested (see SongCovers).
 -- `reporter` (optional, any value) names the window that reports: two windows
@@ -532,8 +552,14 @@ end
 -- that window's previous one asks nothing new of the song pictures.
 function Search.SetLastVisible(index, reporter)
     if Stale() then return false end
-    lastVisible = tonumber(index) or 0
+    -- A view that comes within the look-ahead of the loaded end asks for the next
+    -- page now, not at the next tick (once, on the way in).
     local s = ns.State.Get().search
+    local open = s and s.status == "ok" and s.open
+    local live = open and open.status == "ok"
+    local wantedBefore = live and WantsMore(#open.rows, open.total)
+    lastVisible = tonumber(index) or 0
+    if live and not wantedBefore and WantsMore(#open.rows, open.total) then Poke() end
     local tracker = lastVisible >= 1 and s and s.open and Tracker()
     if tracker then SchedulePoke(tracker:SetView(lastVisible, viewRows, GetTime(), reporter)) end
 end
@@ -582,17 +608,12 @@ function Search.AutoAction(enabled, text, current)
     return nil
 end
 
--- Rows, from the loaded end, still wanted by an opened list?
-local function WantsMore(loaded, total)
-    return loaded < total and lastVisible >= loaded - LOOK_AHEAD
-end
-
 -- The covers request that is due now, or nil: from the first result row
 -- without an answer, or for the one row `only` (1-based) when it has none.
-local function CoverRequest(now, rev, s, only)
+-- `settle` is how long the set waits on screen first (the current set's own when nil).
+local function CoverRequest(now, rev, s, only, settle)
     if coverAsks >= COVER_MAX_ASKS then return nil end
     if not shownAt then shownAt = now end
-    if now - shownAt < coverSettle then return nil end
     local missing
     if only then
         if s.rows[only] and s.rows[only].art == nil then missing = only end
@@ -602,9 +623,26 @@ local function CoverRequest(now, rev, s, only)
         end
     end
     if not missing then return nil end
+    local due = shownAt + (settle or coverSettle)
+    if now < due - SETTLE_EPSILON then
+        -- The dropdown's lines wait for their pictures: wake the session when the wait
+        -- is over instead of leaving it to the link's next tick. One timer serves the
+        -- wake of every set; a set shown since moves the time on (see NewPoker).
+        if settle then SchedulePoke(due) end
+        return nil
+    end
     local wait = missing <= COVER_FAST_ROWS and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS
     if coverAskedAt and now - coverAskedAt < wait then return nil end
-    return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = 0, offset = missing - 1 }
+    return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = Protocol().ROW_PLACES, offset = missing - 1 }
+end
+
+-- Measuring only (Link/Timing.lua): more songs of the opened list are wanted.
+local function TimingProbe(s)
+    local open = s.open
+    if open and s.status == "ok" and open.status ~= "failed" and #open.rows > 0
+        and WantsMore(#open.rows, open.total) then
+        ns.Timing.PageWanted("search", open.item, #open.rows)
+    end
 end
 
 -- What to ask for next, or nil. `windowVisible` is whether the Search window is
@@ -694,25 +732,38 @@ function Search.NextRequest(now, state, windowVisible, busy)
             total = 0, rows = {}, depth = s.depth or 0, mixed = s.mixed, backMixed = s.backMixed })
         s = Search.Live(ns.State.Get())
     end
+    if ns.TimingOn then TimingProbe(s) end
     if busy or (retryAt and now < retryAt) then return nil end
     local P = Protocol()
     if s.status == "failed" then return nil end
-    if previewing and s.status ~= "loading" then return nil end -- the first page is all it is given
-    if s.status == "loading" or #s.rows < s.total then
-        -- A set asked for outright wants its covers with its rows, which saves
-        -- a request; one sent while typing asks for them only once it has settled.
-        local item = coverSettle == COVER_SETTLE_FAST_SECONDS and P.SEARCH_WITH_COVERS or 0
-        if previewing then item = 0 end
-        return { kind = P.LIST_SEARCH, rev = rev, item = item, offset = #s.rows }
+    if previewing and s.status ~= "loading" then
+        -- The first page is all the dropdown is given: only the pictures of its lines
+        -- are asked for, and only of a companion that places rows (never songs or tracks).
+        local ingest = ns.Link.Ingest
+        if not (ingest and ingest.RowPlacesKnown()) then return nil end
+        return CoverRequest(now, rev, s, nil, DROPDOWN_COVER_SETTLE_SECONDS)
     end
-    -- Typing never burns covers or art files, nor asks for an opened list's songs.
-    if previewing then return nil end
+    if s.status == "loading" or #s.rows < s.total then
+        -- The rows carry no picture number: the game draws them from places.
+        return { kind = P.LIST_SEARCH, rev = rev, item = P.NO_ROW_ART, offset = #s.rows }
+    end
     local open = s.open
     if open then
         if open.status == "failed" then return nil end
         local loaded = #open.rows
         -- An answered empty list (status "ok", no rows) is not asked again.
-        if (loaded == 0 and open.status ~= "ok") or WantsMore(loaded, open.total) then
+        local wantsMore = WantsMore(loaded, open.total)
+        if (loaded == 0 and open.status ~= "ok") or wantsMore then
+            -- A page more of songs is not urgent while a screen of rows is loaded below
+            -- the view: the pictures of rows in view go first, once (see
+            -- SongCovers.BeforePage), and the page after them.
+            local tracker = wantsMore and loaded > 0 and Tracker()
+            if tracker then
+                local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
+                if offset and ns.Link.SongCovers.BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong) then
+                    return { kind = P.LIST_SEARCH_SONG_COVERS, rev = rev, item = open.item, offset = offset }
+                end
+            end
             return { kind = P.LIST_SEARCH_TRACKS, rev = rev, item = open.item, offset = loaded }
         end
         -- The opened list's own row may still have no cover: the header shows it.
@@ -721,7 +772,8 @@ function Search.NextRequest(now, state, windowVisible, busy)
             local cover = CoverRequest(now, rev, s, open.item + 1)
             if cover then return cover end
         end
-        -- The songs' pictures go last, so neither a page nor a cover waits for them.
+        -- The songs' pictures go after the opened row's cover and after any page that is
+        -- due (a page that is not urgent is the exception, above).
         local tracker = Tracker()
         if tracker then
             local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
@@ -740,6 +792,7 @@ function Search.MarkAsked(now, request)
     asked = { kind = request.kind, rev = request.rev, item = request.item, offset = request.offset }
     retryAt = nil
     lastWasCover = request.kind == Protocol().LIST_SEARCH_COVERS
+    lastWasSong = request.kind == Protocol().LIST_SEARCH_SONG_COVERS
     if lastWasCover then
         coverAskedAt = now
         coverAsks = coverAsks + 1
@@ -751,10 +804,13 @@ end
 -- Folds a covers answer into the result rows: a non-zero number is final, a 0
 -- only when nothing in the asked range is still being fetched (`total` is the
 -- count still in progress).
+-- A row of the answer is a file number (the old form: the cell is implied and
+-- stays nil) or, when the answer places rows (list.places), a { file = , cell = } row.
 local function ApplyCovers(list, s)
     local rows, out = s.rows, nil
     for j = 1, #list.rows do
-        local art = list.rows[j]
+        local art, cell = list.rows[j], nil
+        if list.places then art, cell = art.file, art.cell end
         local i = list.offset + j
         local row = rows[i]
         if row and row.art == nil and (art > 0 or list.total == 0) then
@@ -765,6 +821,7 @@ local function ApplyCovers(list, s)
             local copy = {}
             for k, v in pairs(row) do copy[k] = v end
             copy.art = art
+            copy.cell = art > 0 and cell or nil
             out[i] = copy
         end
     end
@@ -830,7 +887,9 @@ function Search.Apply(list)
     local P = Protocol()
     local a = asked
     local songKind = list.kind == P.LIST_SEARCH_SONG_COVERS
-    if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+    -- A covers answer is also taken in the old form, which echoes item 0.
+    local sameItem = a and (list.item == a.item or (list.kind == P.LIST_SEARCH_COVERS and list.item == 0))
+    if not a or list.kind ~= a.kind or not sameItem or list.offset ~= a.offset then
         -- A companion that answers is not a silent one, whatever it answers.
         if songKind and songCovers then songCovers:Answered() end
         return false, "not the list asked for"

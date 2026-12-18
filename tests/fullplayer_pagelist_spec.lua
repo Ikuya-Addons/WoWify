@@ -42,7 +42,7 @@ local function NewFrame(kind, parent)
     function f:SetTextColor(r) calls = calls + 1; self.textColour = r end
     function f:SetColorTexture(r) self.colour = r end
     function f:SetVertexColor(r) self.vertex = r end
-    function f:SetTexCoord() end
+    function f:SetTexCoord(l) self.left = l end
     function f:SetGradient(_, to, from) self.gradient = { to, from } end
     function f:IsMouseOver() return self.over == true end
     setmetatable(f, { __index = function(_, key)
@@ -63,9 +63,9 @@ local function Rig(opts)
     opts = opts or {}
     local saved = { CreateFrame = rawget(_G, "CreateFrame"), GameTooltip = rawget(_G, "GameTooltip"),
         GetTime = rawget(_G, "GetTime") }
-    local rig = { plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {}, blocked = opts.blocked,
-        libraryCalls = 0, searchPlays = {}, searchVisible = {}, now = 100, reporters = {}, searchViewRows = {},
-        specs = {}, rebuilds = 0, rebinds = {} }
+    local rig = { rects = {}, plays = {}, lastVisible = {}, viewRows = {}, registered = {}, tips = {},
+        blocked = opts.blocked, libraryCalls = 0, searchPlays = {}, searchVisible = {}, now = 100, reporters = {},
+        searchViewRows = {}, specs = {}, rebuilds = 0, rebinds = {} }
     -- The main addon's own list pane helpers (the pure ones), with a stand-in Create that
     -- follows Refresh the way the real pane does: a rebuild for a force or a new data
     -- table, else only the rows on screen that the second result of getData names.
@@ -162,7 +162,11 @@ local function Rig(opts)
             Player = { FormatTime = function(s) return ("%d:%02d"):format(s / 60, s % 60) end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
-                CoverCell = function() return 0, 1, 0, 1 end,
+                CoverRect = function(item, cell)
+                    rig.rects[#rig.rects + 1] = { item = item, cell = cell }
+                    local n = cell or item
+                    return n, n + 1, 0, 1
+                end,
                 -- One table per (file, cell), as the main addon hands them out.
                 CoverSpec = function(file, cell)
                     if type(file) ~= "number" or file < 1 then return nil end
@@ -300,6 +304,33 @@ test("the header is drawn at once, before any song exists", function()
         assertEqual(joined:find("me - 4 songs", 1, true) ~= nil, true, "owner and count")
         assertEqual(joined:find("WOWIFY_PANE_PLAYLISTS_KIND_PLAYLIST", 1, true) ~= nil, true, "kind")
         assertEqual(#rig.list.opts.getData(), 0, "no rows yet")
+    end)
+end)
+
+test("page list: the header draws the opened row's cell and redraws when only the cell changes", function()
+    With(nil, function(rig)
+        rig.header.artCell = 6
+        rig.build(); rig.paint(nil)
+        local cover
+        for _, child in ipairs(rig.parent.children[1].children) do
+            if child.kind == "Texture" and rawget(child, "texture") == "art2" then cover = child end
+        end
+        assertEqual(cover ~= nil, true, "the cover texture")
+        assertEqual(rig.rects[#rig.rects].item, 5, "the row")
+        assertEqual(rig.rects[#rig.rects].cell, 6, "its cell")
+        assertEqual(cover.left, 6, "drawn from the cell")
+        local drawn = #rig.rects
+        rig.paint(nil)
+        assertEqual(#rig.rects, drawn, "nothing changed, nothing redrawn")
+        rig.header = { title = "Mix", sub = "me", kind = P.ROW_PLAYLIST, art = 2, artItem = 5, meta = 4,
+            artCell = 9 }
+        rig.paint(nil)
+        assertEqual(#rig.rects, drawn + 1, "only the cell changed: redrawn")
+        assertEqual(cover.left, 9, "the new cell")
+        rig.header = { title = "Mix", sub = "me", kind = P.ROW_PLAYLIST, art = 2, artItem = 5, meta = 4 }
+        rig.paint(nil)
+        assertEqual(rig.rects[#rig.rects].cell, nil, "a header without a cell")
+        assertEqual(cover.left, 5, "back to the row's own cell")
     end)
 end)
 

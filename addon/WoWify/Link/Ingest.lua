@@ -286,6 +286,7 @@ function Ingest.Apply(bytes, askedAt)
         stamp = math.min(now, math.max(askedAt, now - MAX_ASKED_AGE))
     end
     patch.positionAt = stamp
+    if ns.TimingOn then ns.Timing.StateApplied(patch, ns.State.Get()) end
     Ingest.Commit(patch)
     return true
 end
@@ -303,6 +304,25 @@ function Ingest.ApplyQueue(bytes)
     return true
 end
 
+-- Whether the companion has answered a covers request with places (item ROW_PLACES,
+-- status ok), or its session token said it places rows, since the link was last up:
+-- only then is it asked for pictures by place.
+local rowPlacesKnown = false
+
+function Ingest.RowPlacesKnown()
+    return rowPlacesKnown
+end
+
+-- The session token says the companion places rows: the same memory an echoed
+-- ROW_PLACES sets, known before any pictures were asked for.
+function Ingest.NoteRowPlaces()
+    rowPlacesKnown = true
+end
+
+function Ingest.ForgetRowPlaces()
+    rowPlacesKnown = false
+end
+
 -- Applies a reassembled MSG_LIST body: decodes it, makes every string safe to
 -- display and hands it to the library, which decides whether it is the answer
 -- that was asked for. Track rows get the queue's row shape (duration in
@@ -311,6 +331,13 @@ function Ingest.ApplyList(bytes)
     local list, reason = ns.Link.Protocol.DecodeList(bytes)
     if not list then return false, reason end
     local P = ns.Link.Protocol
+    -- A covers answer that echoes ROW_PLACES with status ok says the companion places
+    -- rows. Any other status proves nothing: a companion that has no player yet echoes
+    -- the item too, and answers "none" in the old form.
+    if list.places and (list.kind == P.LIST_COVERS or list.kind == P.LIST_SEARCH_COVERS)
+        and list.item == P.ROW_PLACES and list.status == P.LIST_OK then
+        rowPlacesKnown = true
+    end
     -- A covers answer is plain file numbers and a song id answer a validated id:
     -- nothing to make display-safe in either.
     local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID or list.kind == P.LIST_SEARCH_TRACK_ID
@@ -329,6 +356,7 @@ function Ingest.ApplyList(bytes)
                 duration = row.durationMs / 1000 }
         end
     end
+    if ns.TimingOn then ns.Timing.Applying(list) end
     -- Lyrics answers go to the lyrics module, dropped while there is none.
     if list.kind == P.LIST_LYRICS then
         if not ns.Link.Lyrics then return false, "no lyrics module" end
@@ -391,7 +419,11 @@ function Ingest.OnFrame(frame, askedAt)
     end
     assembling = nil
     if a.msgType == P.MSG_QUEUE then return Ingest.ApplyQueue(out) end
-    if a.msgType == P.MSG_LIST then return Ingest.ApplyList(out) end
+    if a.msgType == P.MSG_LIST then
+        local ok, why = Ingest.ApplyList(out)
+        if ns.TimingOn then ns.Timing.Applied(ok) end
+        return ok, why
+    end
     return Ingest.Apply(out, a.askedAt)
 end
 

@@ -105,6 +105,18 @@ local _, ns = ...
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
 --
+-- THE SHORT PAUSE. A companion that knows the no-hold flag says so in the session
+-- token it drew (Protocol.TokenCaps). Only then, and only for the kinds
+-- WantsNoHold names (state requests, further pages), a request carries the flag, so
+-- the companion answers at once, and its slot is read after
+-- Reader.SHORT_READ_DELAY instead of Reader.READ_DELAY. The first short read that
+-- is abandoned turns the short pause off for a cool-off of 30 s, doubled by each
+-- further loss on the same connection up to 480 s; after it the short pause is
+-- allowed again, and a link that is established again starts afresh. Stats() shows
+-- noHoldAllowed, shortRequests, shortLost (the last counts the whole UI load) and
+-- shortOffFor. The same token tells Ingest whether the companion places row
+-- pictures (CAP_ROW_PLACES).
+--
 -- HARNESS CADENCE (checkpoint only, NOT the production scheme). The linkcheck
 -- harness has no screen capture, so it cannot read a request and cannot learn
 -- a slot number. For the in-game checkpoint the user runs /wowify linkcheck
@@ -145,9 +157,10 @@ local _, ns = ...
 --
 -- POLLING. The reader is polled once per RENDERED FRAME, from a driver
 -- frame's OnUpdate, not on a timer: a new font becomes usable one frame after
--- it is asked for, and a frame that is reading measures at most 128 bytes
--- (~0.4 ms, inside CLAUDE.md's "< 1 ms during a transfer"). A frame with no
--- slot in flight does nothing at all, so the 0.3 ms idle budget is untouched.
+-- it is asked for, and a frame that is reading measures bytes for at most about
+-- 0.8 ms (a time budget, see Link/Reader.lua; 128 bytes without a clock), inside
+-- CLAUDE.md's "< 1 ms during a transfer". A frame with no slot in flight does
+-- nothing at all, so the 0.3 ms idle budget is untouched.
 
 ns.Link = ns.Link or {}
 local Session = {}
@@ -227,7 +240,36 @@ local function EndSync()
     ns.State.Set({ syncing = false })
 end
 local cadence             -- nil, or { base, startedAt?, index, queuedIndex, expectedGen }
-local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0 }
+local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0,
+                shortRequests = 0, shortLost = 0 }
+-- Does the session token read at Start prove the companion knows the no-hold flag?
+-- Whether a request built now may use it is NoHoldNow: a lost short read also
+-- switches the short pause off for a cool-off.
+local noHoldCap = false
+-- A lost short read costs EARLY_COOLOFF_SECONDS, and each further loss on the same
+-- connection doubles it, up to EARLY_COOLOFF_MAX_SECONDS. `earlyOffUntil` is the
+-- clock time the cool-off ends and `earlyCost` the cost of the last loss (0 for none);
+-- both start afresh when the link is established again and at Start. No timer: the
+-- check is made when a request is built.
+local EARLY_COOLOFF_SECONDS = 30
+local EARLY_COOLOFF_MAX_SECONDS = 480
+Session.EARLY_COOLOFF_SECONDS, Session.EARLY_COOLOFF_MAX_SECONDS = EARLY_COOLOFF_SECONDS, EARLY_COOLOFF_MAX_SECONDS
+local earlyOffUntil, earlyCost = 0, 0
+-- The capabilities of the token read at Start (0 until read), kept so that the
+-- memory of row places, forgotten when the link is lost, is noted again when the
+-- link comes back, and the short pause is judged afresh then too.
+local tokenCaps = 0
+
+-- Pure. Does a request of this kind get the no-hold flag (and the short pause)?
+-- A state request always; a further page (offset above 0) of a track list, of a
+-- search's tracks or of a search's rows. Everything else keeps the long pause.
+function Session.WantsNoHold(msgType, kind, offset)
+    local P = ns.Link.Protocol
+    if msgType == P.MSG_REQUEST then return true end
+    if msgType ~= P.MSG_LIST_REQUEST then return false end
+    if kind ~= P.LIST_TRACKS and kind ~= P.LIST_SEARCH_TRACKS and kind ~= P.LIST_SEARCH then return false end
+    return type(offset) == "number" and offset > 0
+end
 local fallbackStore = {}  -- used when there are no SavedVariables (headless tests)
 
 -- What Session.Command needs to know about the full states applied so far.
@@ -236,6 +278,22 @@ local lastAppliedAskedAt       -- when the request answered by the latest one wa
 local messageAskedAt           -- the first chunk's request time of the message in progress
 
 local function Now() return GetTime() end
+
+-- Would a request built now be flagged and read after the short pause?
+local function NoHoldNow()
+    return noHoldCap and Now() >= earlyOffUntil
+end
+
+-- Seconds left of the cool-off after a lost short read, 0 when there is none.
+local function EarlyOffFor()
+    local left = earlyOffUntil - Now()
+    return left > 0 and left or 0
+end
+
+-- The cool-off and its doubling start afresh.
+local function ResetCooloff()
+    earlyOffUntil, earlyCost = 0, 0
+end
 
 -- Does a registered view (see Views.lua) answer `true` to `question`? False
 -- where the registry is not loaded.
@@ -399,7 +457,9 @@ Pump = function()
     if showing then
         local hurry = showing.command or showing.list or HurryQueued()
         local dwell = hurry and COMMAND_DWELL_SECONDS or DWELL_SECONDS
-        local left = dwell - (now - showing.shownAt)
+        -- A request whose answer is in has done its work: holding it longer
+        -- only delays the next frame.
+        local left = showing.answered and 0 or dwell - (now - showing.shownAt)
         -- A sliver left over from rounding counts as done: waiting for it
         -- would arm a timer that is already due, again and again.
         if left > 0.001 then
@@ -414,7 +474,7 @@ Pump = function()
             c.left = c.left - 1
             stats.commandRepeats = stats.commandRepeats + 1
             queue[#queue + 1] = showing
-            queue[#queue + 1] = { ask = true }
+            queue[#queue + 1] = { ask = true, of = c }
         end
     end
     showing = nil
@@ -428,9 +488,14 @@ Pump = function()
     while item and item.ask do
         if ns.Link.Reader.HasPending() then return end -- try again next tick
         table.remove(queue, 1)
-        local request, gen = NewRequest()
+        local noHold = NoHoldNow()
+        local request, gen = NewRequest(nil, noHold and { ns.Link.Protocol.REQUEST_NO_HOLD } or nil)
         if request then
             item = { bytes = request, gen = gen }
+            if noHold then
+                item.delay = ns.Link.Reader.SHORT_READ_DELAY
+                stats.shortRequests = stats.shortRequests + 1
+            end
             table.insert(queue, 1, item)
         else
             item = queue[1]
@@ -440,9 +505,16 @@ Pump = function()
     if item then
         item.shownAt = now
         if item.command and not item.command.firstShownAt then item.command.firstShownAt = now end
+        if item.command and item.command.kind == "search" and ns.TimingOn then
+            ns.Timing.Mark("search", "cmdShown")
+        end
         showing = item
         ns.Link.Strip.SendBytes(item.bytes)
-        if item.gen then ns.Link.Reader.Expect(item.gen) end
+        if item.timing and ns.TimingOn then ns.Timing.Shown(item.timing, item.gen) end
+        -- A request built flagged is read early only if the short pause is allowed
+        -- now: after a loss began the cool-off it is read after the long pause (the
+        -- companion answered at once and the file waits), so one stall loses one answer.
+        if item.gen then ns.Link.Reader.Expect(item.gen, NoHoldNow() and item.delay or nil) end
     else
         ns.Link.Strip.Idle()
     end
@@ -461,13 +533,30 @@ end
 -- flight), and in cadence mode. Deliberately does NOT touch nextHeartbeatAt
 -- on a refusal -- Tick retries every TICK_SECONDS, so a suppressed heartbeat
 -- goes out as soon as the reader is free instead of a whole heartbeat later.
-local function RequestOfKind(msgType, tail, isList)
+--
+-- `want` (a list request's kind, rev, item and offset) builds the tail here, so the
+-- no-hold flag is decided in one place.
+local function RequestOfKind(msgType, tail, isList, want)
     if not running or not ns.State.Get().connected or HasQueuedRequest() then return false end
     if Silenced() then return false end -- naming a slot nobody will be shown for wastes it
     if ns.Link.Reader.HasPending() then return false end
+    local P = ns.Link.Protocol
+    local noHold = false
+    if want then
+        noHold = NoHoldNow() and Session.WantsNoHold(msgType, want.kind, want.offset)
+        tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset, noHold)
+    elseif msgType == nil or msgType == P.MSG_REQUEST then
+        noHold = NoHoldNow()
+        if noHold then tail = { P.REQUEST_NO_HOLD } end
+    end
     local frame, gen = NewRequest(msgType, tail)
     if not frame then return false end
-    queue[#queue + 1] = { bytes = frame, gen = gen, list = isList }
+    local item = { bytes = frame, gen = gen, list = isList }
+    if noHold then
+        item.delay = ns.Link.Reader.SHORT_READ_DELAY
+        stats.shortRequests = stats.shortRequests + 1
+    end
+    queue[#queue + 1] = item
     return true
 end
 
@@ -569,9 +658,9 @@ local function RequestList(now, state, preload)
     local want = Library.NextRequest(now, state, ListTabVisible(), busy, preload and PreloadEnabled())
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Library.MarkAsked(now, want)
+    if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
     return true
 end
@@ -592,9 +681,9 @@ local function RequestSearch(now, state)
     local want = Search.NextRequest(now, state, SearchVisible(), busy)
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Search.MarkAsked(now, want)
+    if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
     return true
 end
@@ -615,8 +704,7 @@ local function RequestLyrics(now, state)
     local want = Lyrics.NextRequest(now, state, LyricsTabVisible(), busy)
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Lyrics.MarkAsked(now, want)
     Pump()
     return true
@@ -697,7 +785,7 @@ function Session.Command(payload, watchKeys, supersedes)
     command.done = done
     stats.commands = stats.commands + 1
     queue[#queue + 1] = { bytes = frame, command = command }
-    queue[#queue + 1] = { ask = true } -- its slot is chosen when it is shown: see Pump
+    queue[#queue + 1] = { ask = true, of = command } -- its slot is chosen when it is shown: see Pump
     nextHeartbeatAt = Now() + HEARTBEAT_SECONDS
     Pump()
     return true, withdrawn
@@ -731,6 +819,37 @@ end
 
 local AskNext -- the chain of asks, defined with Tick
 
+-- A state answer was just applied: every command it confirmed has had its
+-- effect, so its unsent repeats are dropped instead of being shown (and read)
+-- for nothing. The follow-up request of a confirmed SEARCH command goes with
+-- them: it was only there to bring the confirmation back. Any other command's
+-- follow-up stays, because it also picks up what changes a moment after the
+-- command (a new cover, the queue, the settled position). Commands not yet
+-- confirmed, or of other kinds, stay as they are.
+local function PruneConfirmed()
+    local dropAsksOf = {}
+    local function Settled(command)
+        if command.kind == "search" and command.done() then dropAsksOf[command] = true end
+    end
+    local kept = {}
+    for _, item in ipairs(queue) do
+        if item.command then
+            Settled(item.command)
+            if not item.command.done() then kept[#kept + 1] = item end
+        else
+            kept[#kept + 1] = item
+        end
+    end
+    if showing and showing.command and showing.command.done() then
+        showing.command.left = 0
+        Settled(showing.command)
+    end
+    queue = {}
+    for _, item in ipairs(kept) do
+        if not (item.ask and item.of and dropAsksOf[item.of]) then queue[#queue + 1] = item end
+    end
+end
+
 -- THE ANSWER HANDLER. Session owns Reader's single answer slot and fans out
 -- to Ingest, because this is the only place that can see both the
 -- generation an answer came from and how many generations it spans.
@@ -755,16 +874,26 @@ local function OnAnswer(gen, frame, askedAt)
     -- in, not the message's first.
     if frame then Spend(gen + (frame.count - 1 - frame.index)) end
     lastPayloadAt = Now()
+    if showing and showing.gen == gen then showing.answered = true end
     if not ns.State.Get().connected then ns.State.Set({ connected = true }) end
     EndSync()
     if frame then
         if frame.index == 0 then messageAskedAt = askedAt end
         -- Only a full STATE confirms a command; a queue answer says nothing
         -- about what the command did.
+        if ns.TimingOn then ns.Timing.Answer(gen, frame) end
         local applied = ns.Link.Ingest.OnFrame(frame, askedAt)
+        if ns.TimingOn then ns.Timing.AnswerDone() end
         if applied == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()
+            PruneConfirmed()
+            if not cadence then
+                -- Chain: what the state announced (a new search set) is asked
+                -- for now, not on the next Tick.
+                AskNext(Now(), ns.State.Get())
+                Pump()
+            end
         elseif applied == true and frame.msgType == ns.Link.Protocol.MSG_LIST and not cadence then
             -- Chain: the next ask goes out now, not on the next Tick. After a
             -- "loading" answer the library waits a moment before it asks
@@ -900,6 +1029,7 @@ function Session.Tick()
             -- looks usable while nothing can answer it.
             ns.State.Set({ connected = false, playing = false, canSearch = false, canQueueEdit = false,
                 canPlayTrack = false, canVolume = false })
+            ns.Link.Ingest.ForgetRowPlaces()
             return
         end
         if not cadence then HelloIfSilent(now) end
@@ -958,6 +1088,13 @@ function Session.Stats()
         commandRepeats = stats.commandRepeats,
         stale = stats.stale,
         hellos = stats.hellos,
+        -- The short pause: whether a request built now would be read short, how many
+        -- requests asked for it, how many short reads were lost (over the whole UI load)
+        -- and the seconds left of the cool-off a loss costs.
+        noHoldAllowed = NoHoldNow(),
+        shortRequests = stats.shortRequests,
+        shortLost = stats.shortLost,
+        shortOffFor = EarlyOffFor(),
         lastPayloadAge = lastPayloadAt and (Now() - lastPayloadAt) or nil,
         probes = reader.probes,
         -- Every generation consumed, then what became of them. A climbing
@@ -1059,8 +1196,26 @@ local function OnSession(token)
     -- token. A companion that answers the first request stops the announce
     -- for good, and it rotates the sentinel only when a hello reports the
     -- token: one hello without it and a client restart would never be seen.
+    -- What the companion says it can do, in the token it drew: the short pause
+    -- needs the no-hold bit, and a companion that places row pictures says so here.
+    local P = ns.Link.Protocol
+    -- Read once per start. The session file is fixed for the whole client session, so
+    -- a companion replaced while the game runs is noticed at the next client restart.
+    local caps = P.TokenCaps(token)
+    tokenCaps = caps
+    noHoldCap = P.HasCap(caps, P.CAP_NO_HOLD)
+    if P.HasCap(caps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
     ns.Link.Strip.SetSessionToken(token or 0)
     ns.Link.Strip.Start(nonce, DisconnectedFrame)
+end
+
+-- A slot read after the short pause was not answered in time: the companion is
+-- slower than it promised, so the short pause is off for a cool-off: 30 s the first
+-- time on a connection, twice as long with each further loss, 480 s at most.
+local function OnLost()
+    stats.shortLost = stats.shortLost + 1
+    earlyCost = earlyCost == 0 and EARLY_COOLOFF_SECONDS or math.min(earlyCost * 2, EARLY_COOLOFF_MAX_SECONDS)
+    earlyOffUntil = Now() + earlyCost
 end
 
 local function OnMissing()
@@ -1077,6 +1232,9 @@ function Session.Start(fixedNonce)
     ns.Link.Ingest.Reset()
     ns.Link.Reader.SetOnAnswer(OnAnswer)
     ns.Link.Reader.SetOnMissing(OnMissing)
+    ns.Link.Reader.SetOnLost(OnLost)
+    noHoldCap, tokenCaps = false, 0
+    ResetCooloff()
     running = true
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
@@ -1093,6 +1251,12 @@ function Session.Start(fixedNonce)
     unsubs[#unsubs + 1] = ns.State.Subscribe("connected", function(_, state)
         queue, showing = {}, nil
         if state.connected then
+            local P = ns.Link.Protocol
+            if P.HasCap(tokenCaps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
+            -- A new connection starts afresh: a short read lost on the last one
+            -- (a companion that went away) does not count against this one.
+            noHoldCap = P.HasCap(tokenCaps, P.CAP_NO_HOLD)
+            ResetCooloff()
             lastPayloadAt = lastPayloadAt or Now()
             -- Next frame, not now: Strip's own connected handler idles the
             -- strip when it stops announcing, and which handler runs first is

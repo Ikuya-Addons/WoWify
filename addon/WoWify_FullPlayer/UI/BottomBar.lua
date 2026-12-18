@@ -615,6 +615,8 @@ local function PaintTrack(state)
         if path then
             cover:SetTexture(path)
             cover:SetTexCoord(0, 1, 0, 1)
+            local timing = api.Timing -- the main addon's measuring recorder, when it is there
+            if timing and timing.on then timing.NowTex() end
         end
         cover:SetShown(path ~= nil)
         placeholder:SetShown(path == nil)

@@ -104,9 +104,10 @@ local function Rig(opts)
                     if d.art == nil then return nil end
                     return "file" .. d.art, false
                 end,
-                CoverCell = function(item, side)
-                    rig.cells[#rig.cells + 1] = { item = item, side = side }
-                    return item / 10, item / 10 + 0.1, 0, 0.5
+                CoverRect = function(item, cell)
+                    rig.cells[#rig.cells + 1] = { item = item, cell = cell }
+                    local n = cell or item
+                    return n / 10, n / 10 + 0.1, 0, 0.5
                 end,
                 CutTooltip = function() return nil end,
             },
@@ -531,11 +532,27 @@ test("rows: the open page's row is marked; a row is given its own kind and art a
         assertEqual(given.art, 2, "art handed over")
         assertEqual(given.type, "index", "as an index row")
         assertEqual(rig.cells[#rig.cells].item, 1, "the row's index picks the sheet cell")
-        assertEqual(rig.cells[#rig.cells].side, P.COVER_SHEET_SIDE)
+        assertEqual(rig.cells[#rig.cells].cell, nil, "no cell of its own")
         assertEqual(button.FPCover.coords[1], 0.1, "cell of item 1")
         o.renderRow(button, rows[1], 1)
         assertEqual(button.patch, nil, "not marked")
         assertEqual(button.FPName.shown, true, "wide shows the name")
+    end)
+end)
+
+test("sidebar: a library row with a cell draws that cell", function()
+    With(nil, function(rig)
+        rig.view.rows[2].cell = 7
+        rig.build(); rig.paint(nil)
+        local button = NewFrame("Button")
+        local rows = rig.list.opts.getData()
+        rig.list.opts.renderRow(button, rows[2], 2)
+        assertEqual(rig.cells[#rig.cells].item, 1, "row asked with its index")
+        assertEqual(rig.cells[#rig.cells].cell, 7, "and its cell")
+        assertEqual(button.FPCover.coords[1], 0.7, "the placed cell")
+        -- recycled onto a row without one: no stale cell
+        rig.list.opts.renderRow(button, rows[3], 3)
+        assertEqual(rig.cells[#rig.cells].cell, nil, "a row without a cell")
     end)
 end)
 

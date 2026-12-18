@@ -50,7 +50,8 @@ function Suggestions.Plan(line, search, protocol)
             return { run = "play", item = line.item }
         end
         local query = type(search) == "table" and search.query or nil
-        local tile = { kind = line.kind, item = line.item, name = line.name, sub = line.sub, art = line.art }
+        local tile = { kind = line.kind, item = line.item, name = line.name, sub = line.sub, art = line.art,
+            cell = line.cell }
         return { run = "go", poke = true,
             address = ns.PageSearch.TileAddress(tile, { kind = "search", query = query }, protocol) }
     end

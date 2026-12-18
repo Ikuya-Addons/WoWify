@@ -38,7 +38,7 @@ local function TrackRows(from, to)
 end
 
 local function IndexList(rev, offset, total, rows, status)
-    return { kind = P.LIST_INDEX, status = status or P.LIST_OK, rev = rev, item = 0, offset = offset,
+    return { kind = P.LIST_INDEX, status = status or P.LIST_OK, rev = rev, item = P.NO_ROW_ART, offset = offset,
         total = total, rows = rows or {} }
 end
 
@@ -72,7 +72,7 @@ test("the first page of the index is asked as soon as the tab is visible", funct
     local req = L.NextRequest(100, ns.State.Get(), true, false)
     assertEqual(req.kind, P.LIST_INDEX, "kind")
     assertEqual(req.rev, 3, "State's revision")
-    assertEqual(req.item, 0, "item")
+    assertEqual(req.item, P.NO_ROW_ART, "item")
     assertEqual(req.offset, 0, "offset")
 end)
 
@@ -122,7 +122,7 @@ end)
 test("an answer that was not asked for is ignored", function()
     local ns, L = Fresh()
     assertEqual(L.Apply(IndexList(3, 0, 3, IndexRows(1, 3))), false, "nothing asked")
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 0 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 0 })
     assertEqual(L.Apply(TrackList(3, 0, 0, 3, TrackRows(1, 3))), false, "wrong kind")
     assertEqual(L.Apply(IndexList(3, 10, 30, IndexRows(11, 13))), false, "wrong offset")
     assertEqual(ns.State.Get().library, nil, "nothing loaded")
@@ -132,7 +132,7 @@ end)
 test("rows that do not start at the loaded end are ignored", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10)) end)
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 20 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 20 })
     assertEqual(L.Apply(IndexList(3, 20, 25, IndexRows(21, 25))), false, "a gap")
     assertEqual(#ns.State.Get().library.rows, 10, "unchanged")
 end)
@@ -501,7 +501,7 @@ end)
 test("an answer for another revision drops everything instead of being used", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3)) end)
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 3 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 3 })
     L.Apply(IndexList(2, 3, 6, IndexRows(4, 6)))
     assertEqual(ns.State.Get().library, nil, "dropped")
 end)
@@ -615,7 +615,7 @@ test("covers are asked for once the index is loaded, from the first row", functi
     local req = Next(ns, L, 100)
     assertEqual(req.kind, P.LIST_COVERS, "kind")
     assertEqual(req.rev, 3, "revision")
-    assertEqual(req.item, 0, "item")
+    assertEqual(req.item, P.ROW_PLACES, "item")
     assertEqual(req.offset, 0, "offset")
 end)
 
@@ -713,6 +713,124 @@ test("an answer that changes nothing leaves the library table alone", function()
     local before = ns.State.Get().library
     Ask(ns, L, function(r) return CoversList(3, r.offset, 3, { 0, 0, 0 }) end)
     assertEqual(ns.State.Get().library, before, "same table")
+end)
+
+-- A covers answer in the form that places rows: item echoed, rows { file, cell }.
+-- Rows in the shape the decoder gives them: { file = , cell = }, from { file, cell } pairs.
+local function Decoded(places)
+    local rows = {}
+    for i, p in ipairs(places) do rows[i] = { file = p[1], cell = p[2] } end
+    return rows
+end
+
+test("library: the spec's places rows have the shape the decoder gives", function()
+    local list = P.DecodeList({ P.LIST_COVERS, P.LIST_OK, 3, 0, P.ROW_PLACES, 0, 0, 0, 0, 2, 7, 4, 0, 0 })
+    local same = Decoded({ { 7, 4 }, { 0, 0 } })
+    assertEqual(list.places, true)
+    for i = 1, 2 do
+        assertEqual(list.rows[i].file, same[i].file, "file of row " .. i)
+        assertEqual(list.rows[i].cell, same[i].cell, "cell of row " .. i)
+        assertEqual(list.rows[i][1], nil, "no positional fields")
+    end
+end)
+
+local function PlacesList(rev, offset, total, places, status)
+    return { kind = P.LIST_COVERS, status = status or P.LIST_OK, rev = rev, item = P.ROW_PLACES,
+        offset = offset, total = total, rows = Decoded(places), places = true }
+end
+
+test("library: covers request asks by place (item ROW_PLACES)", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Next(ns, L, 100)
+    assertEqual(req.kind, P.LIST_COVERS, "kind")
+    assertEqual(req.item, P.ROW_PLACES, "item")
+end)
+
+test("library: index request says NO_ROW_ART", function()
+    local ns, L = Fresh()
+    local first = L.NextRequest(100, ns.State.Get(), true, false)
+    assertEqual(first.kind, P.LIST_INDEX, "the first page")
+    assertEqual(first.item, P.NO_ROW_ART, "item of the first page")
+    L.MarkAsked(100, first)
+    assert(L.Apply(IndexList(3, 0, 100, IndexRows(1, 40))))
+    L.SetLastVisible(40)
+    local cover = L.NextRequest(100, ns.State.Get(), true, false)
+    L.MarkAsked(100, cover)
+    assert(L.Apply(PlacesList(3, cover.offset, 0, { { 1, 0 } })))
+    local more = L.NextRequest(105, ns.State.Get(), true, false)
+    if more.kind ~= P.LIST_INDEX then
+        L.MarkAsked(105, more)
+        more = L.NextRequest(106, ns.State.Get(), true, false)
+    end
+    assertEqual(more.kind, P.LIST_INDEX, "a further page")
+    assertEqual(more.item, P.NO_ROW_ART, "item of a further page")
+end)
+
+test("library: a places answer sets art and cell on the rows", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local before = ns.State.Get().library
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 0, { { 7, 0 }, { 7, 15 }, { 9, 255 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 7, "file")
+    assertEqual(rows[1].cell, 0, "cell 0")
+    assertEqual(rows[2].cell, 15, "cell 15")
+    assertEqual(rows[3].art, 9, "file of the whole picture")
+    assertEqual(rows[3].cell, 255, "whole file")
+    assertEqual(rows[1].name, "P1", "the rest of the row is kept")
+    assertEqual(before.rows[1].art, nil, "the old table is untouched")
+    assertEqual(Next(ns, L, 200), nil, "nothing more to ask")
+end)
+
+test("library: a places answer with file 0 and total above 0 leaves the row unknown", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 2, { { 5, 3 }, { 0, 0 }, { 0, 0 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 5, "placed")
+    assertEqual(rows[1].cell, 3, "its cell")
+    assertEqual(rows[2].art, nil, "still unknown")
+    assertEqual(rows[2].cell, nil, "no cell")
+    assertEqual(Next(ns, L, 102).offset, 1, "asked again from the first unknown row")
+end)
+
+test("library: file 0 with total 0 settles the row as no picture", function()
+    local ns, L = Fresh()
+    Loaded(ns, 2)
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 0, { { 0, 0 }, { 4, 2 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 0, "no picture")
+    assertEqual(rows[1].cell, nil, "no cell")
+    assertEqual(rows[2].cell, 2, "the other is placed")
+    assertEqual(Next(ns, L, 300), nil, "nothing left to ask")
+end)
+
+test("library: an old-form answer to a places request (item 0, one byte per row) is accepted and leaves cell nil",
+    function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Ask(ns, L, function(r)
+        assertEqual(r.item, P.ROW_PLACES, "a places request was sent")
+        return CoversList(3, r.offset, 0, { 4, 0, 6 })
+    end)
+    assertEqual(req.item, P.ROW_PLACES, "asked by place")
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 4, "file")
+    assertEqual(rows[1].cell, nil, "cell stays implied")
+    assertEqual(rows[2].art, 0, "no picture")
+    assertEqual(rows[3].art, 6, "file")
+    assertEqual(rows[3].cell, nil, "cell stays implied")
+end)
+
+test("library: a stale places answer rebases", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Next(ns, L, 100)
+    L.MarkAsked(100, req)
+    assertEqual(L.Apply(PlacesList(4, 0, 0, { { 0, 0 }, { 0, 0 }, { 0, 0 } }, P.LIST_STALE)), true)
+    assertEqual(ns.State.Get().libraryRev, 4, "the new revision is taken")
+    assertEqual(ns.State.Get().library, nil, "the old index is dropped")
 end)
 
 test("liked songs never cause a covers ask, albums and recents do", function()
@@ -1458,7 +1576,7 @@ end)
 test("a revision change clears libraryFailed together with the index", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10)) end)
-    L.MarkAsked(GetTime(), { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 10 })
+    L.MarkAsked(GetTime(), { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 10 })
     assert(L.Apply(IndexList(3, 10, 25, nil, P.LIST_FAILED)))
     assertEqual(ns.State.Get().libraryFailed, true, "failed")
     local atNotice
@@ -1523,7 +1641,7 @@ test("song pictures are asked once the view has rested, for the rows around it",
     local ns, L = OpenOf(P.ROW_PLAYLIST, 100, 100)
     L.SetLastVisible(8)
     assertEqual(NextOf(ns, L), nil, "nothing before the view has rested")
-    WowStub.SetTime(100.2)
+    WowStub.SetTime(100.1)
     assertEqual(NextOf(ns, L), nil, "still resting")
     WowStub.SetTime(100.5)
     local req = NextOf(ns, L)
@@ -1551,6 +1669,49 @@ test("the next page of tracks goes before the song pictures", function()
     local req = NextOf(ns, L)
     assertEqual(req.kind, P.LIST_TRACKS, "tracks")
     assertEqual(req.offset, 50, "after the loaded rows")
+end)
+
+-- A page of tracks is due (100 of 300 loaded, the view ends at `last`), 10 rows fit on screen.
+local function PageDue(last)
+    local ns, L = OpenOf(P.ROW_PLAYLIST, 100, 300)
+    L.SetViewRows(10)
+    L.SetLastVisible(last)
+    WowStub.SetTime(GetTime() + 1)
+    return ns, L
+end
+
+test("a song pictures request for rows in view goes before a page that is not urgent", function()
+    local ns, L = PageDue(70)
+    local req = NextOf(ns, L)
+    assertEqual(req.kind, P.LIST_SONG_COVERS, "the pictures first")
+    assertEqual(req.offset, 60, "from the first row without one")
+end)
+
+test("after a song pictures request the due page goes next", function()
+    local ns, L = PageDue(70)
+    L.MarkAsked(GetTime(), NextOf(ns, L))
+    WowStub.SetTime(GetTime() + 1)
+    local req = NextOf(ns, L)
+    assertEqual(req.kind, P.LIST_TRACKS, "the page")
+    assertEqual(req.offset, 100, "after the loaded rows")
+end)
+
+test("a due page goes first when the first missing picture is ahead of the view", function()
+    local ns, L = PageDue(70)
+    L.MarkAsked(GetTime(), { kind = P.LIST_SONG_COVERS, rev = 3, item = 1, offset = 60 })
+    assert(L.Apply(SongList(3, 1, 60, 300, Pics(10))))
+    L.MarkAsked(GetTime(), { kind = P.LIST_TRACKS, rev = 3, item = 1, offset = 100 })
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(ns.State.Get().openList.rows[70].art, 2, "the rows in view have pictures")
+    local req = NextOf(ns, L)
+    assertEqual(req.kind, P.LIST_TRACKS, "the page")
+end)
+
+test("a due page goes first when less than a screen of rows is loaded past the view", function()
+    local ns, L = PageDue(95)
+    local req = NextOf(ns, L)
+    assertEqual(req.kind, P.LIST_TRACKS, "the page")
+    assertEqual(req.offset, 100, "after the loaded rows")
 end)
 
 test("with the index split on screen the open list's song pictures come before the index", function()
@@ -1777,7 +1938,7 @@ end)
 test("a list reopened after Back gets its pictures back and asks for none of them", function()
     local ns, L = OpenOf(P.ROW_PLAYLIST, 40, 40)
     L.SetLastVisible(8)
-    SongAsk(ns, L, function(r) return SongList(3, r.item, r.offset, 0, Pics(20)) end)
+    SongAsk(ns, L, function(r) return SongList(3, r.item, r.offset, 0, Pics(40)) end)
     L.Back()
     L.Open(1)
     LoadAll(ns, L, 40)
@@ -1849,11 +2010,11 @@ test("one coalesced timer pokes the session once the view has rested", function(
     C_Timer.After = function(seconds, fn) timers = timers + 1 return real(seconds, fn) end
     L.SetLastVisible(8)
     assertEqual(timers, 1, "one timer")
-    WowStub.AdvanceTime(0.2)
+    WowStub.AdvanceTime(0.1)
     L.SetLastVisible(9)
     assertEqual(timers, 1, "a second change schedules nothing new")
     L.SetLastVisible(9)
-    WowStub.AdvanceTime(0.25)
+    WowStub.AdvanceTime(0.15)
     assertEqual(pokes, 0, "not before the view rested")
     WowStub.AdvanceTime(0.3)
     assertEqual(pokes, 1, "poked once it had")
@@ -2040,4 +2201,52 @@ test("a list that stays open across a revision change keeps room for its picture
     assertEqual(open.stale, false, "resolved")
     assertEqual(open.rows[1].art, nil, "the old pictures are gone")
     assertEqual(open.songArt, true, "the room stays, so rows do not shift twice")
+end)
+
+test("a view that comes within the look-ahead of the end asks for the next page at once", function()
+    local ns, L = WithOpenList(100, 300)
+    local pokes = 0
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(10)
+    assertEqual(pokes, 0, "far from the end: nothing")
+    L.SetLastVisible(70)
+    assertEqual(pokes, 1, "within the look-ahead: asked at once")
+    L.SetLastVisible(72)
+    assertEqual(pokes, 1, "still within it: not again")
+    L.SetLastVisible(10)
+    L.SetLastVisible(71)
+    assertEqual(pokes, 2, "out and in again: once more")
+end)
+
+test("a list that is complete or still loading is never poked for", function()
+    local ns, L = WithOpenList(30, 30)
+    local pokes = 0
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(1)
+    L.SetLastVisible(30)
+    assertEqual(pokes, 0, "complete")
+    ns, L = Fresh()
+    Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3)) end)
+    L.Open(1)
+    ns.Link.Session = { Poke = function() pokes = pokes + 1 end }
+    L.SetLastVisible(1)
+    L.SetLastVisible(50)
+    assertEqual(ns.State.Get().openList.status, "loading", "still loading")
+    assertEqual(pokes, 0, "loading")
+end)
+
+test("an index answer echoing the no-picture item is shown, one echoing another item is not", function()
+    local ns, L = Fresh()
+    local req = L.NextRequest(GetTime(), ns.State.Get(), true, false)
+    assertEqual(req.item, P.NO_ROW_ART, "the item asked with")
+    L.MarkAsked(GetTime(), req)
+    local other = IndexList(3, 0, 2, IndexRows(1, 2))
+    other.item = 0
+    local ok = L.Apply(other)
+    assertEqual(ok, false, "another item is not the answer asked for")
+    local library = ns.State.Get().library
+    assertEqual(library == nil or #library.rows == 0, true, "nothing shown")
+    ok = L.Apply(IndexList(3, 0, 2, IndexRows(1, 2)))
+    assertEqual(ok, true, "the echo of the item asked with is accepted")
+    assertEqual(#ns.State.Get().library.rows, 2, "its rows are shown")
 end)

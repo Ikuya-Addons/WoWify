@@ -111,7 +111,7 @@ local function NewRig(options)
 
     local api
     api = {
-        apiVersion = options.apiVersion or 5,
+        apiVersion = options.apiVersion or 6,
         Player = {
             SetSuppressed = function(on, seconds) Call("SetSuppressed", on, seconds) end,
             GetRect = function() return nil end,

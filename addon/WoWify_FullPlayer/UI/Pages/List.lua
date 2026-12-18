@@ -403,7 +403,11 @@ local function BindCover(button, data)
         return
     end
     if not held then square:SetVertexColor(1, 1, 1, 1) end
-    if not held or held.path ~= spec.path then square:SetTexture(spec.path) end
+    if not held or held.path ~= spec.path then
+        square:SetTexture(spec.path)
+        local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+        if timing and timing.on then timing.Tex("songcovers", data.track) end
+    end
     square:SetTexCoord(spec.left, spec.right, spec.top, spec.bottom)
     square:Show()
     button.FLCoverSpec = spec
@@ -564,7 +568,7 @@ local function DrawCover(header)
             cover:SetVertexColor(1, 1, 1, 1)
         end
     else
-        cover:SetTexCoord(browser.CoverCell(header.artItem, Api().Link.Protocol.COVER_SHEET_SIDE))
+        cover:SetTexCoord(browser.CoverRect(header.artItem, header.artCell))
         cover:SetVertexColor(1, 1, 1, 1)
     end
     cover:Show()
@@ -589,8 +593,10 @@ local function PaintHeader()
         shownHeader.meta = meta
         metaText:SetText(meta)
     end
-    if shownHeader.art ~= header.art or shownHeader.item ~= header.artItem or shownHeader.coverKind ~= header.kind then
+    if shownHeader.art ~= header.art or shownHeader.item ~= header.artItem
+        or shownHeader.cell ~= header.artCell or shownHeader.coverKind ~= header.kind then
         shownHeader.art, shownHeader.item, shownHeader.coverKind = header.art, header.artItem, header.kind
+        shownHeader.cell = header.artCell
         DrawCover(header)
     end
     if ns.Timing and ns.Timing.IsOn() then ns.Timing.Mark("header") end
@@ -749,6 +755,7 @@ function List.Build(parent)
         isClickable = IsClickable,
         onClick = function() end, -- a single click does nothing
         onLastVisible = OnLastVisible,
+        timed = true,
     })
     list:SetPoint("TOPLEFT", parent, "TOPLEFT", TABLE_INSET, -(BODY_TOP + COLUMNS_HEIGHT))
     list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -TABLE_INSET, TABLE_INSET)

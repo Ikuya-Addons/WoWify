@@ -30,7 +30,7 @@ local function Fresh(pool)
     for slot = 1, pool or 40 do
         WowStub.SetFontFile(ns.Link.Reader.SlotPath(slot), true)
     end
-    return ns.Link.Reader, ns.Link.Protocol, opened
+    return ns.Link.Reader, ns.Link.Protocol, opened, ns
 end
 
 local function BuildFrame(P, payload, index, count)
@@ -471,4 +471,221 @@ test("every chunk of a message is answered with its own claim time", function()
     assertEqual(#answers, 2, "two chunks")
     assertEqual(answers[1][2], 10, "the first chunk: when its request was shown")
     assert(answers[2][2] > 10, "a follow-on chunk is claimed by the reader, later")
+end)
+
+-- ---- The time budget of a poll ----------------------------------------------------
+
+-- Wraps the probe so every frame byte read (not the prefix) costs `perByte`
+-- milliseconds on a fake clock, and counts the frame bytes read since `Mark`.
+-- Returns the clock's control table.
+local function Metered(ns, Reader, P, perByte)
+    local state = { t = 1000, polled = 0 }
+    local real = ns.Link.Probe.ReadByte
+    ns.Link.Probe.ReadByte = function(i)
+        if i >= P.SLOT_PREFIX_BYTES then
+            state.t = state.t + perByte
+            state.polled = state.polled + 1
+        end
+        return real(i)
+    end
+    Reader.SetClock(function() return state.t end)
+    return state
+end
+
+-- Polls until a frame arrives (or `limit` polls); returns the frame bytes read by
+-- each poll that read any.
+local function PollCounts(Reader, state, limit)
+    local counts = {}
+    for _ = 1, limit or 60 do
+        state.polled = 0
+        local frame = Reader.PollOnce()
+        if state.polled > 0 then counts[#counts + 1] = state.polled end
+        if frame then return counts, frame end
+        WowStub.AdvanceTime(0.01)
+    end
+    return counts
+end
+
+local function PayloadFrame(P, n)
+    local payload = {}
+    for i = 1, n do payload[i] = i % 256 end
+    return BuildFrame(P, payload)
+end
+
+test("a poll reads bytes until the budget is spent", function()
+    local Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    local state = Metered(ns, Reader, P, 0.0625)
+    WriteFrame(Reader, P, 1, PayloadFrame(P, 192)) -- 200 bytes
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    local counts, frame = PollCounts(Reader, state)
+    assertEqual(frame ~= nil, true, "delivered")
+    assertEqual(#counts, 13, "ceil(200 / 16) polls")
+    for i = 1, 12 do assertEqual(counts[i], 16, "poll " .. i .. " reads 16") end
+    assertEqual(counts[13], 8, "the last poll reads the rest")
+end)
+
+test("a poll never reads more than the hard cap", function()
+    local Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    local state = Metered(ns, Reader, P, 0) -- the clock stands still
+    WriteFrame(Reader, P, 1, PayloadFrame(P, 255))
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    local counts, frame = PollCounts(Reader, state)
+    assertEqual(frame ~= nil, true, "delivered")
+    for _, n in ipairs(counts) do
+        assertEqual(n <= Reader.MAX_BYTES_HARD, true, "at most the hard cap (read " .. n .. ")")
+    end
+    assertEqual(#counts, 1, "a frame fits in one poll when the clock never runs out")
+end)
+
+test("without a clock a poll reads at most 128 bytes", function()
+    for _, install in ipairs({
+        function(Reader) Reader.SetClock(function() return nil end) end,
+        function(Reader) Reader.SetClock(nil) end, -- the stub has no debugprofilestop
+    }) do
+        local Reader, P, _, ns = Fresh()
+        Reader.Start(NONCE)
+        local state = Metered(ns, Reader, P, 0.0625)
+        install(Reader)
+        WriteFrame(Reader, P, 1, PayloadFrame(P, 255))
+        Reader.Expect(1)
+        WowStub.AdvanceTime(Reader.READ_DELAY)
+        local counts, frame = PollCounts(Reader, state)
+        assertEqual(frame ~= nil, true, "delivered")
+        assertEqual(#counts, 3, "a 263-byte frame takes three polls")
+        for _, n in ipairs(counts) do assertEqual(n <= 128, true, "at most 128 (read " .. n .. ")") end
+    end
+end)
+
+test("a clock that goes backwards or answers with a non-number ends the poll instead of reading on", function()
+    local Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    local state = Metered(ns, Reader, P, -0.001)
+    WriteFrame(Reader, P, 1, PayloadFrame(P, 255))
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    local counts, frame = PollCounts(Reader, state, 100)
+    assertEqual(frame ~= nil, true, "still delivered")
+    for _, n in ipairs(counts) do
+        assertEqual(n >= 1 and n <= 8, true, "a backwards clock reads a stride (read " .. n .. ")")
+    end
+
+    Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    state = Metered(ns, Reader, P, 0)
+    Reader.SetClock(function() return state.polled == 0 and 1000 or "later" end)
+    WriteFrame(Reader, P, 1, PayloadFrame(P, 255))
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    counts, frame = PollCounts(Reader, state, 100)
+    assertEqual(frame ~= nil, true, "delivered with a clock that answers a string")
+    for _, n in ipairs(counts) do
+        assertEqual(n >= 1 and n <= 8, true, "a bad clock reads a stride (read " .. n .. ")")
+    end
+end)
+
+test("a poll spent on the header and a short slot still reads at least one byte", function()
+    local Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    local state = Metered(ns, Reader, P, 0)
+    local real = ns.Link.Probe.ReadByte
+    ns.Link.Probe.ReadByte = function(i) -- the prefix alone costs far more than the budget
+        if i < P.SLOT_PREFIX_BYTES then state.t = state.t + 10 end
+        return real(i)
+    end
+    WriteFrame(Reader, P, 1, BuildFrame(P, { 1 }))
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    local counts, frame = PollCounts(Reader, state)
+    assertEqual(frame ~= nil, true, "delivered, not stalled")
+    for _, n in ipairs(counts) do assertEqual(n >= 1, true, "never a poll that reads nothing") end
+end)
+
+test("a multi-chunk answer is read in order whatever the budget", function()
+    for _, perByte in ipairs({ 100, 0 }) do -- the slowest the stride allows, and never limited
+        local Reader, P, _, ns = Fresh()
+        Reader.Start(NONCE)
+        local state = Metered(ns, Reader, P, perByte)
+        for k = 0, 2 do
+            WriteFrame(Reader, P, 5 + k, BuildFrame(P, { k, k + 1, 7, 8, 9, 10, 11, 12, 13 }, k, 3))
+        end
+        Reader.Expect(5)
+        WowStub.AdvanceTime(Reader.READ_DELAY)
+        local frames = {}
+        for _ = 1, 200 do
+            state.polled = 0
+            local frame = Reader.PollOnce()
+            if frame then frames[#frames + 1] = frame end
+            WowStub.AdvanceTime(0.01)
+        end
+        assertEqual(#frames, 3, "all chunks (per byte " .. perByte .. ")")
+        for i = 1, 3 do assertEqual(frames[i].index, i - 1, "in order") end
+    end
+end)
+
+test("Stats reports the largest measured poll, 0 without a clock", function()
+    local Reader, P, _, ns = Fresh()
+    Reader.Start(NONCE)
+    local state = Metered(ns, Reader, P, 0.0625)
+    WriteFrame(Reader, P, 1, PayloadFrame(P, 192))
+    Reader.Expect(1)
+    WowStub.AdvanceTime(Reader.READ_DELAY)
+    PollCounts(Reader, state)
+    assertEqual(Reader.Stats().maxPollMs > 0, true, "a poll was measured")
+    Reader.SetClock(function() return nil end)
+    assertEqual(type(Reader.Stats().maxPollMs), "number", "a number")
+end)
+
+test("a slot asked for with the short delay is opened 0.2 s after it was shown", function()
+    local Reader, P, opened = Fresh()
+    Reader.Start(NONCE)
+    assertEqual(Reader.SHORT_READ_DELAY, 0.2, "the short delay")
+    WriteFrame(Reader, P, 1, BuildFrame(P, { 1 }))
+    Reader.Expect(1, Reader.SHORT_READ_DELAY)
+    Drain(Reader, 0.15)
+    assertEqual(#opened, 0, "nothing opened inside the short delay")
+    local frames = Drain(Reader, 0.15)
+    assertEqual(#opened, 1, "opened after it")
+    assertEqual(#frames, 1, "and read")
+end)
+
+test("Expect with one argument still waits READ_DELAY", function()
+    local Reader, P, opened = Fresh()
+    Reader.Start(NONCE)
+    WriteFrame(Reader, P, 1, BuildFrame(P, { 1 }))
+    Reader.Expect(1)
+    Drain(Reader, 0.4)
+    assertEqual(#opened, 0, "not opened at 0.4 s")
+    Drain(Reader, 0.2)
+    assertEqual(#opened, 1, "opened by 0.6 s")
+end)
+
+test("an abandoned short read calls the lost handler once, an abandoned long read never", function()
+    local Reader = Fresh()
+    Reader.Start(NONCE)
+    local lost = {}
+    Reader.SetOnLost(function(slot) lost[#lost + 1] = slot end)
+    Reader.Expect(1)
+    Drain(Reader, 2)
+    assertEqual(Reader.Stats().abandoned, 1, "the long read was abandoned")
+    assertEqual(#lost, 0, "and is not reported")
+    Reader.Expect(2, Reader.SHORT_READ_DELAY)
+    Drain(Reader, 2)
+    assertEqual(Reader.Stats().abandoned, 2, "the short read was abandoned")
+    assertEqual(#lost, 1, "reported once")
+    assertEqual(lost[1], 2, "with its slot")
+end)
+
+test("a short read that is answered does not call the lost handler", function()
+    local Reader, P = Fresh()
+    Reader.Start(NONCE)
+    local lost = 0
+    Reader.SetOnLost(function() lost = lost + 1 end)
+    WriteFrame(Reader, P, 1, BuildFrame(P, { 1 }))
+    Reader.Expect(1, Reader.SHORT_READ_DELAY)
+    Drain(Reader, 2)
+    assertEqual(lost, 0, "no loss")
 end)

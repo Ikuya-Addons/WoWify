@@ -91,7 +91,7 @@ local function NewRig(options)
     end
     local api
     api = {
-        apiVersion = options.apiVersion or 5,
+        apiVersion = options.apiVersion or 6,
         State = main.State, Link = main.Link, Themes = main.Themes, Player = main.Player,
         Browser = main.Browser, Views = main.Views, L = main.L, Panes = main.Panes,
         GetDB = function() return {} end,

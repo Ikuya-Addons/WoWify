@@ -42,25 +42,54 @@ local SESSION_PATH = LINK_DIR .. "session.ttf"
 -- How long after a request is shown before its slot is opened. The companion
 -- has to capture the strip and replace the file inside this; there is one look.
 local READ_DELAY = 0.5
+-- The shorter pause for a request the companion has been asked to answer at once
+-- (Session decides which, and only when the session token says the companion obeys).
+-- A short read that fails is reported through SetOnLost.
+local SHORT_READ_DELAY = 0.2
 -- Follow-on chunks were written with the first one, long before it was read,
 -- so the next is opened on the following frame or so. A page of songs is
 -- several chunks, and a tenth of a second each was most of its loading time.
 local CHUNK_DELAY = 0.02
 -- A font is usable one frame (~10 ms) after SetFont. Past this, nobody answered.
 local LOAD_TIMEOUT = 0.5
--- A byte costs ~0.003 ms to read, so this is ~0.4 ms on a frame that is reading.
+-- BYTES PER FRAME. A byte costs ~0.003 ms to read, but that varies with the machine,
+-- so a poll reads for a time budget, not a byte count: READ_BUDGET_MS of the clock,
+-- looked at every CLOCK_STRIDE bytes, and never more than MAX_BYTES_HARD bytes. A
+-- fast machine reads more per frame and a slow one fewer, and both stay inside
+-- CLAUDE.md's "< 1 ms during a transfer". The clock is debugprofilestop (milliseconds;
+-- documented on the wiki as API:debugprofilestop, and used by Link/Timing.lua in game).
+-- Without a clock, or when it returns something that is not a number or runs
+-- backwards, a poll reads MAX_BYTES_PER_POLL bytes (~0.4 ms), as it always did.
+-- A poll that has a slot open always reads at least CLOCK_STRIDE bytes.
 local MAX_BYTES_PER_POLL = 128
+local READ_BUDGET_MS = 0.8
+local CLOCK_STRIDE = 8
+local MAX_BYTES_HARD = 320
 
 Reader.READ_DELAY, Reader.LOAD_TIMEOUT = READ_DELAY, LOAD_TIMEOUT
+Reader.SHORT_READ_DELAY = SHORT_READ_DELAY
+Reader.MAX_BYTES_PER_POLL, Reader.READ_BUDGET_MS = MAX_BYTES_PER_POLL, READ_BUDGET_MS
+Reader.CLOCK_STRIDE, Reader.MAX_BYTES_HARD = CLOCK_STRIDE, MAX_BYTES_HARD
 
 local running = false
 local nonce          -- 8 hex digits
 local nonceValue     -- the same, as a number
 local queue = {}     -- items waiting: { slot, readAt, session? }
 local current        -- item in progress, plus { stage, deadline, bytes, total }
-local onAnswer, onMissing
+local onAnswer, onMissing, onLost
 local stats = { probes = 0, generations = 0, decoded = 0, noChange = 0, abandoned = 0, discarded = 0,
-                refused = 0, missing = 0 }
+                refused = 0, missing = 0, maxPollMs = 0 }
+
+local customClock    -- set by SetClock; nil means the default
+local pollClock      -- the clock of the poll in progress, nil when it has none
+local pollStart      -- its reading when the poll began
+local pollAllowance  -- the bytes the poll in progress may read at most
+
+-- fn() -> milliseconds. nil restores the default: debugprofilestop when the
+-- client has it, else no clock at all.
+function Reader.SetClock(fn)
+    customClock = type(fn) == "function" and fn or nil
+end
 
 -- Every slot this Lua state has accepted. NOT cleared by Start: slots belong
 -- to the client session, not to a nonce.
@@ -125,7 +154,14 @@ function Reader.SetOnMissing(fn)
     onMissing = fn
 end
 
-local function Claim(slot, delay, front)
+-- Called as fn(slot) when a slot asked for with the short delay ends as
+-- abandoned: nobody answered inside the short pause plus LOAD_TIMEOUT. Never for
+-- a slot read after READ_DELAY, for a follow-on chunk or for the sentinel.
+function Reader.SetOnLost(fn)
+    onLost = fn
+end
+
+local function Claim(slot, delay, front, short)
     if usedSlots[slot] then
         -- Callers discard this return, so a refusal is otherwise silent: the
         -- request goes out and nothing watches for the answer. Count it.
@@ -137,7 +173,7 @@ local function Claim(slot, delay, front)
     -- moment the companion could first have seen it. (For a follow-on chunk it
     -- is only the claim time; Ingest uses the first chunk's.)
     local now = Now()
-    local item = { slot = slot, readAt = now + delay, askedAt = now }
+    local item = { slot = slot, readAt = now + delay, askedAt = now, short = short or nil }
     if front then
         table.insert(queue, 1, item)
     else
@@ -149,8 +185,10 @@ end
 -- Begins watching a slot the addon asked the companion to answer in. Call it
 -- when the request is SHOWN on the strip: READ_DELAY counts from here.
 -- Returns true, or false and a reason when that slot is already spent.
-function Reader.Expect(slot)
-    return Claim(slot, READ_DELAY)
+-- `delay` (optional) is the pause for this slot; nil means READ_DELAY.
+function Reader.Expect(slot, delay)
+    if type(delay) ~= "number" then delay = nil end
+    return Claim(slot, delay or READ_DELAY, false, delay ~= nil and delay < READ_DELAY)
 end
 
 -- Reads the session sentinel and calls fn(token) with the companion's uint32
@@ -194,6 +232,8 @@ function Reader.Stats()
         missing = stats.missing,
         -- NOT part of `generations`: a refused slot was never consumed.
         refused = stats.refused,
+        -- The longest poll measured, in ms (0 without a clock).
+        maxPollMs = stats.maxPollMs,
     }
 end
 
@@ -202,8 +242,10 @@ local function Finish(outcome)
     local item = current
     current = nil
     if item.session then return end -- the sentinel is not a slot
+    if outcome ~= "decoded" and outcome ~= "noChange" and ns.TimingOn then ns.Timing.SlotLost(item.slot) end
     stats.generations = stats.generations + 1
     stats[outcome] = stats[outcome] + 1
+    if outcome == "abandoned" and item.short and onLost then onLost(item.slot) end
 end
 
 -- Tries to read and verify the prefix of the open slot. Returns its kind, or
@@ -244,6 +286,7 @@ local function Advance(budget)
             return nil, budget
         end
         current.stage, current.deadline = "load", Now() + LOAD_TIMEOUT
+        if ns.TimingOn and current.slot then ns.Timing.SlotOpened(current.slot) end
     end
 
     if current.stage == "load" then
@@ -275,6 +318,13 @@ local function Advance(budget)
     local bytes, read = current.bytes, ns.Link.Probe.ReadByte
     while #bytes < current.total do
         if budget < 1 then return nil, 0 end
+        -- Every CLOCK_STRIDE bytes (never before the first): has the poll used its time?
+        local used = pollAllowance - budget
+        if pollClock and used > 0 and used % CLOCK_STRIDE == 0 then
+            local now = pollClock()
+            local elapsed = type(now) == "number" and now - pollStart
+            if not elapsed or elapsed < 0 or elapsed >= READ_BUDGET_MS then return nil, 0 end
+        end
         local v = read(offset + #bytes)
         stats.probes = stats.probes + 1
         budget = budget - 1
@@ -308,20 +358,48 @@ local function Advance(budget)
     return frame, budget, slot, askedAt
 end
 
+-- The clock of this poll: a custom one, else debugprofilestop. Returns it with
+-- its first reading, or nil when there is none or it does not give a number.
+local function StartClock()
+    local clock = customClock
+    if not clock then
+        local profile = _G.debugprofilestop
+        if type(profile) ~= "function" then return nil end
+        clock = profile
+    end
+    local now = clock()
+    if type(now) ~= "number" then return nil end
+    return clock, now
+end
+
 -- One step, called every rendered frame. Returns a frame when one completes.
 function Reader.PollOnce()
     if not running then return nil end
-    local budget = MAX_BYTES_PER_POLL
-    while budget > 0 do
+    pollClock, pollAllowance = nil, MAX_BYTES_PER_POLL
+    local budget, frameOut = nil, nil
+    while true do
         if not current then
-            if #queue == 0 then return nil end
+            if #queue == 0 then break end
             current = table.remove(queue, 1)
             current.stage = "wait"
+        end
+        if not budget then
+            -- Work to do: only now is the clock read, so an idle frame costs nothing.
+            pollClock, pollStart = StartClock()
+            pollAllowance = pollClock and MAX_BYTES_HARD or MAX_BYTES_PER_POLL
+            budget = pollAllowance
         end
         local frame, answered, askedAt
         frame, budget, answered, askedAt = Advance(budget)
         if answered and onAnswer then onAnswer(answered, frame, askedAt) end
-        if frame then return frame end
+        if frame then frameOut = frame break end
+        if budget <= 0 then break end
     end
-    return nil
+    if pollClock and budget then
+        local now = pollClock()
+        if type(now) == "number" and now - pollStart > stats.maxPollMs then
+            stats.maxPollMs = now - pollStart
+        end
+    end
+    return frameOut
 end

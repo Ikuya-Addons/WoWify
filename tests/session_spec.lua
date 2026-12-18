@@ -390,6 +390,20 @@ test("a track predicted to have ended triggers a request", function()
     ns.Link.Session.Stop()
 end)
 
+test("staleness: the companion's placing of row pictures is forgotten with the link", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    ns.Link.Library.Apply = function() return true end
+    local P = ns.Link.Protocol
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_COVERS, 0, 2, 0, P.ROW_PLACES, 0, 0, 0, 0, 1, 0, 0 }))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known while linked")
+    Step(17)
+    assertEqual(ns.State.Get().connected, false, "stale")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten")
+    ns.Link.Session.Stop()
+end)
+
 test("staleness: connected drops after 15 s of silence, announcing resumes", function()
     local ns, disk, _, realPrint = Fresh()
     Connected(ns, disk)
@@ -715,7 +729,7 @@ test("production generations are a plain counter 1, 2, 3 per nonce", function()
     local seen, base = {}, ns.Link.Session.Stats().gen
     local orig = ns.Link.Reader.Expect
     ns.Link.Reader.Expect = function(g) seen[#seen + 1] = g orig(g) end
-    Step(16)
+    Step(13) -- short of the staleness limit, after which the announce loop names slots
     assert(#seen >= 3, "a few heartbeats")
     for i, g in ipairs(seen) do assertEqual(g, base + i, "next counter value") end
     ns.Link.Session.Stop()
@@ -1311,6 +1325,164 @@ test("an answer to a request shown AFTER the command confirms it", function()
     ns.Link.Session.Stop()
 end)
 
+-- ---------------------------------------------------------------------------
+-- A command that took effect stops costing time
+-- ---------------------------------------------------------------------------
+
+-- Runs the companion for `seconds`: states carry `title`, a command frame on the
+-- strip is noted by `onCommand`.
+local function ConfirmingCompanion(ns, disk, seconds, titleOf, onCommand)
+    local P = ns.Link.Protocol
+    local seen = {}
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_COMMAND and onCommand then onCommand(f) end
+        if f and f.msgType == P.MSG_REQUEST and not seen[GenOf(f)] then
+            seen[GenOf(f)] = true
+            Answer(ns, disk, "0badcafe", GenOf(f), Body(titleOf(), true, 0, 100))
+        end
+    end
+end
+
+test("a confirmed search command's queued repeat and follow-up are dropped when its state answer is applied", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }, "search"), true, "accepted")
+    ConfirmingCompanion(ns, disk, 2.5, function() return "B" end)
+    assert(appliedAt, "the effect was seen")
+    local after = 0
+    for _, e in ipairs(log) do
+        if e.at > appliedAt + 0.001 and e.at <= appliedAt + 1.5
+            and (e.type == P.MSG_REQUEST or e.type == P.MSG_COMMAND) then
+            after = after + 1
+        end
+    end
+    assertEqual(after, 0, "nothing of the confirmed command is shown after its effect was applied")
+    ns.Link.Session.Stop()
+end)
+
+-- The frames of `log` shown after `at` (exclusive) up to `within` seconds later.
+local function ShownAfter(log, at, within, msgType)
+    local n = 0
+    for _, e in ipairs(log) do
+        if e.at > at + 0.001 and e.at <= at + within and e.type == msgType then n = n + 1 end
+    end
+    return n
+end
+
+test("a confirmed command of another kind keeps its follow-up state request, its repeat is dropped", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    ConfirmingCompanion(ns, disk, 2.5, function() return "B" end)
+    assert(appliedAt, "the effect was seen")
+    assertEqual(ShownAfter(log, appliedAt, 1.5, P.MSG_COMMAND), 0, "the command is not repeated")
+    assert(ShownAfter(log, appliedAt, 1.5, P.MSG_REQUEST) >= 1, "the follow-up state request still goes out")
+    ns.Link.Session.Stop()
+end)
+
+test("a hello queued between a search command and its follow-up does not leave the follow-up behind", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(5.5) -- no answer for longer than a heartbeat and two seconds: a hello is due
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }, "search"), true, "accepted")
+    ConfirmingCompanion(ns, disk, 6, function() return "B" end)
+    assert(#OfType(log, P.MSG_HELLO) >= 1, "a hello went out between")
+    assert(appliedAt, "the effect was seen")
+    assertEqual(ShownAfter(log, appliedAt, 1, P.MSG_REQUEST), 0, "no orphaned follow-up request")
+    ns.Link.Session.Stop()
+end)
+
+test("a state answer whose request is answered releases the strip at once", function()
+    local ns, disk = Fresh()
+    ns.Player = { IsShown = function() return true end, IsQueueTabVisible = function() return true end }
+    Connected(ns, disk)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("queueRev", function(_, s)
+        if s.queueRev == 7 and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Request(), true, "a request goes out")
+    local answered
+    for _ = 1, 500 do
+        WowStub.AdvanceTime(0.01)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_REQUEST and not answered then
+            answered = true
+            local b = Body("A", true, 0, 100)
+            b[#b + 1] = 0x13
+            b[#b + 1] = 7 -- a new queue revision: the queue is asked for next
+            Answer(ns, disk, "0badcafe", GenOf(f), b)
+        end
+        if appliedAt then break end
+    end
+    assert(appliedAt, "the answer was applied")
+    -- The queue request that the new revision calls for is shown at once, not
+    -- after the rest of the dwell of the state request just answered (a plain
+    -- state request is held a second).
+    local queueAt
+    for _ = 1, 30 do
+        for _, e in ipairs(OfType(log, P.MSG_QUEUE_REQUEST)) do queueAt = queueAt or e.at end
+        if queueAt then break end
+        WowStub.AdvanceTime(0.01)
+    end
+    assert(queueAt, "the queue was asked for")
+    assert(queueAt - appliedAt <= 0.05, "the queue request waited " .. (queueAt - appliedAt) .. " s")
+    ns.Link.Session.Stop()
+end)
+
+test("confirming one command keeps the others waiting", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "first accepted")
+    assertEqual(ns.Link.Session.Command({ 0x03 }, { "volume" }), true, "second accepted")
+    ConfirmingCompanion(ns, disk, 4, function() return "B" end)
+    local second = 0
+    for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
+        if e.payload[1] == 0x03 then second = second + 1 end
+    end
+    assert(second >= 2, "the unconfirmed command was shown and repeated, saw " .. second)
+    ns.Link.Session.Stop()
+end)
+
+test("an unconfirmed command is still repeated", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x02 }, { "title" })
+    ConfirmingCompanion(ns, disk, 4, function() return "A" end)
+    assert(#OfType(log, P.MSG_COMMAND) >= 3, "repeated while nothing changed")
+    assert(ns.Link.Session.Stats().commandRepeats >= 2, "repeats counted")
+    ns.Link.Session.Stop()
+end)
+
 test("successive applied states have different positionAt", function()
     local ns, disk = Fresh()
     Connected(ns, disk)
@@ -1830,7 +2002,7 @@ local function PagesOf(ns, total, rev)
             page[#page + 1] = "P" .. i
             arts[#arts + 1] = 5
         end
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, rev, 0, req.offset, total, page, arts))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, rev, 2, req.offset, total, page, arts))
         ns.Link.Library.SetLastVisible(req.offset + #page)
     end
 end
@@ -1928,7 +2100,7 @@ test("the visible Playlists tab asks for the index and pages it in as the answer
         local from = req.offset + 1
         local page = {}
         for i = from, math.min(from + 9, #names) do page[#page + 1] = names[i] end
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, #names, page))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 2, req.offset, #names, page))
         ns.Link.Library.SetLastVisible(req.offset + #page)
     end)
     assertEqual(requests[1].length, 10, "the slot and the six parameter bytes")
@@ -1991,7 +2163,7 @@ test("losing the companion forgets the library", function()
     local ns, tab = LibrarySession(2)
     tab.visible = true
     ListCompanion(ns, 8, 2, function(slot, req)
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, 1, { "A" }))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 2, req.offset, 1, { "A" }))
     end)
     assertEqual(#ns.State.Get().library.rows, 1, "precondition: rows held")
     Step(20)
@@ -2066,6 +2238,56 @@ test("nothing is asked for a search while its window is hidden", function()
         assertEqual(r.kind, 0, "only the library's preload goes out")
     end
     assertEqual(#ns.State.Get().search.rows, 0)
+    ns.Link.Session.Stop()
+end)
+
+test("rows are asked for in the frame the state answer with the new search revision is applied", function()
+    local ns, tab = LibrarySession(2)
+    local P = ns.Link.Protocol
+    tab.search = true
+    ns.Player.IsSearchVisible = function() return tab.search end
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Controls.lua"))("WoWify", ns)
+    ns.State.Set({ canSearch = true, searchRev = 3 })
+    local log = RecordFrames(ns)
+    local appliedAt, commandSeen
+    ns.State.Subscribe("searchRev", function(_, s)
+        if s.searchRev == 4 and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Search.Submit("abba"), true, "submitted")
+    local seen = {}
+    for _ = 1, 12 * 100 do
+        WowStub.AdvanceTime(0.01)
+        local f = OnStrip(ns)
+        if f and not seen[f.msgType .. ":" .. (f.seq or 0) .. ":" .. (f.payload and f.payload[4] or 0)] then
+            if f.msgType == P.MSG_COMMAND then
+                commandSeen = true
+            elseif f.msgType == P.MSG_REQUEST and not seen[GenOf(f)] then
+                seen[GenOf(f)] = true
+                local b = Body("A", true, 0, 1000)
+                for _, v in ipairs({ 0x14, 2, 0x19, 1, 0x1A, commandSeen and 4 or 3 }) do b[#b + 1] = v end
+                Answer(ns, nil, "0badcafe", GenOf(f), b)
+            elseif f.msgType == P.MSG_LIST_REQUEST and not seen[GenOf(f)] then
+                seen[GenOf(f)] = true
+                if f.payload[5] == P.LIST_SEARCH then
+                    AnswerList(ns, "0badcafe", GenOf(f), ListBody(4, 0, 4, f.payload[7] * 256 + f.payload[8],
+                        0, 3, { "R1", "R2", "R3" }, { 5, 5, 5 }))
+                end
+            end
+        end
+        if #ns.State.Get().search.rows > 0 then break end
+    end
+    assert(appliedAt, "the new search revision was applied")
+    local listAt
+    for _, e in ipairs(OfType(log, P.MSG_LIST_REQUEST)) do
+        if e.payload[5] == P.LIST_SEARCH then listAt = e.at break end
+    end
+    assert(listAt, "the rows were asked for")
+    -- Not 0.05 s: when the state is applied the follow-up request of the command
+    -- is on the strip, shown 0.2 s before (the read comes 0.5 s after the first
+    -- request, the follow-up follows it by the 0.3 s command dwell). That frame
+    -- keeps its full 0.3 s dwell so the companion is sure to see it, which
+    -- leaves 0.1 s to wait.
+    assert(listAt - appliedAt <= 0.12, "rows asked " .. (listAt - appliedAt) .. " s after the revision was applied")
     ns.Link.Session.Stop()
 end)
 
@@ -2313,4 +2535,559 @@ test("the heartbeat comes sooner while a queue change is awaited, and not after 
     assertEqual(S.HeartbeatGap(100, 105, 4, 5), 3, "the new revision is here")
     assertEqual(S.HeartbeatGap(106, 105, 4, 4), 3, "given up after the window")
     Done()
+end)
+
+-- THE SHORT PAUSE. A companion whose session token carries the marker and the
+-- no-hold bit may be asked to answer at once, and is read after 0.2 s.
+local NEW_TOKEN, CAPS2_TOKEN, ROWS_TOKEN, OLD_TOKEN = "12345a71", "12345a72", "12345a73", "12345678"
+
+local function IsFlagged(P, frame)
+    if frame.msgType == P.MSG_REQUEST then return #frame.payload == 5 and frame.payload[5] == P.REQUEST_NO_HOLD end
+    if frame.msgType == P.MSG_LIST_REQUEST then return frame.payload[5] >= P.LIST_NO_HOLD end
+    return false
+end
+
+-- Records every request frame shown and every Expect (slot, delay).
+local function Watch(ns)
+    local P = ns.Link.Protocol
+    local log, frames = {}, {}
+    local sendBytes = ns.Link.Strip.SendBytes
+    ns.Link.Strip.SendBytes = function(bytes)
+        local f = P.DecodeFrame(bytes)
+        if f and (f.msgType == P.MSG_REQUEST or f.msgType == P.MSG_LIST_REQUEST
+            or f.msgType == P.MSG_QUEUE_REQUEST) then
+            frames[GenOf(f)] = f
+        end
+        return sendBytes(bytes)
+    end
+    local expect = ns.Link.Reader.Expect
+    ns.Link.Reader.Expect = function(g, d)
+        local f = frames[g]
+        log[#log + 1] = { slot = g, delay = d, frame = f, flagged = f and IsFlagged(P, f) or nil }
+        return expect(g, d)
+    end
+    return log
+end
+
+local function Put(b, s)
+    b[#b + 1] = math.floor(#s / 256)
+    b[#b + 1] = #s % 256
+    for i = 1, #s do b[#b + 1] = s:byte(i) end
+end
+
+-- A companion that answers states (library revision 2) and the list kinds of a
+-- one-playlist library of 100 songs; opts.skip(slot, entry) returns true to leave
+-- a request unanswered; opts.each() runs every step.
+local function ShortCompanion(ns, seconds, nonce, opts)
+    local P = ns.Link.Protocol
+    opts = opts or {}
+    local seen = {}
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        if opts.each then opts.each() end
+        local f = OnStrip(ns)
+        if f and (f.msgType == P.MSG_REQUEST or f.msgType == P.MSG_LIST_REQUEST) and not seen[GenOf(f)] then
+            local slot = GenOf(f)
+            seen[slot] = true
+            if not (opts.skip and opts.skip(slot, f, IsFlagged(P, f))) then
+                if f.msgType == P.MSG_REQUEST then
+                    local b = Body("A", true, 0, 1000)
+                    b[#b + 1] = 0x14
+                    b[#b + 1] = 2
+                    Answer(ns, nil, nonce, slot, b)
+                else
+                    local p = f.payload
+                    local kind, offset = p[5] % P.LIST_NO_HOLD, p[9] * 256 + p[10]
+                    local b
+                    if kind == P.LIST_INDEX then
+                        b = { 0, 0, p[6], p[7], p[8], p[9], p[10], 0, 1, 1, 3 }
+                        Put(b, "L") Put(b, "")
+                        b[#b + 1] = 0 b[#b + 1] = 100 b[#b + 1] = 0
+                    elseif kind == P.LIST_TRACKS then
+                        local n = math.min(16, 100 - offset)
+                        b = { 1, 0, p[6], p[7], p[8], p[9], p[10], 0, 100, n }
+                        for i = 1, n do
+                            Put(b, "T" .. (offset + i)) Put(b, "A")
+                            for _, v in ipairs({ 0, 0, 3, 232 }) do b[#b + 1] = v end
+                        end
+                        AnswerList(ns, nonce, slot, b)
+                        ns.Link.Library.SetLastVisible(offset + n)
+                        b = nil
+                    end
+                    if b then AnswerList(ns, nonce, slot, b) end
+                end
+            end
+        end
+    end
+end
+
+local function TokenSession(token, withTab)
+    local ns = Fresh()
+    ns.Player = { IsShown = function() return true end,
+        IsPlaylistsTabVisible = function() return withTab == true end }
+    if withTab then
+        assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/SongCovers.lua"))("WoWify", ns)
+    end
+    if token then WriteSession(ns, token) end
+    return ns
+end
+
+local function ShortLog(token)
+    local ns = TokenSession(token)
+    local log = Watch(ns)
+    ns.Link.Session.Start("0badcafe")
+    ShortCompanion(ns, 12, "0badcafe")
+    ns.Link.Session.Stop()
+    return log, ns
+end
+
+local function AssertFlagsMatchDelay(log)
+    for _, e in ipairs(log) do
+        if e.flagged then assertEqual(e.delay, 0.2, "a flagged request is read after 0.2 s")
+        else assertEqual(e.delay, nil, "an unflagged request is read after 0.5 s") end
+    end
+end
+
+test("a new companion's token turns the short pause on", function()
+    local log, ns = ShortLog(NEW_TOKEN)
+    local flagged = 0
+    for _, e in ipairs(log) do if e.flagged then flagged = flagged + 1 end end
+    assertEqual(flagged >= 2, true, "state requests are flagged, got " .. flagged)
+    AssertFlagsMatchDelay(log)
+    assertEqual(ns.Link.Session.Stats().noHoldAllowed, true, "allowed")
+    assertEqual(ns.Link.Session.Stats().shortRequests >= 2, true, "counted")
+    assertEqual(ns.Link.Session.Stats().shortLost, 0, "none lost")
+end)
+
+local UNFLAGGED = { ["an old companion's"] = OLD_TOKEN, ["a companion with only the picture bit's"] = CAPS2_TOKEN }
+for name, token in pairs(UNFLAGGED) do
+    test(name .. " token keeps every request unflagged and read at 0.5 s", function()
+        local log, ns = ShortLog(token)
+        assertEqual(#log >= 3, true, "requests went out")
+        for _, e in ipairs(log) do
+            assertEqual(e.flagged ~= true, true, "no flag")
+            assertEqual(e.delay, nil, "read at 0.5 s")
+        end
+        assertEqual(ns.Link.Session.Stats().noHoldAllowed, false, "not allowed")
+        assertEqual(ns.Link.Session.Stats().shortRequests, 0, "none counted")
+    end)
+end
+
+test("no sentinel at all keeps the long pause", function()
+    local log, ns = ShortLog(nil)
+    assertEqual(#log >= 3, true, "requests went out")
+    for _, e in ipairs(log) do
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
+    end
+    assertEqual(ns.Link.Session.Stats().noHoldAllowed, false, "not allowed")
+end)
+
+local function PageLog(token)
+    local ns = TokenSession(token, true)
+    local log = Watch(ns)
+    local opened
+    ns.Link.Session.Start("0badcafe")
+    ShortCompanion(ns, 30, "0badcafe", { each = function()
+        local library = ns.State.Get().library
+        if not opened and library and #library.rows >= 1 then
+            opened = true
+            ns.Link.Library.Open(0)
+        end
+    end })
+    ns.Link.Session.Stop()
+    return log, ns
+end
+
+test("an old companion's token flags no page request, at offset 0 or above", function()
+    local log, ns = PageLog(OLD_TOKEN)
+    local P, further = ns.Link.Protocol, 0
+    for _, e in ipairs(log) do
+        local f = e.frame
+        if f and f.msgType == P.MSG_LIST_REQUEST and f.payload[5] % 128 == P.LIST_TRACKS
+            and f.payload[9] * 256 + f.payload[10] > 0 then further = further + 1 end
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
+    end
+    assertEqual(further >= 2, true, "further pages were asked for, got " .. further)
+end)
+
+test("the first page of a list and a covers request are never flagged, a further page is", function()
+    local log, ns = PageLog(NEW_TOKEN)
+    local P = ns.Link.Protocol
+    local first, further, others = 0, 0, 0
+    for _, e in ipairs(log) do
+        local f = e.frame
+        if f and f.msgType == P.MSG_LIST_REQUEST then
+            local kind, offset = f.payload[5] % 128, f.payload[9] * 256 + f.payload[10]
+            if kind == P.LIST_TRACKS and offset > 0 then
+                further = further + 1
+                assertEqual(e.flagged, true, "a further page is flagged")
+                assertEqual(f.payload[5], P.LIST_TRACKS + P.LIST_NO_HOLD, "in the kind byte")
+            else
+                if kind == P.LIST_TRACKS then first = first + 1 else others = others + 1 end
+                assertEqual(e.flagged ~= true, true, "kind " .. kind .. " offset " .. offset .. " is not flagged")
+            end
+        end
+    end
+    assertEqual(first >= 1, true, "the first page was asked for")
+    assertEqual(further >= 2, true, "further pages were asked for, got " .. further)
+    assertEqual(others >= 1, true, "the index (or covers) was asked for")
+    AssertFlagsMatchDelay(log)
+end)
+
+test("a lost short read turns the short pause off for a while, and a new start allows it again", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    local lostSlot
+    ShortCompanion(ns, 4, "0badcafe")
+    ShortCompanion(ns, 10, "0badcafe", { skip = function(slot, _, flagged)
+        if flagged and not lostSlot then lostSlot = slot return true end
+    end })
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
+    assertEqual(S.Stats().shortLost, 1, "one short read lost")
+    assertEqual(S.Stats().noHoldAllowed, false, "the short pause is off")
+    local after = 0
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot then
+            after = after + 1
+            assertEqual(e.flagged ~= true, true, "no flag after the loss")
+            assertEqual(e.delay, nil, "read at 0.5 s after the loss")
+        end
+    end
+    assertEqual(after >= 1, true, "requests went on")
+    S.Stop()
+    S.Start("0badcb00")
+    ShortCompanion(ns, 8, "0badcb00")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again after a new start")
+    local last
+    for _, e in ipairs(log) do
+        if e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then last = e end
+    end
+    assertEqual(last.flagged, true, "flagged again")
+    S.Stop()
+end)
+
+test("WantsNoHold flags state requests and further pages only", function()
+    local ns = Fresh()
+    local P, W = ns.Link.Protocol, ns.Link.Session.WantsNoHold
+    assertEqual(W(P.MSG_REQUEST), true, "state request")
+    assertEqual(W(P.MSG_REQUEST, nil, 0), true, "state request ignores offset")
+    for _, kind in ipairs({ P.LIST_TRACKS, P.LIST_SEARCH_TRACKS, P.LIST_SEARCH }) do
+        assertEqual(W(P.MSG_LIST_REQUEST, kind, 18), true, "page above 0, kind " .. kind)
+        assertEqual(W(P.MSG_LIST_REQUEST, kind, 0), false, "first page, kind " .. kind)
+    end
+    for _, kind in ipairs({ P.LIST_INDEX, P.LIST_COVERS, P.LIST_TRACK_ID, P.LIST_SEARCH_COVERS, P.LIST_LYRICS,
+        P.LIST_SEARCH_TRACK_ID, P.LIST_SONG_COVERS, P.LIST_SEARCH_SONG_COVERS }) do
+        assertEqual(W(P.MSG_LIST_REQUEST, kind, 18), false, "kind " .. kind .. " keeps the long pause")
+    end
+    assertEqual(W(P.MSG_QUEUE_REQUEST), false, "queue request")
+    assertEqual(W(P.MSG_HELLO), false, "hello")
+end)
+
+test("the follow-up of a command is a flagged state request", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 6, "0badcafe")
+    local before = #log
+    assertEqual(S.Command({ 0x02 }, { "title" }), true, "command sent")
+    ShortCompanion(ns, 2, "0badcafe")
+    local follow
+    for i = before + 1, #log do
+        if log[i].frame and log[i].frame.msgType == ns.Link.Protocol.MSG_REQUEST then follow = log[i] break end
+    end
+    assertEqual(follow ~= nil, true, "a request followed the command")
+    assertEqual(follow.flagged, true, "flagged")
+    assertEqual(follow.delay, 0.2, "read after 0.2 s")
+    S.Stop()
+end)
+
+test("a token with the picture bit tells Ingest the companion places rows, before any covers answer", function()
+    local ns = TokenSession(ROWS_TOKEN)
+    ns.Link.Session.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known from the token")
+    ns.Link.Session.Stop()
+    for _, token in ipairs({ NEW_TOKEN, OLD_TOKEN }) do
+        ns = TokenSession(token)
+        ns.Link.Session.Start("0badcafe")
+        ShortCompanion(ns, 3, "0badcafe")
+        assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "token " .. token .. " says nothing")
+        ns.Link.Session.Stop()
+    end
+end)
+
+test("row places are forgotten when the link is lost and noted again by the next token", function()
+    local ns = TokenSession(ROWS_TOKEN)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "connected")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known")
+    Step(30)
+    assertEqual(ns.State.Get().connected, false, "the link was lost")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten")
+    S.Stop()
+    S.Start("0badcb00")
+    ShortCompanion(ns, 3, "0badcb00")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "noted again by the next token")
+    S.Stop()
+end)
+
+test("a token with both bits allows the short pause and notes row places", function()
+    local ns = TokenSession(ROWS_TOKEN)
+    local log = Watch(ns)
+    ns.Link.Session.Start("0badcafe")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.Link.Session.Stats().noHoldAllowed, true, "allowed")
+    local flagged = 0
+    for _, e in ipairs(log) do if e.flagged then flagged = flagged + 1 end end
+    assertEqual(flagged >= 2, true, "state requests are flagged, got " .. flagged)
+    ns.Link.Session.Stop()
+end)
+
+test("row places come back when the link recovers without a restart, if the token said so", function()
+    for token, expected in pairs({ [ROWS_TOKEN] = true, [OLD_TOKEN] = false, [NEW_TOKEN] = false }) do
+        local ns = TokenSession(token)
+        local S = ns.Link.Session
+        S.Start("0badcafe")
+        ShortCompanion(ns, 3, "0badcafe")
+        Step(30)
+        assertEqual(ns.State.Get().connected, false, "the link was lost")
+        assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten while lost")
+        ShortCompanion(ns, 8, "0badcafe")
+        assertEqual(ns.State.Get().connected, true, "recovered")
+        assertEqual(ns.Link.Ingest.RowPlacesKnown(), expected, "token " .. token .. " after recovery")
+        S.Stop()
+    end
+end)
+
+test("the short pause survives a link that dropped and came back with no short read lost", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    ns.State.Set({ connected = false })
+    assertEqual(S.Stats().shortLost, 0, "nothing lost")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "still allowed")
+    local last
+    for _, e in ipairs(log) do
+        if e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then last = e end
+    end
+    assertEqual(last.flagged, true, "flagged after the recovery")
+    S.Stop()
+end)
+
+local function LoseOneShortRead(ns)
+    local lostSlot
+    ShortCompanion(ns, 6, "0badcafe", { skip = function(slot, _, flagged)
+        if flagged and not lostSlot then lostSlot = slot return true end
+    end })
+    return lostSlot
+end
+
+local function LastStateRequest(ns, log)
+    local last
+    for _, e in ipairs(log) do
+        if e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then last = e end
+    end
+    return last
+end
+
+test("a lost short read is forgiven when the link has been lost and comes back", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local lostSlot = LoseOneShortRead(ns)
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
+    assertEqual(S.Stats().shortLost, 1, "one short read lost")
+    Step(30)
+    assertEqual(ns.State.Get().connected, false, "the link was lost")
+    local before = #log
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot then assertEqual(e.flagged ~= true, true, "no flag while off") end
+    end
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again")
+    assertEqual(S.Stats().shortLost, 1, "the count over the whole run is kept")
+    local last = LastStateRequest(ns, log)
+    assertEqual(#log > before, true, "requests went on")
+    assertEqual(last.flagged, true, "flagged again")
+    assertEqual(last.delay, 0.2, "read at 0.2 s again")
+    S.Stop()
+end)
+
+-- A short read lost while the link stays up costs a cool-off: 30 s, doubling with
+-- each further loss up to 480 s. Returns the seconds the cool-off has left.
+local function Lose(ns)
+    local lostSlot = LoseOneShortRead(ns)
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
+    return ns.Link.Session.Stats().shortOffFor, lostSlot
+end
+
+-- Lets the cool-off run out with the link up, answering everything.
+local function WaitOutCooloff(ns)
+    ShortCompanion(ns, ns.Link.Session.Stats().shortOffFor + 4, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "the link never dropped")
+end
+
+test("a lost short read keeps the short pause off for 30 s, then it is allowed again", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local left, lostSlot = Lose(ns)
+    assertEqual(left > 0 and left <= 30, true, "a cool-off of at most 30 s, got " .. left)
+    assertEqual(S.Stats().noHoldAllowed, false, "off")
+    -- 29 s after the loss: still off.
+    ShortCompanion(ns, left - 1, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, false, "still off just before the end")
+    assertEqual(S.Stats().shortOffFor > 0, true, "time is left")
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot then
+            assertEqual(e.flagged ~= true, true, "no flag during the cool-off")
+            assertEqual(e.delay, nil, "read at 0.5 s")
+        end
+    end
+    -- Past the end the next state request is flagged again.
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again")
+    assertEqual(S.Stats().shortOffFor, 0, "nothing left")
+    assertEqual(S.Stats().shortLost, 1, "the loss stays counted")
+    local last = LastStateRequest(ns, log)
+    assertEqual(last.flagged, true, "flagged again")
+    assertEqual(last.delay, 0.2, "read at 0.2 s")
+    S.Stop()
+end)
+
+test("the cool-off counts down and each further loss doubles it, up to 480 s", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local left = Lose(ns)
+    assertEqual(left > 0 and left <= 30, true, "first loss: 30 s, got " .. left)
+    ShortCompanion(ns, 5, "0badcafe")
+    local later = S.Stats().shortOffFor
+    assertEqual(later < left, true, "counts down, " .. left .. " then " .. later)
+    local bounds = { 60, 120, 240, 480, 480 }
+    for i, top in ipairs(bounds) do
+        WaitOutCooloff(ns)
+        left = Lose(ns)
+        assertEqual(left > top / 2 and left <= top, true,
+            "loss " .. (i + 1) .. " costs " .. top .. " s, got " .. left)
+    end
+    assertEqual(S.Stats().shortLost, 6, "every loss counted")
+    S.Stop()
+end)
+
+test("a link that is established again starts the cool-off afresh", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    Lose(ns)
+    WaitOutCooloff(ns)
+    local second = Lose(ns)
+    assertEqual(second > 30, true, "the second loss costs more than 30 s, got " .. second)
+    ns.State.Set({ connected = false })
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again at once")
+    assertEqual(S.Stats().shortOffFor, 0, "no cool-off")
+    local again = Lose(ns)
+    assertEqual(again > 0 and again <= 30, true, "the cost is 30 s again, got " .. again)
+    S.Stop()
+end)
+
+test("a flagged request shown after a loss began the cool-off is read at 0.5 s and does not double it", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local P = ns.Link.Protocol
+    local S = ns.Link.Session
+    local lost
+    local setOnLost = ns.Link.Reader.SetOnLost
+    ns.Link.Reader.SetOnLost = function(fn)
+        lost = fn
+        return setOnLost(fn)
+    end
+    local answered = {}
+    local setOnAnswer = ns.Link.Reader.SetOnAnswer
+    ns.Link.Reader.SetOnAnswer = function(fn)
+        return setOnAnswer(function(slot, ...)
+            answered[slot] = true
+            return fn(slot, ...)
+        end)
+    end
+    local log = Watch(ns)
+    S.Start("0badcafe")
+    ShortCompanion(ns, 4, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed before")
+    -- The loss of an earlier short read is reported just before the next flagged
+    -- request is shown (it was built while the short pause was still allowed).
+    local reported
+    local sendBytes = ns.Link.Strip.SendBytes
+    ns.Link.Strip.SendBytes = function(bytes)
+        local f = P.DecodeFrame(bytes)
+        if f and f.msgType == P.MSG_REQUEST and IsFlagged(P, f) and not reported then
+            reported = GenOf(f)
+            lost(reported - 1)
+        end
+        return sendBytes(bytes)
+    end
+    ShortCompanion(ns, 10, "0badcafe")
+    assertEqual(reported ~= nil, true, "a flagged request was shown")
+    local entry
+    for _, e in ipairs(log) do if e.slot == reported then entry = e end end
+    assertEqual(IsFlagged(P, entry.frame), true, "the frame still carries the flag")
+    assertEqual(entry.delay, nil, "but its slot is read at 0.5 s")
+    assertEqual(S.Stats().shortLost, 1, "one loss")
+    local left = S.Stats().shortOffFor
+    assertEqual(left > 0 and left <= 30, true, "the cool-off is 30 s, not doubled, got " .. left)
+    assertEqual(answered[reported], true, "its answer was taken")
+    S.Stop()
+end)
+
+test("an old companion's token is never flagged, however long the run", function()
+    local ns = TokenSession(OLD_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 70, "0badcafe")
+    assertEqual(#log >= 10, true, "requests went out")
+    for _, e in ipairs(log) do
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
+    end
+    assertEqual(S.Stats().noHoldAllowed, false, "not allowed")
+    assertEqual(S.Stats().shortOffFor, 0, "no cool-off")
+    S.Stop()
+end)
+
+test("an old companion's token is never flagged, before or after the link comes back", function()
+    local ns = TokenSession(OLD_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 4, "0badcafe")
+    Step(30)
+    assertEqual(ns.State.Get().connected, false, "the link was lost")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(#log >= 4, true, "requests went out")
+    for _, e in ipairs(log) do
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
+    end
+    assertEqual(S.Stats().noHoldAllowed, false, "not allowed")
+    S.Stop()
 end)

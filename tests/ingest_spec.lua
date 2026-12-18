@@ -641,6 +641,48 @@ test("a song covers answer reaches the library untouched and a search one reache
     assertEqual(got.search.rows[1].file, 7, "file")
 end)
 
+-- A covers answer body: kind, status, rev, item(2), offset(2), total(2), count, rows.
+local function CoversBody(kind, item, rows)
+    local per = (item == 0 and kind ~= 9 and kind ~= 10) and 1 or 2
+    local b = { kind, 0, 2, 0, item, 0, 0, 0, 0, #rows / per }
+    for _, v in ipairs(rows) do b[#b + 1] = v end
+    return b
+end
+
+test("ingest: a covers answer echoing ROW_PLACES marks the companion as placing rows", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.Link.Library.Apply = function() return true end
+    ns.Link.Search = { Apply = function() return true end }
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "not known at first")
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_COVERS, P.ROW_PLACES, { 7, 3 })))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known after the library's")
+    ns.Link.Ingest.ForgetRowPlaces()
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_SEARCH_COVERS, P.ROW_PLACES, { 7, 3 })))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known after the search's")
+end)
+
+test("ingest: an answer with item 0 does not", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.Link.Library.Apply = function() return true end
+    ns.Link.Search = { Apply = function() return true end }
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_COVERS, 0, { 7 })))
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_SEARCH_COVERS, 0, { 7 })))
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_SONG_COVERS, 1, { 7, 3 })))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "old form, and song covers, say nothing")
+end)
+
+test("ingest: link loss forgets it", function()
+    local ns = Fresh()
+    local P = ns.Link.Protocol
+    ns.Link.Library.Apply = function() return true end
+    assert(ns.Link.Ingest.ApplyList(CoversBody(P.LIST_COVERS, P.ROW_PLACES, { 0, 0 })))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true)
+    ns.Link.Ingest.ForgetRowPlaces()
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten")
+end)
+
 test("the other search kinds still reach the search and the plain library kinds the library", function()
     local ns = Fresh()
     local P = ns.Link.Protocol
@@ -657,4 +699,34 @@ test("the other search kinds still reach the search and the plain library kinds 
     assertEqual(got.search, P.LIST_SEARCH, "search")
     assert(ns.Link.Ingest.ApplyList({ P.LIST_TRACKS, 0, 2, 0, 1, 0, 0, 0, 0, 0 }))
     assertEqual(got.library, P.LIST_TRACKS, "library tracks")
+end)
+
+-- A covers answer's body: kind, status, rev, item, offset, total, row count, rows.
+local function PlacesBody(kind, status, item, rows)
+    local b = { kind, status, 1, math.floor(item / 256), item % 256, 0, 0, 0, #rows, #rows }
+    for _, row in ipairs(rows) do
+        b[#b + 1] = row[1]
+        b[#b + 1] = row[2]
+    end
+    return b
+end
+
+test("row places are known from an OK covers answer that echoes the places item, and from no other", function()
+    local cases = {
+        { status = 0, known = true, rows = { { 7, 0 }, { 7, 1 } } },
+        { status = 0, known = true, rows = {} },
+        { status = 4, known = false, rows = {} },
+        { status = 1, known = false, rows = {} },
+        { status = 3, known = false, rows = {} },
+    }
+    for _, kind in ipairs({ 2, 6 }) do
+        for _, c in ipairs(cases) do
+            local ns = Fresh()
+            local P = ns.Link.Protocol
+            assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "unknown at first")
+            ns.Link.Ingest.ApplyList(PlacesBody(kind, c.status, P.ROW_PLACES, c.rows))
+            assertEqual(ns.Link.Ingest.RowPlacesKnown(), c.known,
+                "kind " .. kind .. " status " .. c.status .. " rows " .. #c.rows)
+        end
+    end
 end)

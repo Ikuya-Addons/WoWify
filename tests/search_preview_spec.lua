@@ -11,6 +11,8 @@ end
 
 local P
 local sent, pokes
+local placesKnown
+local realIngest = false
 
 local function Fresh(searchRev)
     WowStub.Reset()
@@ -37,6 +39,15 @@ local function Fresh(searchRev)
         end,
     }
     ns.State.Set({ connected = true, canSearch = true, searchRev = searchRev or 0 })
+    -- Whether the companion is known to place rows: off unless a spec turns it on.
+    placesKnown = false
+    if realIngest then
+        -- The real thing: what the companion answers decides what the dropdown asks for.
+        assert(loadfile(base .. "Link/Library.lua"))("WoWify", ns)
+        assert(loadfile(base .. "Link/Ingest.lua"))("WoWify", ns)
+    else
+        ns.Link.Ingest = { RowPlacesKnown = function() return placesKnown end }
+    end
     return ns, ns.Link.Search
 end
 
@@ -340,7 +351,7 @@ test("while a preview is live only result rows are asked for, never covers or so
         local req = Next(ns, S)
         if req then
             assertEqual(req.kind, P.LIST_SEARCH, "only result rows")
-            assertEqual(req.item, 0, "no covers with the rows")
+            assertEqual(req.item, P.NO_ROW_ART, "no pictures with the rows")
             S.MarkAsked(GetTime(), req)
         end
         WowStub.SetTime(GetTime() + 5)
@@ -361,6 +372,259 @@ test("two typed searches in a row: answers for the first revision are ignored", 
     assertEqual(ns.State.Get().suggest.query, "bea", "the last text")
     local ok = S.Apply(ResultList(6, 0, 2, Rows(1, 2)))
     assertEqual(ok, false, "an answer for the first revision is ignored")
+end)
+
+-- The dropdown's pictures: a typed set whose first page is in, the companion known
+-- to place rows.
+-- Rows in the shape the decoder gives them: { file = , cell = }, from { file, cell } pairs.
+local function Decoded(places)
+    local rows = {}
+    for i, p in ipairs(places) do rows[i] = { file = p[1], cell = p[2] } end
+    return rows
+end
+
+local function PlacesAnswer(rev, offset, total, places)
+    return { kind = P.LIST_SEARCH_COVERS, status = P.LIST_OK, rev = rev, item = P.ROW_PLACES,
+        offset = offset, total = total, rows = Decoded(places), places = true }
+end
+
+local function TypedKnown(n)
+    local ns, S = Searched(5, 3)
+    placesKnown = true
+    Typed(ns, S, "beatles", 6, n or 3)
+    return ns, S
+end
+
+test("dropdown: asks for the lines' pictures 0.3 s after the rows are shown, with ROW_PLACES", function()
+    local ns, S = TypedKnown()
+    assertEqual(Next(ns, S), nil, "the clock starts when the rows are first seen")
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    assert(req, "a request")
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(req.item, P.ROW_PLACES, "item")
+    assertEqual(req.rev, 6, "rev")
+    assertEqual(req.offset, 0, "from the first line")
+end)
+
+test("dropdown: the session is woken once the settle time is over, with no tick in between", function()
+    local ns, S = TypedKnown()
+    WowStub.AdvanceTime(0.001) -- the zero-delay pokes of the revision change run first
+    assertEqual(Next(ns, S), nil, "the clock starts")
+    local before = pokes
+    WowStub.AdvanceTime(0.2)
+    assertEqual(pokes, before, "not woken early")
+    WowStub.AdvanceTime(0.1)
+    assertEqual(pokes, before + 1, "woken once after 0.3 s")
+    local req = Next(ns, S)
+    assert(req, "the request goes out at that wake")
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "kind")
+end)
+
+test("dropdown: the wake of a replaced set asks nothing, and the new set gets its own", function()
+    local ns, S = TypedKnown()
+    assertEqual(Next(ns, S), nil, "the clock starts")
+    WowStub.AdvanceTime(0.2)
+    Typed(ns, S, "beatlesx", 7, 3)
+    WowStub.AdvanceTime(0.001)
+    assertEqual(Next(ns, S), nil, "the clock of the new set starts")
+    local before = pokes
+    WowStub.AdvanceTime(0.15)
+    assertEqual(pokes, before, "the old wake does not poke the session")
+    assertEqual(Next(ns, S), nil, "nothing to ask for the new set yet")
+    WowStub.AdvanceTime(0.151)
+    assertEqual(pokes, before + 1, "the new set's wake")
+    assertEqual(Next(ns, S).rev, 7, "asked for the new set")
+end)
+
+test("dropdown: no wake while the companion is not known to place rows or no line lacks a picture", function()
+    local ns, S = Searched(5, 3)
+    Typed(ns, S, "beatles", 6, 3)
+    WowStub.AdvanceTime(0.001)
+    Next(ns, S)
+    local before = pokes
+    WowStub.AdvanceTime(2)
+    assertEqual(pokes, before, "no wake without the companion placing rows")
+    local ns2, S2 = TypedKnown()
+    local rows = ns2.State.Get().suggest.rows
+    for i = 1, #rows do rows[i].art = 3 end
+    WowStub.AdvanceTime(0.001)
+    Next(ns2, S2)
+    before = pokes
+    WowStub.AdvanceTime(2)
+    assertEqual(pokes, before, "no wake when every line has its picture")
+end)
+
+test("dropdown: asks nothing before the settle time", function()
+    local ns, S = TypedKnown()
+    assertEqual(Next(ns, S), nil, "start")
+    WowStub.SetTime(GetTime() + 0.25)
+    assertEqual(Next(ns, S), nil, "not yet")
+end)
+
+test("dropdown: a set replaced before the settle time asks nothing for the old set, restarts the wait for the new one",
+    function()
+    local ns, S = TypedKnown()
+    assertEqual(Next(ns, S), nil, "start")
+    WowStub.SetTime(GetTime() + 0.25)
+    Typed(ns, S, "beatlesx", 7, 3)
+    WowStub.SetTime(GetTime() + 0.1)
+    assertEqual(Next(ns, S), nil, "the clock of the new set starts")
+    WowStub.SetTime(GetTime() + 0.25)
+    assertEqual(Next(ns, S), nil, "the new set has not settled")
+    WowStub.SetTime(GetTime() + 0.1)
+    local req = Next(ns, S)
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "asked for the new set")
+    assertEqual(req.rev, 7, "with its revision")
+end)
+
+test("dropdown: asks nothing while the companion is not known to place rows", function()
+    local ns, S = Searched(5, 3)
+    Typed(ns, S, "beatles", 6, 3)
+    WowStub.SetTime(GetTime() + 5)
+    assertEqual(Next(ns, S), nil, "nothing")
+    WowStub.SetTime(GetTime() + 5)
+    assertEqual(Next(ns, S), nil, "still nothing")
+end)
+
+test("dropdown: asks nothing for rows that already have a picture", function()
+    local ns, S = TypedKnown()
+    local rows = ns.State.Get().suggest.rows
+    for i = 1, #rows do rows[i].art = 4 + i end
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 1)
+    assertEqual(Next(ns, S), nil, "every line has its picture")
+    rows[2].art = nil
+    local req = Next(ns, S)
+    assertEqual(req.offset, 1, "from the first line without one")
+end)
+
+test("dropdown: a places answer puts file and cell on the lines", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    local before = ns.State.Get().suggest
+    local seen = 0
+    ns.State.Subscribe("suggest", function() seen = seen + 1 end)
+    assertEqual(S.Apply(PlacesAnswer(6, 0, 0, { { 7, 2 }, { 7, 3 }, { 0, 0 } })), true)
+    local set = ns.State.Get().suggest
+    assertEqual(set ~= before, true, "the set is replaced, so the dropdown is told")
+    assertEqual(seen >= 1, true, "the dropdown's subscribers are called")
+    assertEqual(set.rows[1].art, 7, "file")
+    assertEqual(set.rows[1].cell, 2, "cell")
+    assertEqual(set.rows[2].cell, 3, "second cell")
+    assertEqual(set.rows[3].art, 0, "no picture")
+    assertEqual(ns.State.Get().search.rows[1].art, nil, "the window's set is not touched")
+end)
+
+test("dropdown: an answer for a replaced set is ignored (revision and item)", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    Typed(ns, S, "beatlesx", 7, 3)
+    assertEqual(S.Apply(PlacesAnswer(6, 0, 0, { { 7, 2 }, { 7, 3 }, { 8, 4 } })), false, "late answer dropped")
+    assertEqual(ns.State.Get().suggest.rows[1].art, nil, "no picture on the new set")
+    local other = Next(ns, S)
+    assertEqual(other, nil, "nothing is due for the new set yet")
+end)
+
+test("dropdown: after Promote the same set is asked for only the rows still without a picture and without the wait",
+    function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    assertEqual(S.Apply(PlacesAnswer(6, 0, 1, { { 7, 0 }, { 0, 0 }, { 0, 0 } })), true)
+    local set = ns.State.Get().suggest
+    assertEqual(S.Promote(), true, "promoted")
+    assertEqual(ns.State.Get().search, set, "the same table")
+    WowStub.SetTime(GetTime() + 0.5)
+    local again = Next(ns, S)
+    assert(again, "the rest is asked for")
+    assertEqual(again.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(again.offset, 1, "only the rows without a picture")
+    assertEqual(again.item, P.ROW_PLACES, "item")
+end)
+
+test("dropdown: Promote asks at once for rows whose wait has passed, none that have a picture", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    assertEqual(S.Apply(PlacesAnswer(6, 0, 0, { { 7, 0 }, { 7, 1 }, { 8, 2 } })), true)
+    assertEqual(S.Promote(), true)
+    WowStub.SetTime(GetTime() + 5)
+    assertEqual(Next(ns, S), nil, "every row has its picture")
+end)
+
+test("dropdown: Restore asks for nothing", function()
+    local ns, S = Searched(5, 3)
+    ns.State.Get().search.rows[1].art = 3
+    ns.State.Get().search.rows[2].art = 3
+    ns.State.Get().search.rows[3].art = 3
+    placesKnown = true
+    Typed(ns, S, "beatles", 6, 3)
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    assertEqual(Next(ns, S).kind, P.LIST_SEARCH_COVERS, "asked while typing")
+    assertEqual(S.Restore(), true, "restored")
+    sent = {}
+    WowStub.SetTime(GetTime() + 5)
+    local req = Next(ns, S)
+    if req then
+        assertEqual(req.kind ~= P.LIST_SEARCH_COVERS, true, "no pictures asked after Restore")
+    end
+end)
+
+test("dropdown: asks at most COVER_MAX_ASKS times for a picture that never comes", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    local asks = 0
+    for _ = 1, 40 do
+        WowStub.SetTime(GetTime() + 2)
+        local req = Next(ns, S)
+        if req then
+            assertEqual(req.kind, P.LIST_SEARCH_COVERS, "only pictures")
+            S.MarkAsked(GetTime(), req)
+            asks = asks + 1
+            assertEqual(S.Apply(PlacesAnswer(6, req.offset, 2, { { 0, 0 }, { 0, 0 }, { 0, 0 } })), true)
+        end
+    end
+    assertEqual(asks, 12, "given up after the limit")
+end)
+
+test("dropdown: file 0 with total 0 settles a line so it is not asked again", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    WowStub.SetTime(GetTime() + 0.31)
+    local req = Next(ns, S)
+    S.MarkAsked(GetTime(), req)
+    assertEqual(S.Apply(PlacesAnswer(6, 0, 0, { { 0, 0 }, { 0, 0 }, { 0, 0 } })), true)
+    assertEqual(ns.State.Get().suggest.rows[1].art, 0, "settled")
+    WowStub.SetTime(GetTime() + 5)
+    assertEqual(Next(ns, S), nil, "nothing left to ask")
+end)
+
+test("dropdown: asks for no songs, tracks or song pictures", function()
+    local ns, S = TypedKnown()
+    Next(ns, S)
+    for _ = 1, 20 do
+        WowStub.SetTime(GetTime() + 1)
+        local req = Next(ns, S)
+        if req then
+            assertEqual(req.kind == P.LIST_SEARCH_COVERS or req.kind == P.LIST_SEARCH, true, "kind")
+            S.MarkAsked(GetTime(), req)
+            if req.kind == P.LIST_SEARCH_COVERS then
+                S.Apply(PlacesAnswer(6, req.offset, 1, { { 0, 0 }, { 0, 0 }, { 0, 0 } }))
+            end
+        end
+    end
 end)
 
 test("Reset clears suggest as well as search", function()
@@ -440,4 +704,39 @@ test("an empty typed text with no typed search live changes nothing", function()
     assertEqual(S.Submit("", nil, true), true, "ok")
     assertEqual(ns.State.Get().search, before, "the window keeps what it shows")
     assertEqual(#sent, 0, "nothing sent")
+end)
+
+-- With the real Ingest: the dropdown asks for pictures only of a companion that
+-- answered a covers request with places and status ok.
+local function DropdownAsksAfter(status, rows)
+    realIngest = true
+    local ok, result = pcall(function()
+        local ns, S = Searched(5, 3)
+        local body = { P.LIST_COVERS, status, 1, 0, P.ROW_PLACES, 0, 0, 0, #rows, #rows }
+        for _, row in ipairs(rows) do
+            body[#body + 1] = row[1]
+            body[#body + 1] = row[2]
+        end
+        ns.Link.Ingest.ApplyList(body)
+        Typed(ns, S, "beatles", 6, 3)
+        Next(ns, S) -- the clock starts
+        WowStub.SetTime(GetTime() + 0.31)
+        return Next(ns, S)
+    end)
+    realIngest = false
+    assert(ok, tostring(result))
+    return result
+end
+
+test("dropdown, with the real Ingest: pictures are asked for after an ok answer with places", function()
+    local req = DropdownAsksAfter(P.LIST_OK, { { 7, 0 }, { 7, 1 } })
+    assert(req, "a request")
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(req.item, P.ROW_PLACES, "item")
+end)
+
+test("dropdown, with the real Ingest: nothing is asked after a none, loading or failed answer", function()
+    for _, status in ipairs({ P.LIST_NONE, P.LIST_LOADING, P.LIST_FAILED }) do
+        assertEqual(DropdownAsksAfter(status, {}), nil, "status " .. status)
+    end
 end)

@@ -847,6 +847,18 @@ test("a library or Spotify line is captioned by its label, and without one by it
     assertEqual(caption, "ABBA", "a line made without a label keeps the row's caption")
 end)
 
+test("suggest ui: PictureFor returns the line's cell", function()
+    local S = Fresh()
+    local P = ns.Link.Protocol
+    local _, kind, left, right, top, bottom = S.PictureFor({ type = "spotify", item = 5, kind = P.ROW_ALBUM,
+        name = "A", sub = "", art = 3, cell = 3, count = 1 })
+    assertEqual(kind, "cover")
+    assertEqual(table.concat({ left, right, top, bottom }, " "), "0.75 1 0 0.25", "the line's cell, not item % 16")
+    _, _, left, right, top, bottom = S.PictureFor({ type = "spotify", item = 5, kind = P.ROW_ALBUM,
+        name = "A", sub = "", art = 3, cell = 255, count = 1 })
+    assertEqual(table.concat({ left, right, top, bottom }, " "), "0 1 0 1", "the whole file")
+end)
+
 test("a line's picture is its stored cover cell, the heart for Liked Songs, the glass for a recent search", function()
     local S = Fresh()
     local P = ns.Link.Protocol
@@ -855,7 +867,7 @@ test("a line's picture is its stored cover cell, the heart for Liked Songs, the 
     assertEqual(path, ns.Player.ArtFilePath(3))
     assertEqual(path ~= nil, true)
     assertEqual(kind, "cover")
-    local l, r, t, b = ns.Browser.CoverCell(5, P.COVER_SHEET_SIDE)
+    local l, r, t, b = ns.Browser.CoverRect(5, nil)
     assertEqual(left == l and right == r and top == t and bottom == b, true, "the cell of item 5")
     path, kind = S.PictureFor({ type = "library", item = 0, kind = P.ROW_LIKED, name = "Liked Songs", sub = "",
         art = 0, count = 3 })

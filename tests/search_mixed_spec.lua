@@ -244,9 +244,9 @@ test("the rows of a typed search are asked for while no search page or window is
     local req = NextHidden(ns, S)
     assert(req, "the first rows page is asked for")
     assertEqual(req.kind, P.LIST_SEARCH, "result rows")
-    assertEqual(req.item, 0, "without covers")
+    assertEqual(req.item, P.NO_ROW_ART, "the game draws from places")
     S.MarkAsked(GetTime(), req)
-    assertEqual(S.Apply({ kind = P.LIST_SEARCH, status = P.LIST_OK, rev = 3, item = 0, offset = 0, total = 3,
+    assertEqual(S.Apply({ kind = P.LIST_SEARCH, status = P.LIST_OK, rev = 3, item = P.NO_ROW_ART, offset = 0, total = 3,
         rows = Rows(3) }), true, "answered")
     assertEqual(ns.State.Get().suggest.status, "ok", "the dropdown has its lines")
     WowStub.SetTime(GetTime() + 5)

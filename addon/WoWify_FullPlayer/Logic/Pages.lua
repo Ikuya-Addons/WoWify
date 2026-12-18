@@ -466,6 +466,7 @@ function Methods:Open(address, opts)
         local row = state.library and state.library.rows[(tonumber(copy.item) or -1) + 1]
         if row then
             copy.name, copy.sub, copy.kindRow, copy.art, copy.count = row.name, row.sub, row.kind, row.art, row.count
+            copy.cell = row.cell
         end
     end
     self.serial = self.serial + 1
@@ -595,7 +596,7 @@ function Methods:Held()
     return snap
 end
 
--- What the header shows at once: { title, sub, meta, art, artItem, kind }.
+-- What the header shows at once: { title, sub, meta, art, artItem, artCell, kind }.
 function Methods:Header()
     local a = self.nav:Current()
     local api = self.api
@@ -605,24 +606,28 @@ function Methods:Header()
         local row = state.library and state.library.rows[a.item + 1]
         if row and SameRow(row, a) then
             return { title = row.name, sub = row.sub, kind = row.kind, art = row.art, artItem = a.item,
-                meta = row.count }
+                artCell = row.cell, meta = row.count }
         end
         local o = state.openList
         if o and o.item == a.item and SameRow(o, a) then
-            return { title = o.name, sub = o.sub, kind = o.kind, art = a.art, artItem = a.item, meta = o.total }
+            return { title = o.name, sub = o.sub, kind = o.kind, art = a.art, artItem = a.item,
+                artCell = a.cell, meta = o.total }
         end
-        return { title = a.name, sub = a.sub, kind = a.kindRow, art = a.art, artItem = a.item, meta = a.count }
+        return { title = a.name, sub = a.sub, kind = a.kindRow, art = a.art, artItem = a.item,
+            artCell = a.cell, meta = a.count }
     elseif kind == "searchList" then
         local needed, artist, parent = Needed(a)
         local s = state.search
         local row = s and LevelOf(s, a, needed, artist, parent) == needed and s.rows[a.item + 1] or nil
         if row and (a.name == nil or row.name == a.name) then
             return { title = row.name, sub = row.sub, kind = row.kind, art = row.art, artItem = a.item,
-                meta = row.count }
+                artCell = row.cell, meta = row.count }
         end
-        return { title = a.name, sub = a.sub, kind = a.kindRow, art = a.art, artItem = a.item }
+        return { title = a.name, sub = a.sub, kind = a.kindRow, art = a.art, artItem = a.item,
+            artCell = a.cell }
     elseif kind == "artist" then
-        return { title = a.name, kind = api.Link.Protocol.ROW_ARTIST, art = a.art, artItem = a.item }
+        return { title = a.name, kind = api.Link.Protocol.ROW_ARTIST, art = a.art, artItem = a.item,
+            artCell = a.cell }
     elseif kind == "search" then
         return { title = a.query }
     end

@@ -1172,6 +1172,7 @@ local function RenderSnapshot(snapshot)
     -- path means the themed placeholder.
     local artTexture = Player.ArtTexture(snapshot)
     art:SetArt(artTexture and { texture = artTexture } or nil)
+    if artTexture and ns.TimingOn then ns.Timing.NowTex() end
 
     -- The bar is draggable when the source can seek; otherwise it carries the
     -- disabledReason ComputeControlState computed for "seek", so hovering it

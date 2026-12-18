@@ -16,6 +16,7 @@ State.lua
 Views.lua
 Fixture.lua
 Link\Protocol.lua
+Link\Timing.lua
 Link\SongCovers.lua
 Link\Library.lua
 Link\Search.lua

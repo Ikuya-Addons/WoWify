@@ -129,6 +129,8 @@ end
 local function OnTextChanged(_, userInput)
     UpdateClear()
     if userInput then
+        local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+        if timing and timing.on then timing.Keystroke() end
         local live = Api().Link.Search.Live(Api().State.Get())
         local action = Api().Link.Search.AutoAction(AsYouType(), BoxText(), live and live.query or nil)
         CancelTimer()

@@ -221,6 +221,8 @@ local function Build(host)
             if model.cover then
                 cover:SetTexture(model.cover)
                 cover:SetTexCoord(0, 1, 0, 1)
+                local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+                if timing and timing.on then timing.NowTex() end
             end
             cover:SetShown(model.cover ~= nil)
             placeholder:SetShown(model.cover == nil)

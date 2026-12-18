@@ -37,6 +37,9 @@ function handlers.ADDON_LOADED(loadedAddon)
     ns.db = WoWifyDB
     ns.themes = WoWifyThemes
 
+    -- The measuring build's recorder reads its switch from the saved variables (Link/Timing.lua).
+    if ns.Timing then ns.Timing.Init() end
+
     -- "Create the player on load": wires up its persisted-settings
     -- plumbing (layout/lock read from the character profile) now that
     -- ns.db exists. The frame tree itself stays lazy -- built only on the
@@ -137,6 +140,7 @@ ns.eventFrame = frame
 -- /wowify scale <n>  set the player scale without opening Settings
 -- /wowify lock        toggle the drag lock
 -- /wowify version     the old bare-command status print, kept as a named subcommand
+-- /wowify timing [on|off|clear]   record and print where waits come from (Link/Timing.lua)
 local function HandleSlashCommand(msg)
     msg = strtrim(msg or "")
     local command, rest = msg:match("^(%S*)%s*(.-)$")
@@ -204,7 +208,9 @@ local function HandleSlashCommand(msg)
                 link.lastPayloadAge and ("%.1fs"):format(link.lastPayloadAge) or "never",
                 link.requests, link.commands, link.commandRepeats, link.stale,
                 link.probes, link.generations,
-                link.decoded, link.noChange, link.abandoned, link.discarded, link.refused))
+                link.decoded, link.noChange, link.abandoned, link.discarded, link.refused,
+                tostring(link.noHoldAllowed), link.shortRequests or 0, link.shortLost or 0,
+                math.floor((link.shortOffFor or 0) + 0.5)))
         end
         if ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.DebugLine then
             print(ns.Link.TogetherWire.DebugLine())
@@ -238,6 +244,9 @@ local function HandleSlashCommand(msg)
                 print("WoWify: the player is not missing -- it is behind the options panel.")
             end
         end
+    elseif command == "timing" and ns.Timing then
+        -- /wowify timing [on|off|clear]: the measuring build's readout (Link/Timing.lua).
+        for _, line in ipairs(ns.Timing.Command(rest)) do print(line) end
     elseif ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.HandleSlash(command, rest) then
         -- Listen Along: host, invite, end, leave, say, control, together, accept, decline.
         return

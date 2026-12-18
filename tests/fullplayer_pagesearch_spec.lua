@@ -133,7 +133,7 @@ local function Rig(opts)
             Player = { FormatTime = function(n) return tostring(n) end },
             Browser = {
                 CoverPath = function(d) return "art" .. tostring(d.art), false end,
-                CoverCell = function() return 0, 1, 0, 1 end,
+                CoverRect = function() return 0, 1, 0, 1 end,
                 CutTooltip = function() return nil end,
                 PlayBlocked = function() return rig.blocked end,
                 BlockedNotice = function() return "blocked" end,
