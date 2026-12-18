@@ -393,6 +393,54 @@ test("dropdown: asks for the lines' pictures 0.3 s after the rows are shown, wit
     assertEqual(req.offset, 0, "from the first line")
 end)
 
+test("dropdown: the session is woken once the settle time is over, with no tick in between", function()
+    local ns, S = TypedKnown()
+    WowStub.AdvanceTime(0.001) -- the zero-delay pokes of the revision change run first
+    assertEqual(Next(ns, S), nil, "the clock starts")
+    local before = pokes
+    WowStub.AdvanceTime(0.2)
+    assertEqual(pokes, before, "not woken early")
+    WowStub.AdvanceTime(0.1)
+    assertEqual(pokes, before + 1, "woken once after 0.3 s")
+    local req = Next(ns, S)
+    assert(req, "the request goes out at that wake")
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "kind")
+end)
+
+test("dropdown: the wake of a replaced set asks nothing, and the new set gets its own", function()
+    local ns, S = TypedKnown()
+    assertEqual(Next(ns, S), nil, "the clock starts")
+    WowStub.AdvanceTime(0.2)
+    Typed(ns, S, "beatlesx", 7, 3)
+    WowStub.AdvanceTime(0.001)
+    assertEqual(Next(ns, S), nil, "the clock of the new set starts")
+    local before = pokes
+    WowStub.AdvanceTime(0.15)
+    assertEqual(pokes, before, "the old wake does not poke the session")
+    assertEqual(Next(ns, S), nil, "nothing to ask for the new set yet")
+    WowStub.AdvanceTime(0.151)
+    assertEqual(pokes, before + 1, "the new set's wake")
+    assertEqual(Next(ns, S).rev, 7, "asked for the new set")
+end)
+
+test("dropdown: no wake while the companion is not known to place rows or no line lacks a picture", function()
+    local ns, S = Searched(5, 3)
+    Typed(ns, S, "beatles", 6, 3)
+    WowStub.AdvanceTime(0.001)
+    Next(ns, S)
+    local before = pokes
+    WowStub.AdvanceTime(2)
+    assertEqual(pokes, before, "no wake without the companion placing rows")
+    local ns2, S2 = TypedKnown()
+    local rows = ns2.State.Get().suggest.rows
+    for i = 1, #rows do rows[i].art = 3 end
+    WowStub.AdvanceTime(0.001)
+    Next(ns2, S2)
+    before = pokes
+    WowStub.AdvanceTime(2)
+    assertEqual(pokes, before, "no wake when every line has its picture")
+end)
+
 test("dropdown: asks nothing before the settle time", function()
     local ns, S = TypedKnown()
     assertEqual(Next(ns, S), nil, "start")

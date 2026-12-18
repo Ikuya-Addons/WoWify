@@ -60,7 +60,10 @@ local RETRY_SECONDS = 0.15
 local LOOK_AHEAD = 40
 local COVER_SETTLE_SECONDS = 0.7
 local COVER_SETTLE_FAST_SECONDS = 0.1
-local DROPDOWN_COVER_SETTLE_SECONDS = 0.3 -- how long its lines are shown before their pictures are asked
+-- The dropdown's pictures are asked 0.3 s after the link first looks at its lines (the session
+-- is woken then, so it does not wait for its next tick), and only when a line has none.
+local DROPDOWN_COVER_SETTLE_SECONDS = 0.3
+local SETTLE_EPSILON = 0.000001 -- a wait that ends on its due time is over despite float dust
 local COVER_ASK_SECONDS = 1     -- between covers requests, the library's pace
 local COVER_ASK_FAST_SECONDS = 0.25 -- the same while a row near the top still has no answer
 local COVER_FAST_ROWS = 10
@@ -609,7 +612,6 @@ end
 local function CoverRequest(now, rev, s, only, settle)
     if coverAsks >= COVER_MAX_ASKS then return nil end
     if not shownAt then shownAt = now end
-    if now - shownAt < (settle or coverSettle) then return nil end
     local missing
     if only then
         if s.rows[only] and s.rows[only].art == nil then missing = only end
@@ -619,6 +621,14 @@ local function CoverRequest(now, rev, s, only, settle)
         end
     end
     if not missing then return nil end
+    local due = shownAt + (settle or coverSettle)
+    if now < due - SETTLE_EPSILON then
+        -- The dropdown's lines wait for their pictures: wake the session when the wait
+        -- is over instead of leaving it to the link's next tick. One timer serves the
+        -- wake of every set; a set shown since moves the time on (see NewPoker).
+        if settle then SchedulePoke(due) end
+        return nil
+    end
     local wait = missing <= COVER_FAST_ROWS and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS
     if coverAskedAt and now - coverAskedAt < wait then return nil end
     return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = Protocol().ROW_PLACES, offset = missing - 1 }
