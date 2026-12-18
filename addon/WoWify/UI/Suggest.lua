@@ -719,6 +719,7 @@ local function NewView(parent, opts)
             frame.Mark:Hide()
         end
         if not frame:IsShown() then frame:Show() end
+        if ns.TimingOn then ns.Timing.Painted("suggest") end
     end
 
     function view.Hide()

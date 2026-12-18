@@ -495,6 +495,8 @@ end
 --                on screen (and the data array), after a scroll and after each
 --                refresh. Without a way to read the visible range it is the
 --                last row of the list, so a caller that pages still proceeds.
+--   timed        optional. true: the pane reports its rebuilds and its covers to Link/Timing.lua
+--                (the measuring build's recorder); nothing happens while that is off.
 --   header = { height, heightFor(), build(strip), update(strip), isShown() }, optional. A
 --                strip above the list, built once and shown while isShown(). `heightFor`,
 --                when given, answers the strip's height on each refresh while it is shown
@@ -513,6 +515,7 @@ function List.Create(parent, opts)
     local onLastVisible = opts.onLastVisible
     local onHover = opts.onHover
     local header = opts.header
+    local timed = opts.timed == true
 
     local frame = CreateFrame("Frame", nil, parent)
 
@@ -723,6 +726,33 @@ function List.Create(parent, opts)
     -- closure needs it.
     local shownEmptyText = emptyText
 
+    -- Measuring only (Link/Timing.lua), for a pane that opts in with `timed`: how many rows are
+    -- on screen and how many of them have a cover in state. Not called while timing is off.
+    local function TimeRows(rows)
+        local box = frame.ScrollBox
+        local first, last = 1, #rows
+        local getFirst, getLast = box.GetDataIndexBegin, box.GetDataIndexEnd
+        if type(getFirst) == "function" and type(getLast) == "function" then
+            local okFirst, from = pcall(getFirst, box)
+            local okLast, to = pcall(getLast, box)
+            if okFirst and okLast and type(from) == "number" and type(to) == "number" and from >= 1 and to >= from then
+                first, last = from, to
+            end
+        end
+        local visible, withCover, kind = 0, 0, nil
+        for i = first, last do
+            local row = rows[i]
+            if type(row) == "table" and (row.type == "index" or row.type == "track") then
+                visible = visible + 1
+                if type(row.art) == "number" and row.art > 0 then
+                    withCover = withCover + 1
+                    kind = row.type == "track" and "songcovers" or "covers"
+                end
+            end
+        end
+        if kind then ns.Timing.View(kind, visible, withCover) end
+    end
+
     -- A row drawn again where it stands (not a new bind: the button keeps its
     -- owner, hover and scripts).
     local function RebindRow(button, rowData, index)
@@ -767,6 +797,7 @@ function List.Create(parent, opts)
             rebuild = not List.RebindChanged(frame.ScrollBox, changed, RebindRow)
         end
         if not rebuild then
+            if changed and timed and ns.TimingOn then TimeRows(data) end
             return
         end
         lastData = data
@@ -802,6 +833,10 @@ function List.Create(parent, opts)
             if onLastVisible then onLastVisible(0, data) end
         else
             ReportVisible()
+        end
+        if timed and ns.TimingOn then
+            ns.Timing.Painted()
+            TimeRows(data)
         end
     end
 

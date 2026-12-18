@@ -440,8 +440,12 @@ Pump = function()
     if item then
         item.shownAt = now
         if item.command and not item.command.firstShownAt then item.command.firstShownAt = now end
+        if item.command and item.command.kind == "search" and ns.TimingOn then
+            ns.Timing.Mark("search", "cmdShown")
+        end
         showing = item
         ns.Link.Strip.SendBytes(item.bytes)
+        if item.timing and ns.TimingOn then ns.Timing.Shown(item.timing, item.gen) end
         if item.gen then ns.Link.Reader.Expect(item.gen) end
     else
         ns.Link.Strip.Idle()
@@ -572,6 +576,7 @@ local function RequestList(now, state, preload)
     local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
     if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
     Library.MarkAsked(now, want)
+    if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
     return true
 end
@@ -595,6 +600,7 @@ local function RequestSearch(now, state)
     local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
     if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
     Search.MarkAsked(now, want)
+    if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
     return true
 end
@@ -761,7 +767,9 @@ local function OnAnswer(gen, frame, askedAt)
         if frame.index == 0 then messageAskedAt = askedAt end
         -- Only a full STATE confirms a command; a queue answer says nothing
         -- about what the command did.
+        if ns.TimingOn then ns.Timing.Answer(gen, frame) end
         local applied = ns.Link.Ingest.OnFrame(frame, askedAt)
+        if ns.TimingOn then ns.Timing.AnswerDone() end
         if applied == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()

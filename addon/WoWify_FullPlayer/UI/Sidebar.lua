@@ -263,6 +263,8 @@ local function DrawCover(button, data, theme, c)
     local side = isIcon and math.floor(COVER * 0.6) or COVER
     cover:SetSize(side, side)
     cover:SetTexture(path)
+    local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+    if not isIcon and timing and timing.on then timing.Tex("covers", data.item) end
     if isIcon then
         cover:SetTexCoord(0, 1, 0, 1)
         local tint = theme.buttonIcon

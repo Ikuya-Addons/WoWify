@@ -112,23 +112,37 @@ end
 -- and a reason. A failure prints one line and leaves the small player alone.
 local declined = false
 function FullPlayer.Open(instant)
+    -- Measuring only (Link/Timing.lua): the first open of the window, which loads the addon.
+    local timed = ns.TimingOn and not impl
+    if timed then ns.Timing.Begin("fullopen") end
     local ok, reason = EnsureLoaded()
+    if timed and ok then ns.Timing.Mark("fullopen", "loaded") end
     if ok and not impl then
         -- Loaded, but it never registered: it declined (a version mismatch) and said why
         -- itself, once. Only a later attempt gets this addon's own line.
         if not declined then
             declined = true
+            if timed then ns.Timing.Cancel("fullopen") end
             return false
         end
         ok = false
     end
     if not ok then
+        if timed then ns.Timing.Cancel("fullopen") end
         PrintLoadFailed(reason)
         return false, reason
     end
     -- The window is another addon's code: an error in it must not leave the
     -- small player hidden behind a window that did not open.
     local called, err = pcall(impl.Open, instant)
+    if timed then
+        if called then
+            ns.Timing.Mark("fullopen", "shown")
+            ns.Timing.End("fullopen", "ok")
+        else
+            ns.Timing.Cancel("fullopen")
+        end
+    end
     if not called then
         FullPlayer.NoteOpen(false)
         if ns.Player and ns.Player.SetSuppressed then ns.Player.SetSuppressed(false) end

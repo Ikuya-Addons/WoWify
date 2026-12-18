@@ -302,6 +302,15 @@ end
 function Library.NextRequest(now, state, tabVisible, busy, preload)
     local library = state.library
     if library and library.rev ~= state.libraryRev then Rebase() library = nil end
+    if ns.TimingOn then
+        -- Measuring only: when more songs of the open list are wanted (before the busy test,
+        -- so the wait for a request in flight is counted).
+        local open = state.openList
+        if tabVisible and open and not open.stale and not rebuild and open.status ~= "failed"
+            and #open.rows > 0 and WantsMore(#open.rows, open.total) then
+            ns.Timing.PageWanted("library", open.item, #open.rows)
+        end
+    end
     if busy or state.libraryRev == 0 then return nil end
     if retryAt and now < retryAt then return nil end
     if trackReq then
@@ -733,11 +742,13 @@ function Library.Open(item)
     if ahead and ahead.rows then
         rebuild, fresh = nil, nil
         local shown, picture = WithRemembered(SongIdentity(state.libraryRev, item), ahead.rows, ahead.total)
+        if ns.TimingOn then ns.Timing.ListOpened("library", item, row.kind, true, #shown) end
         ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
             total = ahead.total, rows = shown, status = "ok", songArt = picture or nil } })
         return true
     end
     rebuild, fresh = nil, nil
+    if ns.TimingOn then ns.Timing.ListOpened("library", item, row.kind, false) end
     ns.State.Set({ openList = { item = item, name = row.name, kind = row.kind, sub = row.sub,
         total = row.count or 0, rows = {}, status = "loading" } })
     return true

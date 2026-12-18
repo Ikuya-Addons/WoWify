@@ -482,6 +482,7 @@ function Search.Build(parent)
         isClickable = IsClickable,
         onClick = OnRowClick,
         onLastVisible = OnLastVisible,
+        timed = true,
     })
     list:SetPoint("TOPLEFT", parent, "TOPLEFT", PAD, -TITLE_HEIGHT)
     list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -PAD, PAD)

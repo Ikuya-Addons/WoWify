@@ -202,6 +202,7 @@ local function Finish(outcome)
     local item = current
     current = nil
     if item.session then return end -- the sentinel is not a slot
+    if outcome ~= "decoded" and outcome ~= "noChange" and ns.TimingOn then ns.Timing.SlotLost(item.slot) end
     stats.generations = stats.generations + 1
     stats[outcome] = stats[outcome] + 1
 end
@@ -244,6 +245,7 @@ local function Advance(budget)
             return nil, budget
         end
         current.stage, current.deadline = "load", Now() + LOAD_TIMEOUT
+        if ns.TimingOn and current.slot then ns.Timing.SlotOpened(current.slot) end
     end
 
     if current.stage == "load" then

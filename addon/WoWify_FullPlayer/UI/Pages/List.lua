@@ -403,7 +403,11 @@ local function BindCover(button, data)
         return
     end
     if not held then square:SetVertexColor(1, 1, 1, 1) end
-    if not held or held.path ~= spec.path then square:SetTexture(spec.path) end
+    if not held or held.path ~= spec.path then
+        square:SetTexture(spec.path)
+        local timing = Api().Timing -- the main addon's measuring recorder, when it is there
+        if timing and timing.on then timing.Tex("songcovers", data.track) end
+    end
     square:SetTexCoord(spec.left, spec.right, spec.top, spec.bottom)
     square:Show()
     button.FLCoverSpec = spec
@@ -749,6 +753,7 @@ function List.Build(parent)
         isClickable = IsClickable,
         onClick = function() end, -- a single click does nothing
         onLastVisible = OnLastVisible,
+        timed = true,
     })
     list:SetPoint("TOPLEFT", parent, "TOPLEFT", TABLE_INSET, -(BODY_TOP + COLUMNS_HEIGHT))
     list:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -TABLE_INSET, TABLE_INSET)

@@ -286,6 +286,7 @@ function Ingest.Apply(bytes, askedAt)
         stamp = math.min(now, math.max(askedAt, now - MAX_ASKED_AGE))
     end
     patch.positionAt = stamp
+    if ns.TimingOn then ns.Timing.StateApplied(patch, ns.State.Get()) end
     Ingest.Commit(patch)
     return true
 end
@@ -329,6 +330,7 @@ function Ingest.ApplyList(bytes)
                 duration = row.durationMs / 1000 }
         end
     end
+    if ns.TimingOn then ns.Timing.Applying(list) end
     -- Lyrics answers go to the lyrics module, dropped while there is none.
     if list.kind == P.LIST_LYRICS then
         if not ns.Link.Lyrics then return false, "no lyrics module" end
@@ -391,7 +393,11 @@ function Ingest.OnFrame(frame, askedAt)
     end
     assembling = nil
     if a.msgType == P.MSG_QUEUE then return Ingest.ApplyQueue(out) end
-    if a.msgType == P.MSG_LIST then return Ingest.ApplyList(out) end
+    if a.msgType == P.MSG_LIST then
+        local ok, why = Ingest.ApplyList(out)
+        if ns.TimingOn then ns.Timing.Applied(ok) end
+        return ok, why
+    end
     return Ingest.Apply(out, a.askedAt)
 end
 

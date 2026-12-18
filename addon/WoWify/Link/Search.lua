@@ -374,8 +374,12 @@ function Search.Submit(text, escaped, typed)
     if typed then
         -- Typing changes only the dropdown: the set begins in `suggest`.
         local op = suggestUnsupported and P.SEARCH_OP_QUERY or P.SEARCH_OP_SUGGEST
+        if ns.TimingOn then ns.Timing.SearchBegin(true) end
         local ok, withdrawn = ns.Link.Controls.Search(op, 0, text)
-        if not ok then return false, withdrawn end
+        if not ok then
+            if ns.TimingOn then ns.Timing.Cancel("search") end
+            return false, withdrawn
+        end
         BeginSet(text, 0, nil, withdrawn, "suggest", op == P.SEARCH_OP_SUGGEST)
         coverSettle = COVER_SETTLE_SECONDS
         return true
@@ -389,8 +393,12 @@ function Search.Submit(text, escaped, typed)
             return true
         end
     end
+    if ns.TimingOn then ns.Timing.SearchBegin(false) end
     local ok, withdrawn = ns.Link.Controls.Search(P.SEARCH_OP_QUERY, 0, text)
-    if not ok then return false, withdrawn end
+    if not ok then
+        if ns.TimingOn then ns.Timing.Cancel("search") end
+        return false, withdrawn
+    end
     if g then ns.State.Set({ suggest = ns.State.CLEAR }) end
     BeginSet(text, 0, nil, withdrawn)
     coverSettle = COVER_SETTLE_FAST_SECONDS
@@ -422,6 +430,7 @@ function Search.Open(item)
     if s.open and s.open.item == item then return true end
     retryAt, lastVisible = nil, 0
     if songCovers then songCovers:ResetView() end
+    if ns.TimingOn then ns.Timing.ListOpened("search", item, row.kind, false) end
     Patch({ open = { item = item, name = row.name, sub = row.sub, kind = row.kind,
         total = row.count or 0, rows = {}, status = "loading" } })
     Poke()
@@ -607,6 +616,15 @@ local function CoverRequest(now, rev, s, only)
     return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = 0, offset = missing - 1 }
 end
 
+-- Measuring only (Link/Timing.lua): more songs of the opened list are wanted.
+local function TimingProbe(s)
+    local open = s.open
+    if open and s.status == "ok" and open.status ~= "failed" and #open.rows > 0
+        and WantsMore(#open.rows, open.total) then
+        ns.Timing.PageWanted("search", open.item, #open.rows)
+    end
+end
+
 -- What to ask for next, or nil. `windowVisible` is whether the Search window is
 -- on screen; `busy` is true while another request is queued or being read.
 function Search.NextRequest(now, state, windowVisible, busy)
@@ -694,6 +712,7 @@ function Search.NextRequest(now, state, windowVisible, busy)
             total = 0, rows = {}, depth = s.depth or 0, mixed = s.mixed, backMixed = s.backMixed })
         s = Search.Live(ns.State.Get())
     end
+    if ns.TimingOn then TimingProbe(s) end
     if busy or (retryAt and now < retryAt) then return nil end
     local P = Protocol()
     if s.status == "failed" then return nil end

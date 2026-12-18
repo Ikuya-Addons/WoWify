@@ -751,6 +751,7 @@ end
 local function OnTextChanged(_, userInput)
     UpdateInput()
     typingSeq = typingSeq + 1
+    if userInput and ns.TimingOn then ns.Timing.Keystroke() end
     if userInput then
         local state = ns.State.Get()
         local text = BoxText()
@@ -951,6 +952,7 @@ local function EnsureBuilt()
         isClickable = IsRowClickable,
         getViewKey = GetViewKey,
         onLastVisible = OnLastVisible,
+        timed = true,
         getEmptyText = function() return Search.EmptyText(CurrentView()) end,
         emptyText = ns.L.WOWIFY_SEARCH_IDLE,
         header = { height = m.detailHeaderHeight, heightFor = HeaderHeightNow, build = BuildHeaderStrip,

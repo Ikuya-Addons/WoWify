@@ -1204,6 +1204,7 @@ function Browser.BindTrackCover(button, data, coverSize)
     end
     if not held or held.path ~= spec.path then
         cover:SetTexture(spec.path)
+        if ns.TimingOn then ns.Timing.Tex("songcovers", data.track) end
     end
     cover:SetTexCoord(spec.left, spec.right, spec.top, spec.bottom)
     cover:Show()
@@ -1273,6 +1274,7 @@ local function RenderRowFor(button, data, picking, isFirstBind)
         cover:ClearAllPoints()
         cover:SetPoint("CENTER", button, "LEFT", ROW_PADDING + coverSize / 2, 0)
         cover:SetTexture(path)
+        if not isIcon and ns.TimingOn then ns.Timing.Tex("covers", data.item) end
         if isIcon then
             cover:SetTexCoord(0, 1, 0, 1)
         else
@@ -1609,6 +1611,7 @@ local function EnsureBuilt()
         onHover = OnRowHover,
         getEmptyText = GetEmptyText,
         emptyText = ns.L.WOWIFY_PANE_PLAYLISTS_EMPTY,
+        timed = true,
         header = {
             height = DETAIL_HEADER_HEIGHT,
             build = BuildHeaderStrip,

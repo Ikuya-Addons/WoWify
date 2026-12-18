@@ -17,6 +17,8 @@ WoWify = {
     Suggest = ns.Suggest,
     Views = ns.Views,
     FullPlayer = ns.FullPlayer,
+    -- The measuring build's recorder (Link/Timing.lua); nil where that file is not loaded.
+    Timing = ns.Timing,
     Settings = ns.Settings,
     L = ns.L,
     -- The saved variables table; nil until this addon's ADDON_LOADED.

@@ -132,6 +132,15 @@ L.WOWIFY_CMD_LAYOUT_USAGE = "Usage: /wowify layout compact|standard|expanded"
 L.WOWIFY_CMD_LOCKED = "WoWify player locked."
 L.WOWIFY_CMD_UNLOCKED = "WoWify player unlocked."
 
+-- Link/Timing.lua: the measuring build's readout (/wowify timing).
+L.WOWIFY_TIMING_ON = "WoWify timing is on. Use the player as usual, then type /wowify timing."
+L.WOWIFY_TIMING_OFF = "WoWify timing is off."
+L.WOWIFY_TIMING_CLEARED = "WoWify timing runs cleared."
+L.WOWIFY_TIMING_USAGE = "Usage: /wowify timing [on|off|clear]"
+L.WOWIFY_TIMING_STATUS_ON = "WoWify timing is on: %d runs stored."
+L.WOWIFY_TIMING_STATUS_OFF = "WoWify timing is off: %d runs stored."
+L.WOWIFY_TIMING_KIND = "%s: %d runs, %d finished, median total %d ms"
+
 -- FullPlayerBridge.lua: the optional Full Player addon.
 L.WOWIFY_FULLPLAYER_OPEN = "Open the Full Player"
 L.WOWIFY_FULLPLAYER_LOAD_FAILED = "WoWify: the Full Player could not be loaded (%s)." -- %s = the reason
