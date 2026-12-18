@@ -2770,7 +2770,7 @@ test("a lost short read turns the short pause off for the rest of the run", func
     S.Stop()
 end)
 
-test("WantsNoHold is the table in the plan", function()
+test("WantsNoHold flags state requests and further pages only", function()
     local ns = Fresh()
     local P, W = ns.Link.Protocol, ns.Link.Session.WantsNoHold
     assertEqual(W(P.MSG_REQUEST), true, "state request")
@@ -2835,5 +2835,73 @@ test("row places are forgotten when the link is lost and noted again by the next
     S.Start("0badcb00")
     ShortCompanion(ns, 3, "0badcb00")
     assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "noted again by the next token")
+    S.Stop()
+end)
+
+test("a token with both bits allows the short pause and notes row places", function()
+    local ns = TokenSession(ROWS_TOKEN)
+    local log = Watch(ns)
+    ns.Link.Session.Start("0badcafe")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.Link.Session.Stats().noHoldAllowed, true, "allowed")
+    local flagged = 0
+    for _, e in ipairs(log) do if e.flagged then flagged = flagged + 1 end end
+    assertEqual(flagged >= 2, true, "state requests are flagged, got " .. flagged)
+    ns.Link.Session.Stop()
+end)
+
+test("row places come back when the link recovers without a restart, if the token said so", function()
+    for token, expected in pairs({ [ROWS_TOKEN] = true, [OLD_TOKEN] = false, [NEW_TOKEN] = false }) do
+        local ns = TokenSession(token)
+        local S = ns.Link.Session
+        S.Start("0badcafe")
+        ShortCompanion(ns, 3, "0badcafe")
+        Step(30)
+        assertEqual(ns.State.Get().connected, false, "the link was lost")
+        assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten while lost")
+        ShortCompanion(ns, 8, "0badcafe")
+        assertEqual(ns.State.Get().connected, true, "recovered")
+        assertEqual(ns.Link.Ingest.RowPlacesKnown(), expected, "token " .. token .. " after recovery")
+        S.Stop()
+    end
+end)
+
+test("the short pause survives a link that dropped and came back with no short read lost", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    ns.State.Set({ connected = false })
+    assertEqual(S.Stats().shortLost, 0, "nothing lost")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "still allowed")
+    local last
+    for _, e in ipairs(log) do
+        if e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then last = e end
+    end
+    assertEqual(last.flagged, true, "flagged after the recovery")
+    S.Stop()
+end)
+
+test("a lost short read stays lost across a stale link and its recovery", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local lostSlot
+    ShortCompanion(ns, 6, "0badcafe", { skip = function(slot, _, flagged)
+        if flagged and not lostSlot then lostSlot = slot return true end
+    end })
+    assertEqual(S.Stats().shortLost, 1, "one short read lost")
+    Step(30)
+    assertEqual(ns.State.Get().connected, false, "the link was lost")
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(S.Stats().noHoldAllowed, false, "still off")
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot then assertEqual(e.flagged ~= true, true, "no flag after the loss") end
+    end
     S.Stop()
 end)

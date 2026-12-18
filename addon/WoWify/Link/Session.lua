@@ -243,6 +243,11 @@ local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hello
 -- while the session token read at Start proves the companion knows the flag and no
 -- short read has been lost since.
 local noHoldAllowed = false
+-- The capabilities of the token read at Start (0 until read), kept so that the
+-- memory of row places, forgotten when the link is lost, is noted again when the
+-- link comes back. The short pause is NOT recomputed then: a lost short read
+-- keeps it off until the next Start.
+local tokenCaps = 0
 
 -- Pure. Does a request of this kind get the no-hold flag (and the short pause)?
 -- A state request always; a further page (offset above 0) of a track list, of a
@@ -1162,7 +1167,10 @@ local function OnSession(token)
     -- What the companion says it can do, in the token it drew: the short pause
     -- needs the no-hold bit, and a companion that places row pictures says so here.
     local P = ns.Link.Protocol
+    -- Read once per start: a companion replaced while the game runs is noticed at
+    -- the next reload.
     local caps = P.TokenCaps(token)
+    tokenCaps = caps
     noHoldAllowed = P.HasCap(caps, P.CAP_NO_HOLD)
     if P.HasCap(caps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
     ns.Link.Strip.SetSessionToken(token or 0)
@@ -1191,7 +1199,7 @@ function Session.Start(fixedNonce)
     ns.Link.Reader.SetOnAnswer(OnAnswer)
     ns.Link.Reader.SetOnMissing(OnMissing)
     ns.Link.Reader.SetOnLost(OnLost)
-    noHoldAllowed = false
+    noHoldAllowed, tokenCaps = false, 0
     running = true
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
@@ -1208,6 +1216,8 @@ function Session.Start(fixedNonce)
     unsubs[#unsubs + 1] = ns.State.Subscribe("connected", function(_, state)
         queue, showing = {}, nil
         if state.connected then
+            local P = ns.Link.Protocol
+            if P.HasCap(tokenCaps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
             lastPayloadAt = lastPayloadAt or Now()
             -- Next frame, not now: Strip's own connected handler idles the
             -- strip when it stops announcing, and which handler runs first is
