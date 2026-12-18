@@ -48,10 +48,23 @@ local READ_DELAY = 0.5
 local CHUNK_DELAY = 0.02
 -- A font is usable one frame (~10 ms) after SetFont. Past this, nobody answered.
 local LOAD_TIMEOUT = 0.5
--- A byte costs ~0.003 ms to read, so this is ~0.4 ms on a frame that is reading.
+-- BYTES PER FRAME. A byte costs ~0.003 ms to read, but that varies with the machine,
+-- so a poll reads for a time budget, not a byte count: READ_BUDGET_MS of the clock,
+-- looked at every CLOCK_STRIDE bytes, and never more than MAX_BYTES_HARD bytes. A
+-- fast machine reads more per frame and a slow one fewer, and both stay inside
+-- CLAUDE.md's "< 1 ms during a transfer". The clock is debugprofilestop (milliseconds;
+-- documented on the wiki as API:debugprofilestop, and used by Link/Timing.lua in game).
+-- Without a clock, or when it returns something that is not a number or runs
+-- backwards, a poll reads MAX_BYTES_PER_POLL bytes (~0.4 ms), as it always did.
+-- A poll that has a slot open always reads at least CLOCK_STRIDE bytes.
 local MAX_BYTES_PER_POLL = 128
+local READ_BUDGET_MS = 0.8
+local CLOCK_STRIDE = 8
+local MAX_BYTES_HARD = 320
 
 Reader.READ_DELAY, Reader.LOAD_TIMEOUT = READ_DELAY, LOAD_TIMEOUT
+Reader.MAX_BYTES_PER_POLL, Reader.READ_BUDGET_MS = MAX_BYTES_PER_POLL, READ_BUDGET_MS
+Reader.CLOCK_STRIDE, Reader.MAX_BYTES_HARD = CLOCK_STRIDE, MAX_BYTES_HARD
 
 local running = false
 local nonce          -- 8 hex digits
@@ -60,7 +73,18 @@ local queue = {}     -- items waiting: { slot, readAt, session? }
 local current        -- item in progress, plus { stage, deadline, bytes, total }
 local onAnswer, onMissing
 local stats = { probes = 0, generations = 0, decoded = 0, noChange = 0, abandoned = 0, discarded = 0,
-                refused = 0, missing = 0 }
+                refused = 0, missing = 0, maxPollMs = 0 }
+
+local customClock    -- set by SetClock; nil means the default
+local pollClock      -- the clock of the poll in progress, nil when it has none
+local pollStart      -- its reading when the poll began
+local pollAllowance  -- the bytes the poll in progress may read at most
+
+-- fn() -> milliseconds. nil restores the default: debugprofilestop when the
+-- client has it, else no clock at all.
+function Reader.SetClock(fn)
+    customClock = type(fn) == "function" and fn or nil
+end
 
 -- Every slot this Lua state has accepted. NOT cleared by Start: slots belong
 -- to the client session, not to a nonce.
@@ -194,6 +218,8 @@ function Reader.Stats()
         missing = stats.missing,
         -- NOT part of `generations`: a refused slot was never consumed.
         refused = stats.refused,
+        -- The longest poll measured, in ms (0 without a clock).
+        maxPollMs = stats.maxPollMs,
     }
 end
 
@@ -277,6 +303,13 @@ local function Advance(budget)
     local bytes, read = current.bytes, ns.Link.Probe.ReadByte
     while #bytes < current.total do
         if budget < 1 then return nil, 0 end
+        -- Every CLOCK_STRIDE bytes (never before the first): has the poll used its time?
+        local used = pollAllowance - budget
+        if pollClock and used > 0 and used % CLOCK_STRIDE == 0 then
+            local now = pollClock()
+            local elapsed = type(now) == "number" and now - pollStart
+            if not elapsed or elapsed < 0 or elapsed >= READ_BUDGET_MS then return nil, 0 end
+        end
         local v = read(offset + #bytes)
         stats.probes = stats.probes + 1
         budget = budget - 1
@@ -310,20 +343,48 @@ local function Advance(budget)
     return frame, budget, slot, askedAt
 end
 
+-- The clock of this poll: a custom one, else debugprofilestop. Returns it with
+-- its first reading, or nil when there is none or it does not give a number.
+local function StartClock()
+    local clock = customClock
+    if not clock then
+        local profile = _G.debugprofilestop
+        if type(profile) ~= "function" then return nil end
+        clock = profile
+    end
+    local now = clock()
+    if type(now) ~= "number" then return nil end
+    return clock, now
+end
+
 -- One step, called every rendered frame. Returns a frame when one completes.
 function Reader.PollOnce()
     if not running then return nil end
-    local budget = MAX_BYTES_PER_POLL
-    while budget > 0 do
+    pollClock, pollAllowance = nil, MAX_BYTES_PER_POLL
+    local budget, frameOut = nil, nil
+    while true do
         if not current then
-            if #queue == 0 then return nil end
+            if #queue == 0 then break end
             current = table.remove(queue, 1)
             current.stage = "wait"
+        end
+        if not budget then
+            -- Work to do: only now is the clock read, so an idle frame costs nothing.
+            pollClock, pollStart = StartClock()
+            pollAllowance = pollClock and MAX_BYTES_HARD or MAX_BYTES_PER_POLL
+            budget = pollAllowance
         end
         local frame, answered, askedAt
         frame, budget, answered, askedAt = Advance(budget)
         if answered and onAnswer then onAnswer(answered, frame, askedAt) end
-        if frame then return frame end
+        if frame then frameOut = frame break end
+        if budget <= 0 then break end
     end
-    return nil
+    if pollClock and budget then
+        local now = pollClock()
+        if type(now) == "number" and now - pollStart > stats.maxPollMs then
+            stats.maxPollMs = now - pollStart
+        end
+    end
+    return frameOut
 end

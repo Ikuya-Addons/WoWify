@@ -145,9 +145,10 @@ local _, ns = ...
 --
 -- POLLING. The reader is polled once per RENDERED FRAME, from a driver
 -- frame's OnUpdate, not on a timer: a new font becomes usable one frame after
--- it is asked for, and a frame that is reading measures at most 128 bytes
--- (~0.4 ms, inside CLAUDE.md's "< 1 ms during a transfer"). A frame with no
--- slot in flight does nothing at all, so the 0.3 ms idle budget is untouched.
+-- it is asked for, and a frame that is reading measures bytes for at most about
+-- 0.8 ms (a time budget, see Link/Reader.lua; 128 bytes without a clock), inside
+-- CLAUDE.md's "< 1 ms during a transfer". A frame with no slot in flight does
+-- nothing at all, so the 0.3 ms idle budget is untouched.
 
 ns.Link = ns.Link or {}
 local Session = {}
