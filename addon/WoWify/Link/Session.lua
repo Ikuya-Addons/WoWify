@@ -950,6 +950,7 @@ function Session.Tick()
             -- looks usable while nothing can answer it.
             ns.State.Set({ connected = false, playing = false, canSearch = false, canQueueEdit = false,
                 canPlayTrack = false, canVolume = false })
+            ns.Link.Ingest.ForgetRowPlaces()
             return
         end
         if not cadence then HelloIfSilent(now) end

@@ -38,7 +38,7 @@ local function TrackRows(from, to)
 end
 
 local function IndexList(rev, offset, total, rows, status)
-    return { kind = P.LIST_INDEX, status = status or P.LIST_OK, rev = rev, item = 0, offset = offset,
+    return { kind = P.LIST_INDEX, status = status or P.LIST_OK, rev = rev, item = P.NO_ROW_ART, offset = offset,
         total = total, rows = rows or {} }
 end
 
@@ -72,7 +72,7 @@ test("the first page of the index is asked as soon as the tab is visible", funct
     local req = L.NextRequest(100, ns.State.Get(), true, false)
     assertEqual(req.kind, P.LIST_INDEX, "kind")
     assertEqual(req.rev, 3, "State's revision")
-    assertEqual(req.item, 0, "item")
+    assertEqual(req.item, P.NO_ROW_ART, "item")
     assertEqual(req.offset, 0, "offset")
 end)
 
@@ -122,7 +122,7 @@ end)
 test("an answer that was not asked for is ignored", function()
     local ns, L = Fresh()
     assertEqual(L.Apply(IndexList(3, 0, 3, IndexRows(1, 3))), false, "nothing asked")
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 0 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 0 })
     assertEqual(L.Apply(TrackList(3, 0, 0, 3, TrackRows(1, 3))), false, "wrong kind")
     assertEqual(L.Apply(IndexList(3, 10, 30, IndexRows(11, 13))), false, "wrong offset")
     assertEqual(ns.State.Get().library, nil, "nothing loaded")
@@ -132,7 +132,7 @@ end)
 test("rows that do not start at the loaded end are ignored", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10)) end)
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 20 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 20 })
     assertEqual(L.Apply(IndexList(3, 20, 25, IndexRows(21, 25))), false, "a gap")
     assertEqual(#ns.State.Get().library.rows, 10, "unchanged")
 end)
@@ -501,7 +501,7 @@ end)
 test("an answer for another revision drops everything instead of being used", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 3, IndexRows(1, 3)) end)
-    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 3 })
+    L.MarkAsked(100, { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 3 })
     L.Apply(IndexList(2, 3, 6, IndexRows(4, 6)))
     assertEqual(ns.State.Get().library, nil, "dropped")
 end)
@@ -615,7 +615,7 @@ test("covers are asked for once the index is loaded, from the first row", functi
     local req = Next(ns, L, 100)
     assertEqual(req.kind, P.LIST_COVERS, "kind")
     assertEqual(req.rev, 3, "revision")
-    assertEqual(req.item, 0, "item")
+    assertEqual(req.item, P.ROW_PLACES, "item")
     assertEqual(req.offset, 0, "offset")
 end)
 
@@ -713,6 +713,106 @@ test("an answer that changes nothing leaves the library table alone", function()
     local before = ns.State.Get().library
     Ask(ns, L, function(r) return CoversList(3, r.offset, 3, { 0, 0, 0 }) end)
     assertEqual(ns.State.Get().library, before, "same table")
+end)
+
+-- A covers answer in the form that places rows: item echoed, rows { file, cell }.
+local function PlacesList(rev, offset, total, places, status)
+    return { kind = P.LIST_COVERS, status = status or P.LIST_OK, rev = rev, item = P.ROW_PLACES,
+        offset = offset, total = total, rows = places, places = true }
+end
+
+test("library: covers request asks by place (item ROW_PLACES)", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Next(ns, L, 100)
+    assertEqual(req.kind, P.LIST_COVERS, "kind")
+    assertEqual(req.item, P.ROW_PLACES, "item")
+end)
+
+test("library: index request says NO_ROW_ART", function()
+    local ns, L = Fresh()
+    local first = L.NextRequest(100, ns.State.Get(), true, false)
+    assertEqual(first.kind, P.LIST_INDEX, "the first page")
+    assertEqual(first.item, P.NO_ROW_ART, "item of the first page")
+    L.MarkAsked(100, first)
+    assert(L.Apply(IndexList(3, 0, 100, IndexRows(1, 40))))
+    L.SetLastVisible(40)
+    local cover = L.NextRequest(100, ns.State.Get(), true, false)
+    L.MarkAsked(100, cover)
+    assert(L.Apply(PlacesList(3, cover.offset, 0, { { 1, 0 } })))
+    local more = L.NextRequest(105, ns.State.Get(), true, false)
+    if more.kind ~= P.LIST_INDEX then
+        L.MarkAsked(105, more)
+        more = L.NextRequest(106, ns.State.Get(), true, false)
+    end
+    assertEqual(more.kind, P.LIST_INDEX, "a further page")
+    assertEqual(more.item, P.NO_ROW_ART, "item of a further page")
+end)
+
+test("library: a places answer sets art and cell on the rows", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local before = ns.State.Get().library
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 0, { { 7, 0 }, { 7, 15 }, { 9, 255 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 7, "file")
+    assertEqual(rows[1].cell, 0, "cell 0")
+    assertEqual(rows[2].cell, 15, "cell 15")
+    assertEqual(rows[3].art, 9, "file of the whole picture")
+    assertEqual(rows[3].cell, 255, "whole file")
+    assertEqual(rows[1].name, "P1", "the rest of the row is kept")
+    assertEqual(before.rows[1].art, nil, "the old table is untouched")
+    assertEqual(Next(ns, L, 200), nil, "nothing more to ask")
+end)
+
+test("library: a places answer with file 0 and total above 0 leaves the row unknown", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 2, { { 5, 3 }, { 0, 0 }, { 0, 0 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 5, "placed")
+    assertEqual(rows[1].cell, 3, "its cell")
+    assertEqual(rows[2].art, nil, "still unknown")
+    assertEqual(rows[2].cell, nil, "no cell")
+    assertEqual(Next(ns, L, 102).offset, 1, "asked again from the first unknown row")
+end)
+
+test("library: file 0 with total 0 settles the row as no picture", function()
+    local ns, L = Fresh()
+    Loaded(ns, 2)
+    Ask(ns, L, function(r) return PlacesList(3, r.offset, 0, { { 0, 0 }, { 4, 2 } }) end)
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 0, "no picture")
+    assertEqual(rows[1].cell, nil, "no cell")
+    assertEqual(rows[2].cell, 2, "the other is placed")
+    assertEqual(Next(ns, L, 300), nil, "nothing left to ask")
+end)
+
+test("library: an old-form answer to a places request (item 0, one byte per row) is accepted and leaves cell nil",
+    function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Ask(ns, L, function(r)
+        assertEqual(r.item, P.ROW_PLACES, "a places request was sent")
+        return CoversList(3, r.offset, 0, { 4, 0, 6 })
+    end)
+    assertEqual(req.item, P.ROW_PLACES, "asked by place")
+    local rows = ns.State.Get().library.rows
+    assertEqual(rows[1].art, 4, "file")
+    assertEqual(rows[1].cell, nil, "cell stays implied")
+    assertEqual(rows[2].art, 0, "no picture")
+    assertEqual(rows[3].art, 6, "file")
+    assertEqual(rows[3].cell, nil, "cell stays implied")
+end)
+
+test("library: a stale places answer rebases", function()
+    local ns, L = Fresh()
+    Loaded(ns, 3)
+    local req = Next(ns, L, 100)
+    L.MarkAsked(100, req)
+    assertEqual(L.Apply(PlacesList(4, 0, 0, { { 0, 0 }, { 0, 0 }, { 0, 0 } }, P.LIST_STALE)), true)
+    assertEqual(ns.State.Get().libraryRev, 4, "the new revision is taken")
+    assertEqual(ns.State.Get().library, nil, "the old index is dropped")
 end)
 
 test("liked songs never cause a covers ask, albums and recents do", function()
@@ -1458,7 +1558,7 @@ end)
 test("a revision change clears libraryFailed together with the index", function()
     local ns, L = Fresh()
     Ask(ns, L, function(r) return IndexList(3, r.offset, 25, IndexRows(1, 10)) end)
-    L.MarkAsked(GetTime(), { kind = P.LIST_INDEX, rev = 3, item = 0, offset = 10 })
+    L.MarkAsked(GetTime(), { kind = P.LIST_INDEX, rev = 3, item = P.NO_ROW_ART, offset = 10 })
     assert(L.Apply(IndexList(3, 10, 25, nil, P.LIST_FAILED)))
     assertEqual(ns.State.Get().libraryFailed, true, "failed")
     local atNotice

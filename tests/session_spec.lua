@@ -390,6 +390,20 @@ test("a track predicted to have ended triggers a request", function()
     ns.Link.Session.Stop()
 end)
 
+test("staleness: the companion's placing of row pictures is forgotten with the link", function()
+    local ns, disk, _, realPrint = Fresh()
+    Connected(ns, disk)
+    Done(realPrint)
+    ns.Link.Library.Apply = function() return true end
+    local P = ns.Link.Protocol
+    assert(ns.Link.Ingest.ApplyList({ P.LIST_COVERS, 0, 2, 0, P.ROW_PLACES, 0, 0, 0, 0, 1, 0, 0 }))
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), true, "known while linked")
+    Step(17)
+    assertEqual(ns.State.Get().connected, false, "stale")
+    assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "forgotten")
+    ns.Link.Session.Stop()
+end)
+
 test("staleness: connected drops after 15 s of silence, announcing resumes", function()
     local ns, disk, _, realPrint = Fresh()
     Connected(ns, disk)
@@ -1988,7 +2002,7 @@ local function PagesOf(ns, total, rev)
             page[#page + 1] = "P" .. i
             arts[#arts + 1] = 5
         end
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, rev, 0, req.offset, total, page, arts))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, rev, 2, req.offset, total, page, arts))
         ns.Link.Library.SetLastVisible(req.offset + #page)
     end
 end
@@ -2086,7 +2100,7 @@ test("the visible Playlists tab asks for the index and pages it in as the answer
         local from = req.offset + 1
         local page = {}
         for i = from, math.min(from + 9, #names) do page[#page + 1] = names[i] end
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, #names, page))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 2, req.offset, #names, page))
         ns.Link.Library.SetLastVisible(req.offset + #page)
     end)
     assertEqual(requests[1].length, 10, "the slot and the six parameter bytes")
@@ -2149,7 +2163,7 @@ test("losing the companion forgets the library", function()
     local ns, tab = LibrarySession(2)
     tab.visible = true
     ListCompanion(ns, 8, 2, function(slot, req)
-        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 0, req.offset, 1, { "A" }))
+        AnswerList(ns, "0badcafe", slot, ListBody(0, 0, 2, 2, req.offset, 1, { "A" }))
     end)
     assertEqual(#ns.State.Get().library.rows, 1, "precondition: rows held")
     Step(20)

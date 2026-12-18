@@ -293,7 +293,7 @@ local function CoverRequest(now, rev, library, tabVisible)
     local wait = COVER_HIDDEN_SECONDS
     if tabVisible then wait = inView and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS end
     if coverAskedAt and now - coverAskedAt < wait then return nil end
-    return { kind = P.LIST_COVERS, rev = rev, item = 0, offset = missing - 1, hidden = not tabVisible }
+    return { kind = P.LIST_COVERS, rev = rev, item = P.ROW_PLACES, offset = missing - 1, hidden = not tabVisible }
 end
 
 -- What to ask for next, or nil. `tabVisible` is whether the Playlists tab is
@@ -325,7 +325,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
         if indexStatus == "failed" then return nil end
         local page
         if not (library and #library.rows >= library.total) then
-            page = { kind = Protocol().LIST_INDEX, rev = state.libraryRev, item = 0,
+            page = { kind = Protocol().LIST_INDEX, rev = state.libraryRev, item = Protocol().NO_ROW_ART,
                 offset = library and #library.rows or 0 }
         end
         local cover = library and CoverRequest(now, state.libraryRev, library, false)
@@ -337,7 +337,7 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     if rebuild then
         -- The open list is being looked for in the new index.
         if indexStatus == "failed" then return nil end
-        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = library and #library.rows or 0 }
+        return { kind = P.LIST_INDEX, rev = rev, item = P.NO_ROW_ART, offset = library and #library.rows or 0 }
     end
     local songReq -- the open list's song pictures, held back for the index in split view
     if open then
@@ -371,11 +371,11 @@ function Library.NextRequest(now, state, tabVisible, busy, preload)
     end
     if indexStatus == "failed" then return songReq end
     if not library then
-        return { kind = P.LIST_INDEX, rev = rev, item = 0, offset = 0 }
+        return { kind = P.LIST_INDEX, rev = rev, item = P.NO_ROW_ART, offset = 0 }
     end
     local page
     if IndexWanted(#library.rows, library.total) or WantsMore(#library.rows, library.total, IndexLast()) then
-        page = { kind = P.LIST_INDEX, rev = rev, item = 0, offset = #library.rows }
+        page = { kind = P.LIST_INDEX, rev = rev, item = P.NO_ROW_ART, offset = #library.rows }
     end
     local cover = CoverRequest(now, rev, library, true)
     -- Both due: they take turns, so neither starves the other.
@@ -442,10 +442,14 @@ end
 -- Folds a covers answer (status ok, revision already checked) into the index:
 -- a non-zero number is final, a 0 is final only when nothing in the asked range
 -- is still being fetched. The rows table is replaced when any row changes.
+-- A row of the answer is a file number (the old form: the cell is implied and
+-- stays nil) or, when the answer places rows (list.places), a { file, cell } pair.
+-- With a file of 0 and nothing pending the row has no picture and no cell.
 local function ApplyCovers(list, library)
     local rows, out = library.rows, nil
     for j = 1, #list.rows do
-        local art = list.rows[j]
+        local art, cell = list.rows[j], nil
+        if list.places then art, cell = art[1], art[2] end
         local i = list.offset + j
         local row = rows[i]
         if row and row.art == nil and CanHaveCover(row) and (art > 0 or list.total == 0) then
@@ -456,6 +460,7 @@ local function ApplyCovers(list, library)
             local copy = {}
             for k, v in pairs(row) do copy[k] = v end
             copy.art = art
+            copy.cell = art > 0 and cell or nil
             out[i] = copy
         end
     end
@@ -550,7 +555,9 @@ function Library.Apply(list)
     local P = Protocol()
     local a = asked
     local songKind = list.kind == P.LIST_SONG_COVERS
-    if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+    -- A covers answer is also taken in the old form, which echoes item 0.
+    local sameItem = a and (list.item == a.item or (list.kind == P.LIST_COVERS and list.item == 0))
+    if not a or list.kind ~= a.kind or not sameItem or list.offset ~= a.offset then
         -- A companion that answers is not a silent one, whatever it answers.
         if songKind and songCovers then songCovers:Answered() end
         return false, "not the list asked for"

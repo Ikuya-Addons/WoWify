@@ -304,6 +304,18 @@ function Ingest.ApplyQueue(bytes)
     return true
 end
 
+-- Whether the companion has answered a covers request with places (item ROW_PLACES)
+-- since the link was last up: only then is it asked for pictures by place.
+local rowPlacesKnown = false
+
+function Ingest.RowPlacesKnown()
+    return rowPlacesKnown
+end
+
+function Ingest.ForgetRowPlaces()
+    rowPlacesKnown = false
+end
+
 -- Applies a reassembled MSG_LIST body: decodes it, makes every string safe to
 -- display and hands it to the library, which decides whether it is the answer
 -- that was asked for. Track rows get the queue's row shape (duration in
@@ -312,6 +324,11 @@ function Ingest.ApplyList(bytes)
     local list, reason = ns.Link.Protocol.DecodeList(bytes)
     if not list then return false, reason end
     local P = ns.Link.Protocol
+    -- A covers answer that echoes ROW_PLACES says the companion places rows (any status).
+    if list.places and (list.kind == P.LIST_COVERS or list.kind == P.LIST_SEARCH_COVERS)
+        and list.item == P.ROW_PLACES then
+        rowPlacesKnown = true
+    end
     -- A covers answer is plain file numbers and a song id answer a validated id:
     -- nothing to make display-safe in either.
     local plain = list.kind == P.LIST_COVERS or list.kind == P.LIST_TRACK_ID or list.kind == P.LIST_SEARCH_TRACK_ID

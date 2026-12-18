@@ -619,7 +619,7 @@ local function CoverRequest(now, rev, s, only)
     if not missing then return nil end
     local wait = missing <= COVER_FAST_ROWS and COVER_ASK_FAST_SECONDS or COVER_ASK_SECONDS
     if coverAskedAt and now - coverAskedAt < wait then return nil end
-    return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = 0, offset = missing - 1 }
+    return { kind = Protocol().LIST_SEARCH_COVERS, rev = rev, item = Protocol().ROW_PLACES, offset = missing - 1 }
 end
 
 -- Measuring only (Link/Timing.lua): more songs of the opened list are wanted.
@@ -724,11 +724,8 @@ function Search.NextRequest(now, state, windowVisible, busy)
     if s.status == "failed" then return nil end
     if previewing and s.status ~= "loading" then return nil end -- the first page is all it is given
     if s.status == "loading" or #s.rows < s.total then
-        -- A set asked for outright wants its covers with its rows, which saves
-        -- a request; one sent while typing asks for them only once it has settled.
-        local item = coverSettle == COVER_SETTLE_FAST_SECONDS and P.SEARCH_WITH_COVERS or 0
-        if previewing then item = 0 end
-        return { kind = P.LIST_SEARCH, rev = rev, item = item, offset = #s.rows }
+        -- The rows carry no picture number: the game draws them from places.
+        return { kind = P.LIST_SEARCH, rev = rev, item = P.NO_ROW_ART, offset = #s.rows }
     end
     -- Typing never burns covers or art files, nor asks for an opened list's songs.
     if previewing then return nil end
@@ -776,10 +773,13 @@ end
 -- Folds a covers answer into the result rows: a non-zero number is final, a 0
 -- only when nothing in the asked range is still being fetched (`total` is the
 -- count still in progress).
+-- A row of the answer is a file number (the old form: the cell is implied and
+-- stays nil) or, when the answer places rows (list.places), a { file, cell } pair.
 local function ApplyCovers(list, s)
     local rows, out = s.rows, nil
     for j = 1, #list.rows do
-        local art = list.rows[j]
+        local art, cell = list.rows[j], nil
+        if list.places then art, cell = art[1], art[2] end
         local i = list.offset + j
         local row = rows[i]
         if row and row.art == nil and (art > 0 or list.total == 0) then
@@ -790,6 +790,7 @@ local function ApplyCovers(list, s)
             local copy = {}
             for k, v in pairs(row) do copy[k] = v end
             copy.art = art
+            copy.cell = art > 0 and cell or nil
             out[i] = copy
         end
     end
@@ -855,7 +856,9 @@ function Search.Apply(list)
     local P = Protocol()
     local a = asked
     local songKind = list.kind == P.LIST_SEARCH_SONG_COVERS
-    if not a or list.kind ~= a.kind or list.item ~= a.item or list.offset ~= a.offset then
+    -- A covers answer is also taken in the old form, which echoes item 0.
+    local sameItem = a and (list.item == a.item or (list.kind == P.LIST_SEARCH_COVERS and list.item == 0))
+    if not a or list.kind ~= a.kind or not sameItem or list.offset ~= a.offset then
         -- A companion that answers is not a silent one, whatever it answers.
         if songKind and songCovers then songCovers:Answered() end
         return false, "not the list asked for"
