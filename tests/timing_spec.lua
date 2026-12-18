@@ -170,7 +170,7 @@ test("a run that does not finish in 15 seconds ends as timeout the next time any
     assertEqual(runs[3].ended, nil, "the new one runs")
 end)
 
--- A whole list opened from the index: every mark of the brief, in order.
+-- A whole list opened from the index: every mark of the run is recorded, in order.
 test("a list run follows the request, the slot, the answer, the apply and the paint", function()
     local T, ns = Fresh()
     local P = ns.Link.Protocol

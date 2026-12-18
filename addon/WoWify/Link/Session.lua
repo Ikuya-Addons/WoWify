@@ -1169,8 +1169,8 @@ local function OnSession(token)
     -- What the companion says it can do, in the token it drew: the short pause
     -- needs the no-hold bit, and a companion that places row pictures says so here.
     local P = ns.Link.Protocol
-    -- Read once per start: a companion replaced while the game runs is noticed at
-    -- the next reload.
+    -- Read once per start. The session file is fixed for the whole client session, so
+    -- a companion replaced while the game runs is noticed at the next client restart.
     local caps = P.TokenCaps(token)
     tokenCaps = caps
     noHoldAllowed = P.HasCap(caps, P.CAP_NO_HOLD)

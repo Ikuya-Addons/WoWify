@@ -304,8 +304,9 @@ function Ingest.ApplyQueue(bytes)
     return true
 end
 
--- Whether the companion has answered a covers request with places (item ROW_PLACES)
--- since the link was last up: only then is it asked for pictures by place.
+-- Whether the companion has answered a covers request with places (item ROW_PLACES,
+-- status ok), or its session token said it places rows, since the link was last up:
+-- only then is it asked for pictures by place.
 local rowPlacesKnown = false
 
 function Ingest.RowPlacesKnown()
@@ -330,9 +331,11 @@ function Ingest.ApplyList(bytes)
     local list, reason = ns.Link.Protocol.DecodeList(bytes)
     if not list then return false, reason end
     local P = ns.Link.Protocol
-    -- A covers answer that echoes ROW_PLACES says the companion places rows (any status).
+    -- A covers answer that echoes ROW_PLACES with status ok says the companion places
+    -- rows. Any other status proves nothing: a companion that has no player yet echoes
+    -- the item too, and answers "none" in the old form.
     if list.places and (list.kind == P.LIST_COVERS or list.kind == P.LIST_SEARCH_COVERS)
-        and list.item == P.ROW_PLACES then
+        and list.item == P.ROW_PLACES and list.status == P.LIST_OK then
         rowPlacesKnown = true
     end
     -- A covers answer is plain file numbers and a song id answer a validated id:

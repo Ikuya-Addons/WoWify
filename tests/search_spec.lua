@@ -1319,3 +1319,22 @@ test("a result list that is complete or still loading is never poked for", funct
     S.SetLastVisible(30)
     assertEqual(pokes, 0, "complete")
 end)
+
+test("a rows answer echoing the no-picture item is shown, one echoing another item is not", function()
+    local ns, S = Fresh(0)
+    assertEqual(S.Submit("abba"), true, "submit")
+    ns.State.Set({ searchRev = 5 })
+    local req = Next(ns, S)
+    assertEqual(req.item, P.NO_ROW_ART, "the item asked with")
+    S.MarkAsked(GetTime(), req)
+    local other = ResultList(5, 0, 2, Rows(1, 2))
+    other.item = 0
+    local ok = S.Apply(other)
+    assertEqual(ok, false, "another item is not the answer asked for")
+    assertEqual(#S.Live(ns.State.Get()).rows, 0, "nothing shown")
+    local echoed = ResultList(5, 0, 2, Rows(1, 2))
+    echoed.item = P.NO_ROW_ART
+    ok = S.Apply(echoed)
+    assertEqual(ok, true, "the echo of the item asked with is accepted")
+    assertEqual(#S.Live(ns.State.Get()).rows, 2, "its rows are shown")
+end)

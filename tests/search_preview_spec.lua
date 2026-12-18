@@ -12,6 +12,7 @@ end
 local P
 local sent, pokes
 local placesKnown
+local realIngest = false
 
 local function Fresh(searchRev)
     WowStub.Reset()
@@ -40,7 +41,13 @@ local function Fresh(searchRev)
     ns.State.Set({ connected = true, canSearch = true, searchRev = searchRev or 0 })
     -- Whether the companion is known to place rows: off unless a spec turns it on.
     placesKnown = false
-    ns.Link.Ingest = { RowPlacesKnown = function() return placesKnown end }
+    if realIngest then
+        -- The real thing: what the companion answers decides what the dropdown asks for.
+        assert(loadfile(base .. "Link/Library.lua"))("WoWify", ns)
+        assert(loadfile(base .. "Link/Ingest.lua"))("WoWify", ns)
+    else
+        ns.Link.Ingest = { RowPlacesKnown = function() return placesKnown end }
+    end
     return ns, ns.Link.Search
 end
 
@@ -690,4 +697,39 @@ test("an empty typed text with no typed search live changes nothing", function()
     assertEqual(S.Submit("", nil, true), true, "ok")
     assertEqual(ns.State.Get().search, before, "the window keeps what it shows")
     assertEqual(#sent, 0, "nothing sent")
+end)
+
+-- With the real Ingest: the dropdown asks for pictures only of a companion that
+-- answered a covers request with places and status ok.
+local function DropdownAsksAfter(status, rows)
+    realIngest = true
+    local ok, result = pcall(function()
+        local ns, S = Searched(5, 3)
+        local body = { P.LIST_COVERS, status, 1, 0, P.ROW_PLACES, 0, 0, 0, #rows, #rows }
+        for _, row in ipairs(rows) do
+            body[#body + 1] = row[1]
+            body[#body + 1] = row[2]
+        end
+        ns.Link.Ingest.ApplyList(body)
+        Typed(ns, S, "beatles", 6, 3)
+        Next(ns, S) -- the clock starts
+        WowStub.SetTime(GetTime() + 0.31)
+        return Next(ns, S)
+    end)
+    realIngest = false
+    assert(ok, tostring(result))
+    return result
+end
+
+test("dropdown, with the real Ingest: pictures are asked for after an ok answer with places", function()
+    local req = DropdownAsksAfter(P.LIST_OK, { { 7, 0 }, { 7, 1 } })
+    assert(req, "a request")
+    assertEqual(req.kind, P.LIST_SEARCH_COVERS, "kind")
+    assertEqual(req.item, P.ROW_PLACES, "item")
+end)
+
+test("dropdown, with the real Ingest: nothing is asked after a none, loading or failed answer", function()
+    for _, status in ipairs({ P.LIST_NONE, P.LIST_LOADING, P.LIST_FAILED }) do
+        assertEqual(DropdownAsksAfter(status, {}), nil, "status " .. status)
+    end
 end)

@@ -700,3 +700,33 @@ test("the other search kinds still reach the search and the plain library kinds 
     assert(ns.Link.Ingest.ApplyList({ P.LIST_TRACKS, 0, 2, 0, 1, 0, 0, 0, 0, 0 }))
     assertEqual(got.library, P.LIST_TRACKS, "library tracks")
 end)
+
+-- A covers answer's body: kind, status, rev, item, offset, total, row count, rows.
+local function PlacesBody(kind, status, item, rows)
+    local b = { kind, status, 1, math.floor(item / 256), item % 256, 0, 0, 0, #rows, #rows }
+    for _, row in ipairs(rows) do
+        b[#b + 1] = row[1]
+        b[#b + 1] = row[2]
+    end
+    return b
+end
+
+test("row places are known from an OK covers answer that echoes the places item, and from no other", function()
+    local cases = {
+        { status = 0, known = true, rows = { { 7, 0 }, { 7, 1 } } },
+        { status = 0, known = true, rows = {} },
+        { status = 4, known = false, rows = {} },
+        { status = 1, known = false, rows = {} },
+        { status = 3, known = false, rows = {} },
+    }
+    for _, kind in ipairs({ 2, 6 }) do
+        for _, c in ipairs(cases) do
+            local ns = Fresh()
+            local P = ns.Link.Protocol
+            assertEqual(ns.Link.Ingest.RowPlacesKnown(), false, "unknown at first")
+            ns.Link.Ingest.ApplyList(PlacesBody(kind, c.status, P.ROW_PLACES, c.rows))
+            assertEqual(ns.Link.Ingest.RowPlacesKnown(), c.known,
+                "kind " .. kind .. " status " .. c.status .. " rows " .. #c.rows)
+        end
+    end
+end)
