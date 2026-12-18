@@ -110,8 +110,9 @@ local _, ns = ...
 -- WantsNoHold names (state requests, further pages), a request carries the flag, so
 -- the companion answers at once, and its slot is read after
 -- Reader.SHORT_READ_DELAY instead of Reader.READ_DELAY. The first short read that
--- is abandoned turns the short pause off until the next Start: Stats() shows
--- noHoldAllowed, shortRequests and shortLost. The same token tells Ingest whether
+-- is abandoned turns the short pause off until the link is next established (a
+-- link that was lost and comes back starts afresh): Stats() shows
+-- noHoldAllowed, shortRequests and shortLost (the last counts the whole UI load). The same token tells Ingest whether
 -- the companion places row pictures (CAP_ROW_PLACES).
 --
 -- HARNESS CADENCE (checkpoint only, NOT the production scheme). The linkcheck
@@ -245,8 +246,9 @@ local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hello
 local noHoldAllowed = false
 -- The capabilities of the token read at Start (0 until read), kept so that the
 -- memory of row places, forgotten when the link is lost, is noted again when the
--- link comes back. The short pause is NOT recomputed then: a lost short read
--- keeps it off until the next Start.
+-- link comes back; the short pause is allowed again then too if they have
+-- CAP_NO_HOLD (a lost short read keeps it off only until the link is next
+-- established).
 local tokenCaps = 0
 
 -- Pure. Does a request of this kind get the no-hold flag (and the short pause)?
@@ -1178,7 +1180,8 @@ local function OnSession(token)
 end
 
 -- A slot read after the short pause was not answered in time: the companion is
--- slower than it promised, so the short pause is off until the next Start.
+-- slower than it promised, so the short pause is off until the link is next
+-- established.
 local function OnLost()
     stats.shortLost = stats.shortLost + 1
     noHoldAllowed = false
@@ -1218,6 +1221,9 @@ function Session.Start(fixedNonce)
         if state.connected then
             local P = ns.Link.Protocol
             if P.HasCap(tokenCaps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
+            -- A new connection starts afresh: a short read lost on the last one
+            -- (a companion that went away) does not count against this one.
+            noHoldAllowed = P.HasCap(tokenCaps, P.CAP_NO_HOLD)
             lastPayloadAt = lastPayloadAt or Now()
             -- Next frame, not now: Strip's own connected handler idles the
             -- strip when it stops announcing, and which handler runs first is

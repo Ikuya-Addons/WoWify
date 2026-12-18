@@ -2884,24 +2884,86 @@ test("the short pause survives a link that dropped and came back with no short r
     S.Stop()
 end)
 
-test("a lost short read stays lost across a stale link and its recovery", function()
+local function LoseOneShortRead(ns)
+    local lostSlot
+    ShortCompanion(ns, 6, "0badcafe", { skip = function(slot, _, flagged)
+        if flagged and not lostSlot then lostSlot = slot return true end
+    end })
+    return lostSlot
+end
+
+local function LastStateRequest(ns, log)
+    local last
+    for _, e in ipairs(log) do
+        if e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then last = e end
+    end
+    return last
+end
+
+test("a lost short read is forgiven when the link has been lost and comes back", function()
     local ns = TokenSession(NEW_TOKEN)
     local log = Watch(ns)
     local S = ns.Link.Session
     S.Start("0badcafe")
     ShortCompanion(ns, 3, "0badcafe")
-    local lostSlot
-    ShortCompanion(ns, 6, "0badcafe", { skip = function(slot, _, flagged)
-        if flagged and not lostSlot then lostSlot = slot return true end
-    end })
+    local lostSlot = LoseOneShortRead(ns)
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
     assertEqual(S.Stats().shortLost, 1, "one short read lost")
+    Step(30)
+    assertEqual(ns.State.Get().connected, false, "the link was lost")
+    local before = #log
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot then assertEqual(e.flagged ~= true, true, "no flag while off") end
+    end
+    ShortCompanion(ns, 8, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "recovered")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed again")
+    assertEqual(S.Stats().shortLost, 1, "the count over the whole run is kept")
+    local last = LastStateRequest(ns, log)
+    assertEqual(#log > before, true, "requests went on")
+    assertEqual(last.flagged, true, "flagged again")
+    assertEqual(last.delay, 0.2, "read at 0.2 s again")
+    S.Stop()
+end)
+
+test("while the link stays up a lost short read keeps the short pause off", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 3, "0badcafe")
+    local lostSlot = LoseOneShortRead(ns)
+    assertEqual(lostSlot ~= nil, true, "a flagged request went unanswered")
+    ShortCompanion(ns, 45, "0badcafe")
+    assertEqual(ns.State.Get().connected, true, "the link never dropped")
+    local after = 0
+    for _, e in ipairs(log) do
+        if e.slot > lostSlot and e.frame and e.frame.msgType == ns.Link.Protocol.MSG_REQUEST then
+            after = after + 1
+            assertEqual(e.flagged ~= true, true, "no flag after the loss")
+            assertEqual(e.delay, nil, "read at 0.5 s")
+        end
+    end
+    assertEqual(after >= 10, true, "ten requests later, got " .. after)
+    assertEqual(S.Stats().noHoldAllowed, false, "still off")
+    S.Stop()
+end)
+
+test("an old companion's token is never flagged, before or after the link comes back", function()
+    local ns = TokenSession(OLD_TOKEN)
+    local log = Watch(ns)
+    local S = ns.Link.Session
+    S.Start("0badcafe")
+    ShortCompanion(ns, 4, "0badcafe")
     Step(30)
     assertEqual(ns.State.Get().connected, false, "the link was lost")
     ShortCompanion(ns, 8, "0badcafe")
     assertEqual(ns.State.Get().connected, true, "recovered")
-    assertEqual(S.Stats().noHoldAllowed, false, "still off")
+    assertEqual(#log >= 4, true, "requests went out")
     for _, e in ipairs(log) do
-        if e.slot > lostSlot then assertEqual(e.flagged ~= true, true, "no flag after the loss") end
+        assertEqual(e.flagged ~= true, true, "no flag")
+        assertEqual(e.delay, nil, "read at 0.5 s")
     end
+    assertEqual(S.Stats().noHoldAllowed, false, "not allowed")
     S.Stop()
 end)
