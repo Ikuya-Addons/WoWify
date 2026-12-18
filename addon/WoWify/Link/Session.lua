@@ -399,7 +399,9 @@ Pump = function()
     if showing then
         local hurry = showing.command or showing.list or HurryQueued()
         local dwell = hurry and COMMAND_DWELL_SECONDS or DWELL_SECONDS
-        local left = dwell - (now - showing.shownAt)
+        -- A request whose answer is in has done its work: holding it longer
+        -- only delays the next frame.
+        local left = showing.answered and 0 or dwell - (now - showing.shownAt)
         -- A sliver left over from rounding counts as done: waiting for it
         -- would arm a timer that is already due, again and again.
         if left > 0.001 then
@@ -737,6 +739,28 @@ end
 
 local AskNext -- the chain of asks, defined with Tick
 
+-- A state answer was just applied: every command it confirmed has had its
+-- effect, so its repeats and follow-up requests are dropped instead of being
+-- shown (and read) for nothing. Commands not yet confirmed, or of other
+-- kinds, stay as they are.
+local function PruneConfirmed()
+    local kept, i = {}, 1
+    while i <= #queue do
+        local item = queue[i]
+        if item.command and item.command.done() then
+            if queue[i + 1] and queue[i + 1].ask then i = i + 1 end
+        else
+            kept[#kept + 1] = item
+        end
+        i = i + 1
+    end
+    queue = kept
+    if showing and showing.command and showing.command.done() then
+        showing.command.left = 0
+        if queue[1] and queue[1].ask then table.remove(queue, 1) end
+    end
+end
+
 -- THE ANSWER HANDLER. Session owns Reader's single answer slot and fans out
 -- to Ingest, because this is the only place that can see both the
 -- generation an answer came from and how many generations it spans.
@@ -761,6 +785,7 @@ local function OnAnswer(gen, frame, askedAt)
     -- in, not the message's first.
     if frame then Spend(gen + (frame.count - 1 - frame.index)) end
     lastPayloadAt = Now()
+    if showing and showing.gen == gen then showing.answered = true end
     if not ns.State.Get().connected then ns.State.Set({ connected = true }) end
     EndSync()
     if frame then
@@ -773,6 +798,13 @@ local function OnAnswer(gen, frame, askedAt)
         if applied == true and frame.msgType == ns.Link.Protocol.MSG_STATE then
             appliedCount = appliedCount + 1
             lastAppliedAskedAt = messageAskedAt or askedAt or Now()
+            PruneConfirmed()
+            if not cadence then
+                -- Chain: what the state announced (a new search set) is asked
+                -- for now, not on the next Tick.
+                AskNext(Now(), ns.State.Get())
+                Pump()
+            end
         elseif applied == true and frame.msgType == ns.Link.Protocol.MSG_LIST and not cadence then
             -- Chain: the next ask goes out now, not on the next Tick. After a
             -- "loading" answer the library waits a moment before it asks

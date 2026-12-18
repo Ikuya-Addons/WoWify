@@ -715,7 +715,7 @@ test("production generations are a plain counter 1, 2, 3 per nonce", function()
     local seen, base = {}, ns.Link.Session.Stats().gen
     local orig = ns.Link.Reader.Expect
     ns.Link.Reader.Expect = function(g) seen[#seen + 1] = g orig(g) end
-    Step(16)
+    Step(13) -- short of the staleness limit, after which the announce loop names slots
     assert(#seen >= 3, "a few heartbeats")
     for i, g in ipairs(seen) do assertEqual(g, base + i, "next counter value") end
     ns.Link.Session.Stop()
@@ -1308,6 +1308,110 @@ test("an answer to a request shown AFTER the command confirms it", function()
     assertEqual(ns.State.Get().position, 31, "the companion's answer landed")
     local repeats = ns.Link.Session.Stats().commandRepeats
     assert(repeats < 5, "the command was confirmed and not repeated to exhaustion, repeats = " .. repeats)
+    ns.Link.Session.Stop()
+end)
+
+-- ---------------------------------------------------------------------------
+-- A command that took effect stops costing time
+-- ---------------------------------------------------------------------------
+
+-- Runs the companion for `seconds`: states carry `title`, a command frame on the
+-- strip is noted by `onCommand`.
+local function ConfirmingCompanion(ns, disk, seconds, titleOf, onCommand)
+    local P = ns.Link.Protocol
+    local seen = {}
+    for _ = 1, seconds * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_COMMAND and onCommand then onCommand(f) end
+        if f and f.msgType == P.MSG_REQUEST and not seen[GenOf(f)] then
+            seen[GenOf(f)] = true
+            Answer(ns, disk, "0badcafe", GenOf(f), Body(titleOf(), true, 0, 100))
+        end
+    end
+end
+
+test("a confirmed command's queued repeat and follow-up are dropped when its state answer is applied", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "accepted")
+    ConfirmingCompanion(ns, disk, 2.5, function() return "B" end)
+    assert(appliedAt, "the effect was seen")
+    local after = 0
+    for _, e in ipairs(log) do
+        if e.at > appliedAt + 0.001 and e.at <= appliedAt + 1.5
+            and (e.type == P.MSG_REQUEST or e.type == P.MSG_COMMAND) then
+            after = after + 1
+        end
+    end
+    assertEqual(after, 0, "nothing of the confirmed command is shown after its effect was applied")
+    ns.Link.Session.Stop()
+end)
+
+test("a state answer whose request is answered releases the strip at once", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    local appliedAt, shownBefore
+    ns.State.Subscribe("title", function(_, s)
+        if s.title == "B" and not appliedAt then appliedAt, shownBefore = GetTime(), #log end
+    end)
+    assertEqual(ns.Link.Session.Request(), true, "a request goes out")
+    local answered
+    for _ = 1, 100 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and f.msgType == P.MSG_REQUEST and not answered then
+            answered = true
+            Answer(ns, disk, "0badcafe", GenOf(f), Body("B", true, 0, 100))
+        end
+        if appliedAt then break end
+    end
+    assert(appliedAt, "the answer was applied")
+    -- What is asked next (the chain of asks runs when the state is applied) is
+    -- not held back for the rest of the dwell of the request just answered.
+    local nextAt = log[shownBefore + 1] and log[shownBefore + 1].at
+    assert(nextAt, "a frame followed the answer")
+    assert(nextAt - appliedAt <= 0.15, "the next frame waited " .. (nextAt - appliedAt) .. " s")
+    ns.Link.Session.Stop()
+end)
+
+test("confirming one command keeps the others waiting", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    assertEqual(ns.Link.Session.Command({ 0x02 }, { "title" }), true, "first accepted")
+    assertEqual(ns.Link.Session.Command({ 0x03 }, { "volume" }), true, "second accepted")
+    ConfirmingCompanion(ns, disk, 4, function() return "B" end)
+    local second = 0
+    for _, e in ipairs(OfType(log, P.MSG_COMMAND)) do
+        if e.payload[1] == 0x03 then second = second + 1 end
+    end
+    assert(second >= 2, "the unconfirmed command was shown and repeated, saw " .. second)
+    ns.Link.Session.Stop()
+end)
+
+test("an unconfirmed command is still repeated", function()
+    local ns, disk = Fresh()
+    Connected(ns, disk)
+    Step(2)
+    local P = ns.Link.Protocol
+    local log = RecordFrames(ns)
+    ns.Link.Session.Command({ 0x02 }, { "title" })
+    ConfirmingCompanion(ns, disk, 4, function() return "A" end)
+    assert(#OfType(log, P.MSG_COMMAND) >= 3, "repeated while nothing changed")
+    assert(ns.Link.Session.Stats().commandRepeats >= 2, "repeats counted")
     ns.Link.Session.Stop()
 end)
 
@@ -2066,6 +2170,53 @@ test("nothing is asked for a search while its window is hidden", function()
         assertEqual(r.kind, 0, "only the library's preload goes out")
     end
     assertEqual(#ns.State.Get().search.rows, 0)
+    ns.Link.Session.Stop()
+end)
+
+test("rows are asked for in the frame the state answer with the new search revision is applied", function()
+    local ns, tab = LibrarySession(2)
+    local P = ns.Link.Protocol
+    tab.search = true
+    ns.Player.IsSearchVisible = function() return tab.search end
+    assert(loadfile(WOWIFY_REPO_ROOT .. "/addon/WoWify/Link/Controls.lua"))("WoWify", ns)
+    ns.State.Set({ canSearch = true, searchRev = 3 })
+    local log = RecordFrames(ns)
+    local appliedAt, commandSeen
+    ns.State.Subscribe("searchRev", function(_, s)
+        if s.searchRev == 4 and not appliedAt then appliedAt = GetTime() end
+    end)
+    assertEqual(ns.Link.Search.Submit("abba"), true, "submitted")
+    local seen = {}
+    for _ = 1, 12 * 20 do
+        WowStub.AdvanceTime(0.05)
+        local f = OnStrip(ns)
+        if f and not seen[f.msgType .. ":" .. (f.seq or 0) .. ":" .. (f.payload and f.payload[4] or 0)] then
+            if f.msgType == P.MSG_COMMAND then
+                commandSeen = true
+            elseif f.msgType == P.MSG_REQUEST and not seen[GenOf(f)] then
+                seen[GenOf(f)] = true
+                local b = Body("A", true, 0, 1000)
+                for _, v in ipairs({ 0x14, 2, 0x19, 1, 0x1A, commandSeen and 4 or 3 }) do b[#b + 1] = v end
+                Answer(ns, nil, "0badcafe", GenOf(f), b)
+            elseif f.msgType == P.MSG_LIST_REQUEST and not seen[GenOf(f)] then
+                seen[GenOf(f)] = true
+                if f.payload[5] == P.LIST_SEARCH then
+                    AnswerList(ns, "0badcafe", GenOf(f), ListBody(4, 0, 4, f.payload[7] * 256 + f.payload[8],
+                        0, 3, { "R1", "R2", "R3" }, { 5, 5, 5 }))
+                end
+            end
+        end
+        if #ns.State.Get().search.rows > 0 then break end
+    end
+    assert(appliedAt, "the new search revision was applied")
+    local listAt
+    for _, e in ipairs(OfType(log, P.MSG_LIST_REQUEST)) do
+        if e.payload[5] == P.LIST_SEARCH then listAt = e.at break end
+    end
+    assert(listAt, "the rows were asked for")
+    -- The frame on the strip keeps its short dwell (the companion must get to
+    -- see it), so at most that dwell's remainder is waited.
+    assert(listAt - appliedAt <= 0.15, "rows asked " .. (listAt - appliedAt) .. " s after the revision was applied")
     ns.Link.Session.Stop()
 end)
 
