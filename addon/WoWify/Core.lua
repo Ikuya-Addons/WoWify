@@ -208,7 +208,8 @@ local function HandleSlashCommand(msg)
                 link.lastPayloadAge and ("%.1fs"):format(link.lastPayloadAge) or "never",
                 link.requests, link.commands, link.commandRepeats, link.stale,
                 link.probes, link.generations,
-                link.decoded, link.noChange, link.abandoned, link.discarded, link.refused))
+                link.decoded, link.noChange, link.abandoned, link.discarded, link.refused,
+                tostring(link.noHoldAllowed), link.shortRequests or 0, link.shortLost or 0))
         end
         if ns.Link and ns.Link.TogetherWire and ns.Link.TogetherWire.DebugLine then
             print(ns.Link.TogetherWire.DebugLine())

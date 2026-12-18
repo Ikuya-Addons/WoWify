@@ -531,6 +531,7 @@ local function BindRow(row, line, theme, lit)
             cover:SetPoint("CENTER", row, "LEFT", COVER_INSET + side / 2, 0)
         end
         cover:SetTexture(path)
+        if kind == "cover" and line.type == "spotify" and ns.TimingOn then ns.Timing.Tex("covers", line.item) end
         cover:SetTexCoord(left, right, top, bottom)
         cover:Show()
     else
