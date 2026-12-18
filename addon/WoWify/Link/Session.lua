@@ -511,7 +511,10 @@ Pump = function()
         showing = item
         ns.Link.Strip.SendBytes(item.bytes)
         if item.timing and ns.TimingOn then ns.Timing.Shown(item.timing, item.gen) end
-        if item.gen then ns.Link.Reader.Expect(item.gen, item.delay) end
+        -- A request built flagged is read early only if the short pause is allowed
+        -- now: after a loss began the cool-off it is read after the long pause (the
+        -- companion answered at once and the file waits), so one stall loses one answer.
+        if item.gen then ns.Link.Reader.Expect(item.gen, NoHoldNow() and item.delay or nil) end
     else
         ns.Link.Strip.Idle()
     end

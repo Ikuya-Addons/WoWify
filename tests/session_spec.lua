@@ -3010,6 +3010,53 @@ test("a link that is established again starts the cool-off afresh", function()
     S.Stop()
 end)
 
+test("a flagged request shown after a loss began the cool-off is read at 0.5 s and does not double it", function()
+    local ns = TokenSession(NEW_TOKEN)
+    local P = ns.Link.Protocol
+    local S = ns.Link.Session
+    local lost
+    local setOnLost = ns.Link.Reader.SetOnLost
+    ns.Link.Reader.SetOnLost = function(fn)
+        lost = fn
+        return setOnLost(fn)
+    end
+    local answered = {}
+    local setOnAnswer = ns.Link.Reader.SetOnAnswer
+    ns.Link.Reader.SetOnAnswer = function(fn)
+        return setOnAnswer(function(slot, ...)
+            answered[slot] = true
+            return fn(slot, ...)
+        end)
+    end
+    local log = Watch(ns)
+    S.Start("0badcafe")
+    ShortCompanion(ns, 4, "0badcafe")
+    assertEqual(S.Stats().noHoldAllowed, true, "allowed before")
+    -- The loss of an earlier short read is reported just before the next flagged
+    -- request is shown (it was built while the short pause was still allowed).
+    local reported
+    local sendBytes = ns.Link.Strip.SendBytes
+    ns.Link.Strip.SendBytes = function(bytes)
+        local f = P.DecodeFrame(bytes)
+        if f and f.msgType == P.MSG_REQUEST and IsFlagged(P, f) and not reported then
+            reported = GenOf(f)
+            lost(reported - 1)
+        end
+        return sendBytes(bytes)
+    end
+    ShortCompanion(ns, 10, "0badcafe")
+    assertEqual(reported ~= nil, true, "a flagged request was shown")
+    local entry
+    for _, e in ipairs(log) do if e.slot == reported then entry = e end end
+    assertEqual(IsFlagged(P, entry.frame), true, "the frame still carries the flag")
+    assertEqual(entry.delay, nil, "but its slot is read at 0.5 s")
+    assertEqual(S.Stats().shortLost, 1, "one loss")
+    local left = S.Stats().shortOffFor
+    assertEqual(left > 0 and left <= 30, true, "the cool-off is 30 s, not doubled, got " .. left)
+    assertEqual(answered[reported], true, "its answer was taken")
+    S.Stop()
+end)
+
 test("an old companion's token is never flagged, however long the run", function()
     local ns = TokenSession(OLD_TOKEN)
     local log = Watch(ns)
