@@ -312,6 +312,12 @@ function Ingest.RowPlacesKnown()
     return rowPlacesKnown
 end
 
+-- The session token says the companion places rows: the same memory an echoed
+-- ROW_PLACES sets, known before any pictures were asked for.
+function Ingest.NoteRowPlaces()
+    rowPlacesKnown = true
+end
+
 function Ingest.ForgetRowPlaces()
     rowPlacesKnown = false
 end

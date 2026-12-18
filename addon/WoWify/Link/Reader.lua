@@ -42,6 +42,10 @@ local SESSION_PATH = LINK_DIR .. "session.ttf"
 -- How long after a request is shown before its slot is opened. The companion
 -- has to capture the strip and replace the file inside this; there is one look.
 local READ_DELAY = 0.5
+-- The shorter pause for a request the companion has been asked to answer at once
+-- (Session decides which, and only when the session token says the companion obeys).
+-- A short read that fails is reported through SetOnLost.
+local SHORT_READ_DELAY = 0.2
 -- Follow-on chunks were written with the first one, long before it was read,
 -- so the next is opened on the following frame or so. A page of songs is
 -- several chunks, and a tenth of a second each was most of its loading time.
@@ -63,6 +67,7 @@ local CLOCK_STRIDE = 8
 local MAX_BYTES_HARD = 320
 
 Reader.READ_DELAY, Reader.LOAD_TIMEOUT = READ_DELAY, LOAD_TIMEOUT
+Reader.SHORT_READ_DELAY = SHORT_READ_DELAY
 Reader.MAX_BYTES_PER_POLL, Reader.READ_BUDGET_MS = MAX_BYTES_PER_POLL, READ_BUDGET_MS
 Reader.CLOCK_STRIDE, Reader.MAX_BYTES_HARD = CLOCK_STRIDE, MAX_BYTES_HARD
 
@@ -71,7 +76,7 @@ local nonce          -- 8 hex digits
 local nonceValue     -- the same, as a number
 local queue = {}     -- items waiting: { slot, readAt, session? }
 local current        -- item in progress, plus { stage, deadline, bytes, total }
-local onAnswer, onMissing
+local onAnswer, onMissing, onLost
 local stats = { probes = 0, generations = 0, decoded = 0, noChange = 0, abandoned = 0, discarded = 0,
                 refused = 0, missing = 0, maxPollMs = 0 }
 
@@ -149,7 +154,14 @@ function Reader.SetOnMissing(fn)
     onMissing = fn
 end
 
-local function Claim(slot, delay, front)
+-- Called as fn(slot) when a slot asked for with the short delay ends as
+-- abandoned: nobody answered inside the short pause plus LOAD_TIMEOUT. Never for
+-- a slot read after READ_DELAY, for a follow-on chunk or for the sentinel.
+function Reader.SetOnLost(fn)
+    onLost = fn
+end
+
+local function Claim(slot, delay, front, short)
     if usedSlots[slot] then
         -- Callers discard this return, so a refusal is otherwise silent: the
         -- request goes out and nothing watches for the answer. Count it.
@@ -161,7 +173,7 @@ local function Claim(slot, delay, front)
     -- moment the companion could first have seen it. (For a follow-on chunk it
     -- is only the claim time; Ingest uses the first chunk's.)
     local now = Now()
-    local item = { slot = slot, readAt = now + delay, askedAt = now }
+    local item = { slot = slot, readAt = now + delay, askedAt = now, short = short or nil }
     if front then
         table.insert(queue, 1, item)
     else
@@ -173,8 +185,10 @@ end
 -- Begins watching a slot the addon asked the companion to answer in. Call it
 -- when the request is SHOWN on the strip: READ_DELAY counts from here.
 -- Returns true, or false and a reason when that slot is already spent.
-function Reader.Expect(slot)
-    return Claim(slot, READ_DELAY)
+-- `delay` (optional) is the pause for this slot; nil means READ_DELAY.
+function Reader.Expect(slot, delay)
+    if type(delay) ~= "number" then delay = nil end
+    return Claim(slot, delay or READ_DELAY, false, delay ~= nil and delay < READ_DELAY)
 end
 
 -- Reads the session sentinel and calls fn(token) with the companion's uint32
@@ -231,6 +245,7 @@ local function Finish(outcome)
     if outcome ~= "decoded" and outcome ~= "noChange" and ns.TimingOn then ns.Timing.SlotLost(item.slot) end
     stats.generations = stats.generations + 1
     stats[outcome] = stats[outcome] + 1
+    if outcome == "abandoned" and item.short and onLost then onLost(item.slot) end
 end
 
 -- Tries to read and verify the prefix of the open slot. Returns its kind, or

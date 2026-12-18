@@ -105,6 +105,15 @@ local _, ns = ...
 -- not when it is queued: the reader opens the slot Reader.READ_DELAY after
 -- Expect, and the companion cannot answer a request it has not seen.
 --
+-- THE SHORT PAUSE. A companion that knows the no-hold flag says so in the session
+-- token it drew (Protocol.TokenCaps). Only then, and only for the kinds
+-- WantsNoHold names (state requests, further pages), a request carries the flag, so
+-- the companion answers at once, and its slot is read after
+-- Reader.SHORT_READ_DELAY instead of Reader.READ_DELAY. The first short read that
+-- is abandoned turns the short pause off until the next Start: Stats() shows
+-- noHoldAllowed, shortRequests and shortLost. The same token tells Ingest whether
+-- the companion places row pictures (CAP_ROW_PLACES).
+--
 -- HARNESS CADENCE (checkpoint only, NOT the production scheme). The linkcheck
 -- harness has no screen capture, so it cannot read a request and cannot learn
 -- a slot number. For the in-game checkpoint the user runs /wowify linkcheck
@@ -228,7 +237,23 @@ local function EndSync()
     ns.State.Set({ syncing = false })
 end
 local cadence             -- nil, or { base, startedAt?, index, queuedIndex, expectedGen }
-local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0 }
+local stats = { requests = 0, commands = 0, commandRepeats = 0, stale = 0, hellos = 0,
+                shortRequests = 0, shortLost = 0 }
+-- May requests carry the no-hold flag and be read after the short pause? True only
+-- while the session token read at Start proves the companion knows the flag and no
+-- short read has been lost since.
+local noHoldAllowed = false
+
+-- Pure. Does a request of this kind get the no-hold flag (and the short pause)?
+-- A state request always; a further page (offset above 0) of a track list, of a
+-- search's tracks or of a search's rows. Everything else keeps the long pause.
+function Session.WantsNoHold(msgType, kind, offset)
+    local P = ns.Link.Protocol
+    if msgType == P.MSG_REQUEST then return true end
+    if msgType ~= P.MSG_LIST_REQUEST then return false end
+    if kind ~= P.LIST_TRACKS and kind ~= P.LIST_SEARCH_TRACKS and kind ~= P.LIST_SEARCH then return false end
+    return type(offset) == "number" and offset > 0
+end
 local fallbackStore = {}  -- used when there are no SavedVariables (headless tests)
 
 -- What Session.Command needs to know about the full states applied so far.
@@ -431,9 +456,14 @@ Pump = function()
     while item and item.ask do
         if ns.Link.Reader.HasPending() then return end -- try again next tick
         table.remove(queue, 1)
-        local request, gen = NewRequest()
+        local noHold = noHoldAllowed
+        local request, gen = NewRequest(nil, noHold and { ns.Link.Protocol.REQUEST_NO_HOLD } or nil)
         if request then
             item = { bytes = request, gen = gen }
+            if noHold then
+                item.delay = ns.Link.Reader.SHORT_READ_DELAY
+                stats.shortRequests = stats.shortRequests + 1
+            end
             table.insert(queue, 1, item)
         else
             item = queue[1]
@@ -449,7 +479,7 @@ Pump = function()
         showing = item
         ns.Link.Strip.SendBytes(item.bytes)
         if item.timing and ns.TimingOn then ns.Timing.Shown(item.timing, item.gen) end
-        if item.gen then ns.Link.Reader.Expect(item.gen) end
+        if item.gen then ns.Link.Reader.Expect(item.gen, item.delay) end
     else
         ns.Link.Strip.Idle()
     end
@@ -468,13 +498,30 @@ end
 -- flight), and in cadence mode. Deliberately does NOT touch nextHeartbeatAt
 -- on a refusal -- Tick retries every TICK_SECONDS, so a suppressed heartbeat
 -- goes out as soon as the reader is free instead of a whole heartbeat later.
-local function RequestOfKind(msgType, tail, isList)
+--
+-- `want` (a list request's kind, rev, item and offset) builds the tail here, so the
+-- no-hold flag is decided in one place.
+local function RequestOfKind(msgType, tail, isList, want)
     if not running or not ns.State.Get().connected or HasQueuedRequest() then return false end
     if Silenced() then return false end -- naming a slot nobody will be shown for wastes it
     if ns.Link.Reader.HasPending() then return false end
+    local P = ns.Link.Protocol
+    local noHold = false
+    if want then
+        noHold = noHoldAllowed and Session.WantsNoHold(msgType, want.kind, want.offset)
+        tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset, noHold)
+    elseif msgType == nil or msgType == P.MSG_REQUEST then
+        noHold = noHoldAllowed
+        if noHold then tail = { P.REQUEST_NO_HOLD } end
+    end
     local frame, gen = NewRequest(msgType, tail)
     if not frame then return false end
-    queue[#queue + 1] = { bytes = frame, gen = gen, list = isList }
+    local item = { bytes = frame, gen = gen, list = isList }
+    if noHold then
+        item.delay = ns.Link.Reader.SHORT_READ_DELAY
+        stats.shortRequests = stats.shortRequests + 1
+    end
+    queue[#queue + 1] = item
     return true
 end
 
@@ -576,8 +623,7 @@ local function RequestList(now, state, preload)
     local want = Library.NextRequest(now, state, ListTabVisible(), busy, preload and PreloadEnabled())
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Library.MarkAsked(now, want)
     if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
@@ -600,8 +646,7 @@ local function RequestSearch(now, state)
     local want = Search.NextRequest(now, state, SearchVisible(), busy)
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Search.MarkAsked(now, want)
     if ns.TimingOn then queue[#queue].timing = ns.Timing.Asked(want) end
     Pump()
@@ -624,8 +669,7 @@ local function RequestLyrics(now, state)
     local want = Lyrics.NextRequest(now, state, LyricsTabVisible(), busy)
     if not want then return false end
     local P = ns.Link.Protocol
-    local tail = P.ListRequestTail(want.kind, want.rev, want.item, want.offset)
-    if not RequestOfKind(P.MSG_LIST_REQUEST, tail, true) then return false end
+    if not RequestOfKind(P.MSG_LIST_REQUEST, nil, true, want) then return false end
     Lyrics.MarkAsked(now, want)
     Pump()
     return true
@@ -1009,6 +1053,11 @@ function Session.Stats()
         commandRepeats = stats.commandRepeats,
         stale = stats.stale,
         hellos = stats.hellos,
+        -- The short pause: whether it may be used now, how many requests asked for it,
+        -- and how many short reads were lost (the first one turns it off).
+        noHoldAllowed = noHoldAllowed,
+        shortRequests = stats.shortRequests,
+        shortLost = stats.shortLost,
         lastPayloadAge = lastPayloadAt and (Now() - lastPayloadAt) or nil,
         probes = reader.probes,
         -- Every generation consumed, then what became of them. A climbing
@@ -1110,8 +1159,21 @@ local function OnSession(token)
     -- token. A companion that answers the first request stops the announce
     -- for good, and it rotates the sentinel only when a hello reports the
     -- token: one hello without it and a client restart would never be seen.
+    -- What the companion says it can do, in the token it drew: the short pause
+    -- needs the no-hold bit, and a companion that places row pictures says so here.
+    local P = ns.Link.Protocol
+    local caps = P.TokenCaps(token)
+    noHoldAllowed = P.HasCap(caps, P.CAP_NO_HOLD)
+    if P.HasCap(caps, P.CAP_ROW_PLACES) then ns.Link.Ingest.NoteRowPlaces() end
     ns.Link.Strip.SetSessionToken(token or 0)
     ns.Link.Strip.Start(nonce, DisconnectedFrame)
+end
+
+-- A slot read after the short pause was not answered in time: the companion is
+-- slower than it promised, so the short pause is off until the next Start.
+local function OnLost()
+    stats.shortLost = stats.shortLost + 1
+    noHoldAllowed = false
 end
 
 local function OnMissing()
@@ -1128,6 +1190,8 @@ function Session.Start(fixedNonce)
     ns.Link.Ingest.Reset()
     ns.Link.Reader.SetOnAnswer(OnAnswer)
     ns.Link.Reader.SetOnMissing(OnMissing)
+    ns.Link.Reader.SetOnLost(OnLost)
+    noHoldAllowed = false
     running = true
     wasVisible = Visible()
     lastPayloadAt, nextHeartbeatAt, lastEndRequestAt = nil, 0, -math.huge
