@@ -752,12 +752,12 @@ function Search.NextRequest(now, state, windowVisible, busy)
         if open.status == "failed" then return nil end
         local loaded = #open.rows
         -- An answered empty list (status "ok", no rows) is not asked again.
-        local wantsMore = loaded > 0 and WantsMore(loaded, open.total)
+        local wantsMore = WantsMore(loaded, open.total)
         if (loaded == 0 and open.status ~= "ok") or wantsMore then
             -- A page more of songs is not urgent while a screen of rows is loaded below
             -- the view: the pictures of rows in view go first, once (see
             -- SongCovers.BeforePage), and the page after them.
-            local tracker = wantsMore and Tracker()
+            local tracker = wantsMore and loaded > 0 and Tracker()
             if tracker then
                 local offset = ns.Link.SongCovers.Want(tracker, "search", open, rev, now, P)
                 if offset and ns.Link.SongCovers.BeforePage(offset, lastVisible, loaded, viewRows, lastWasSong) then

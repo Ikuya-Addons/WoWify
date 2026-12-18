@@ -169,7 +169,9 @@ function Tracker:Wanted(open, identity, total, _, now, P)
     local memo = Memo(self, identity, total)
     local cells = memo and memo.cells
     local first = math.max(1, self.last - self.viewRows + 1)
-    local lastRow = math.min(#rows, self.last + math.max(self.viewRows, SongCovers.AHEAD_ROWS))
+    -- A view that shows no rows wants nothing, ahead of it either.
+    local ahead = self.viewRows > 0 and math.max(self.viewRows, SongCovers.AHEAD_ROWS) or 0
+    local lastRow = math.min(#rows, self.last + ahead)
     for i = first, lastRow do
         if rows[i].art == nil and not (cells and cells[i]) then
             return i - 1, math.min(P.MAX_SONG_COVER_ROWS, lastRow - i + 1)
