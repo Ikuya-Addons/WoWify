@@ -790,12 +790,12 @@ end
 -- only when nothing in the asked range is still being fetched (`total` is the
 -- count still in progress).
 -- A row of the answer is a file number (the old form: the cell is implied and
--- stays nil) or, when the answer places rows (list.places), a { file, cell } pair.
+-- stays nil) or, when the answer places rows (list.places), a { file = , cell = } row.
 local function ApplyCovers(list, s)
     local rows, out = s.rows, nil
     for j = 1, #list.rows do
         local art, cell = list.rows[j], nil
-        if list.places then art, cell = art[1], art[2] end
+        if list.places then art, cell = art.file, art.cell end
         local i = list.offset + j
         local row = rows[i]
         if row and row.art == nil and (art > 0 or list.total == 0) then

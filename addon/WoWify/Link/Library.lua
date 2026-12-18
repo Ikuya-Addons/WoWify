@@ -443,13 +443,13 @@ end
 -- a non-zero number is final, a 0 is final only when nothing in the asked range
 -- is still being fetched. The rows table is replaced when any row changes.
 -- A row of the answer is a file number (the old form: the cell is implied and
--- stays nil) or, when the answer places rows (list.places), a { file, cell } pair.
+-- stays nil) or, when the answer places rows (list.places), a { file = , cell = } row.
 -- With a file of 0 and nothing pending the row has no picture and no cell.
 local function ApplyCovers(list, library)
     local rows, out = library.rows, nil
     for j = 1, #list.rows do
         local art, cell = list.rows[j], nil
-        if list.places then art, cell = art[1], art[2] end
+        if list.places then art, cell = art.file, art.cell end
         local i = list.offset + j
         local row = rows[i]
         if row and row.art == nil and CanHaveCover(row) and (art > 0 or list.total == 0) then

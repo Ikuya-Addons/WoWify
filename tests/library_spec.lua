@@ -716,9 +716,27 @@ test("an answer that changes nothing leaves the library table alone", function()
 end)
 
 -- A covers answer in the form that places rows: item echoed, rows { file, cell }.
+-- Rows in the shape the decoder gives them: { file = , cell = }, from { file, cell } pairs.
+local function Decoded(places)
+    local rows = {}
+    for i, p in ipairs(places) do rows[i] = { file = p[1], cell = p[2] } end
+    return rows
+end
+
+test("library: the spec's places rows have the shape the decoder gives", function()
+    local list = P.DecodeList({ P.LIST_COVERS, P.LIST_OK, 3, 0, P.ROW_PLACES, 0, 0, 0, 0, 2, 7, 4, 0, 0 })
+    local same = Decoded({ { 7, 4 }, { 0, 0 } })
+    assertEqual(list.places, true)
+    for i = 1, 2 do
+        assertEqual(list.rows[i].file, same[i].file, "file of row " .. i)
+        assertEqual(list.rows[i].cell, same[i].cell, "cell of row " .. i)
+        assertEqual(list.rows[i][1], nil, "no positional fields")
+    end
+end)
+
 local function PlacesList(rev, offset, total, places, status)
     return { kind = P.LIST_COVERS, status = status or P.LIST_OK, rev = rev, item = P.ROW_PLACES,
-        offset = offset, total = total, rows = places, places = true }
+        offset = offset, total = total, rows = Decoded(places), places = true }
 end
 
 test("library: covers request asks by place (item ROW_PLACES)", function()

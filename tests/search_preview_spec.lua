@@ -376,9 +376,16 @@ end)
 
 -- The dropdown's pictures: a typed set whose first page is in, the companion known
 -- to place rows.
+-- Rows in the shape the decoder gives them: { file = , cell = }, from { file, cell } pairs.
+local function Decoded(places)
+    local rows = {}
+    for i, p in ipairs(places) do rows[i] = { file = p[1], cell = p[2] } end
+    return rows
+end
+
 local function PlacesAnswer(rev, offset, total, places)
     return { kind = P.LIST_SEARCH_COVERS, status = P.LIST_OK, rev = rev, item = P.ROW_PLACES,
-        offset = offset, total = total, rows = places, places = true }
+        offset = offset, total = total, rows = Decoded(places), places = true }
 end
 
 local function TypedKnown(n)

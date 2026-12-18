@@ -439,9 +439,16 @@ test("covers of a typed search are not asked, and are asked from the first row o
     assertEqual(Next(ns, S), nil, "everything answered")
 end)
 
+-- Rows in the shape the decoder gives them: { file = , cell = }, from { file, cell } pairs.
+local function Decoded(places)
+    local rows = {}
+    for i, p in ipairs(places) do rows[i] = { file = p[1], cell = p[2] } end
+    return rows
+end
+
 local function PlacesAnswer(rev, offset, total, places, status)
     return { kind = P.LIST_SEARCH_COVERS, status = status or P.LIST_OK, rev = rev, item = P.ROW_PLACES,
-        offset = offset, total = total, rows = places, places = true }
+        offset = offset, total = total, rows = Decoded(places), places = true }
 end
 
 test("search: the rows request is sent with NO_ROW_ART and never with SEARCH_WITH_COVERS", function()
