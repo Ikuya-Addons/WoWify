@@ -146,6 +146,11 @@ git push origin v0.1.1  # this one tag only: never --tags, --mirror or other ref
   (`git push origin :refs/tags/vA.B.C`, tag again, push it). Never move the tag of a release
   that was published: release the next number instead.
 - If the addon needs a newer companion, release the companion first and say so in the notes.
+- After the GitHub release is public, the same archive goes to CurseForge (the "Addon sites"
+  workflow and `tools/curseforge-upload.sh`). A version is sent once and never retried: every
+  upload is recorded on the tag's commit as the status `curseforge`. Started by hand, the
+  workflow is a dry run unless that box is cleared. If an upload's outcome is unknown, look at
+  the CurseForge page before sending anything again.
 
 ## Account safety (non-negotiable)
 

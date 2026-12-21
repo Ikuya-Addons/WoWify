@@ -8,9 +8,10 @@ name: Addon sites
 #
 # A version is uploaded once. Every upload that was sent is recorded on the
 # tag's commit as the status "curseforge", and a version with that record is
-# never sent again, so a second run cannot put a second copy on the page. When
-# an upload's outcome is unknown the record says so: look at the project's page
-# first, and only then start this by hand with "force".
+# never sent again, so a second run cannot put a second copy on the page. Only
+# a record that says CurseForge refused the file lets the version be sent again.
+# When an upload's outcome is unknown the record says so: look at the project's
+# page first, and only then start this by hand with "force".
 #
 # Needs the secret CF_API_TOKEN (a CurseForge API token) and the repository
 # variable CF_PROJECT_ID (the number on the project's CurseForge page). Without
@@ -104,8 +105,10 @@ jobs:
           fi
           # A failure to read the record stops the run: no record is not the
           # same as not knowing.
-          sent="$(gh api --paginate "repos/$GH_REPO/commits/$sha/statuses" \
-            --jq '.[] | select(.context == "curseforge") | .description')"
+          # The newest record decides. One that says CurseForge refused the
+          # file means nothing is on the page, so that version may be sent.
+          sent="$(gh api "repos/$GH_REPO/commits/$sha/statuses?per_page=100" \
+            --jq '[.[] | select(.context == "curseforge")] | first // empty | select(.state != "failure") | .description')"
           if [ -n "$sent" ] && [ "$FORCE" != "true" ]; then
             echo "::warning::$TAG was not uploaded: it is recorded as already sent to CurseForge."
             printf '%s\n' "$sent"
@@ -140,7 +143,7 @@ jobs:
           if [ "$CF_DRY_RUN" = "true" ]; then exit "$rc"; fi
           case "$rc" in
             0) record success "$TAG is on CurseForge" ;;
-            1) record failure "$TAG: CurseForge refused it and nothing was uploaded; fix the cause, then run with force" ;;
+            1) record failure "$TAG: nothing was uploaded; fix the cause and run again" ;;
             *) record error "$TAG: outcome unknown; look at the CurseForge page before running with force" ;;
           esac
           exit "$rc"
