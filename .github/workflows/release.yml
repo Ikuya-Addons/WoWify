@@ -9,8 +9,9 @@ name: Release
 # COMPANION_SIGNING_KEY as the companion's own repository, and it must never
 # change. The signing tool comes from that repository.
 #
-# The "Addon sites" workflow publishes to the addon sites and does not create
-# the GitHub release, so the two never race.
+# After the release is public, the "Addon sites" workflow puts the same archive
+# on CurseForge. A failed upload there leaves the GitHub release as it is; start
+# "Addon sites" by hand for the tag to try again.
 on:
   push:
     tags:
@@ -191,3 +192,14 @@ jobs:
           }
           gh release edit $tag --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+
+  addon-sites:
+    needs: release
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/addon-sites.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}

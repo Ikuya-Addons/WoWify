@@ -1,25 +1,146 @@
 name: Addon sites
 
-# The addon sites (CurseForge, Wago, WoWInterface). Started by hand for now: the
-# project is not listed on them yet. To publish from tags, add
-#   push:
-#     tags:
-#       - 'v*'
-# under "on:".
+# Puts a released version on CurseForge: the same archive the GitHub release
+# holds, with the same notes. The Release workflow runs this after it published
+# the release. It can also be started by hand for a version that is already
+# released; by hand it is a dry run unless that box is cleared, and a dry run
+# checks everything and uploads nothing.
+#
+# A version is uploaded once. Every upload that was sent is recorded on the
+# tag's commit as the status "curseforge", and a version with that record is
+# never sent again, so a second run cannot put a second copy on the page. When
+# an upload's outcome is unknown the record says so: look at the project's page
+# first, and only then start this by hand with "force".
+#
+# Needs the secret CF_API_TOKEN (a CurseForge API token) and the repository
+# variable CF_PROJECT_ID (the number on the project's CurseForge page). Without
+# them nothing is uploaded and the run says so.
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: The released version, like v1.2.3
+        required: true
+        type: string
+      dry_run:
+        description: Check everything, upload nothing
+        type: boolean
+        default: true
+      force:
+        description: Upload even if this version is recorded as already sent
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      dry_run:
+        type: boolean
+        default: false
+      force:
+        type: boolean
+        default: false
+    secrets:
+      CF_API_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  statuses: write
+
+# One run per version at a time.
+concurrency:
+  group: addon-sites-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  curseforge:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      FORCE: ${{ inputs.force }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - name: Check the tag
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tags look like v1.2.3 (three numbers). Got '$TAG'." >&2
+            exit 1
+          fi
+
+      - name: Is CurseForge set up?
+        id: setup
+        run: |
+          if [ -z "$CF_API_TOKEN" ]; then
+            echo "::warning::Nothing was uploaded to CurseForge: the secret CF_API_TOKEN is not set."
+          elif [ "$DRY_RUN" != "true" ] && [ -z "$CF_PROJECT_ID" ]; then
+            echo "::warning::Nothing was uploaded to CurseForge: the variable CF_PROJECT_ID is not set."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The scripts of the branch this runs from, with the full history and
+      # the tags for the notes.
       - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Package and release
-        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+      - name: Was this version sent before?
+        id: guard
+        if: steps.setup.outputs.ready == 'true'
+        run: |
+          sha="$(git rev-list -n 1 "refs/tags/$TAG")"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "send=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A failure to read the record stops the run: no record is not the
+          # same as not knowing.
+          sent="$(gh api --paginate "repos/$GH_REPO/commits/$sha/statuses" \
+            --jq '.[] | select(.context == "curseforge") | .description')"
+          if [ -n "$sent" ] && [ "$FORCE" != "true" ]; then
+            echo "::warning::$TAG was not uploaded: it is recorded as already sent to CurseForge."
+            printf '%s\n' "$sent"
+          else
+            echo "send=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch the released archive
+        if: steps.guard.outputs.send == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          gh release download "$TAG" --pattern "WoWify-${TAG#v}.zip" --dir "$RUNNER_TEMP/out"
+          bash tools/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+
+      - name: Upload to CurseForge
+        if: steps.guard.outputs.send == 'true'
         env:
-          CF_API_KEY: ${{ secrets.CF_API_KEY }}
-          WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
-          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          CF_DRY_RUN: ${{ inputs.dry_run }}
+          SHA: ${{ steps.guard.outputs.sha }}
+        run: |
+          record() {
+            gh api -X POST "repos/$GH_REPO/statuses/$SHA" \
+              -f context=curseforge -f state="$1" -f description="$2" >/dev/null
+          }
+          if [ "$CF_DRY_RUN" != "true" ]; then
+            # Recorded before the upload is sent, so a run that dies half way
+            # still leaves a record.
+            record pending "$TAG: upload started; outcome unknown until this changes"
+          fi
+          rc=0
+          bash tools/curseforge-upload.sh "$TAG" "$RUNNER_TEMP/out/WoWify-${TAG#v}.zip" "$RUNNER_TEMP/notes.md" || rc=$?
+          if [ "$CF_DRY_RUN" = "true" ]; then exit "$rc"; fi
+          case "$rc" in
+            0) record success "$TAG is on CurseForge" ;;
+            1) record failure "$TAG: CurseForge refused it and nothing was uploaded; fix the cause, then run with force" ;;
+            *) record error "$TAG: outcome unknown; look at the CurseForge page before running with force" ;;
+          esac
+          exit "$rc"
