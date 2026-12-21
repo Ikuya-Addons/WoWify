@@ -12,8 +12,9 @@
 # The archive is the one the GitHub release holds, unchanged. The game version
 # is read from the "## Interface:" line of the addon at that tag.
 #
-# The upload is sent once and never retried, so one run can never leave two
-# files on the page. Exit codes:
+# One run can never leave two files on the page: the upload is tried again (up
+# to three times in all) only when the connection failed before any of it was
+# sent. Exit codes:
 #   0  uploaded, or a dry run that found nothing wrong
 #   1  nothing was uploaded; safe to run again once the cause is fixed
 #   2  the upload was sent and its outcome is unknown; look at the project's
@@ -99,14 +100,31 @@ if [ "$dry" = "true" ]; then
   exit 0
 fi
 
-# Sent once. A retry after a lost answer could put the same file up twice.
-code="$(curl -sS -w '%{http_code}' -o "$work/result.json" \
-  -H "x-api-token: $CF_API_TOKEN" \
-  -F "metadata=<$work/metadata.json" -F "file=@$archive" \
-  "$site/api/projects/$CF_PROJECT_ID/upload-file")" || {
+# Tried again only when the connection failed before a single byte of the
+# upload left this machine, so CurseForge cannot have the file. Once anything
+# was sent, a lost answer is not retried: that could put the same file up twice.
+attempt=1
+while :; do
+  rc=0
+  report="$(curl -sS --connect-timeout 30 -w '%{http_code} %{size_upload}' -o "$work/result.json" \
+    -H "x-api-token: $CF_API_TOKEN" \
+    -F "metadata=<$work/metadata.json" -F "file=@$archive" \
+    "$site/api/projects/$CF_PROJECT_ID/upload-file")" || rc=$?
+  code="${report%% *}"
+  sent="${report##* }"
+  [ "$rc" -eq 0 ] && break
+  if [ "$code" = "000" ] && [ "$sent" = "0" ] && [ "$attempt" -lt 3 ]; then
+    echo "curseforge-upload: could not connect and nothing was sent; trying again in 15 seconds" >&2
+    attempt=$((attempt + 1))
+    sleep "${CF_RETRY_WAIT:-15}"
+    continue
+  fi
+  if [ "$code" = "000" ] && [ "$sent" = "0" ]; then
+    fail "could not connect to CurseForge after $attempt tries; nothing was sent"
+  fi
   echo "curseforge-upload: the upload was sent but no answer came back" >&2
   exit 2
-}
+done
 case "$code" in
   200)
     echo "Uploaded: file $(jq -r '.id // "?"' "$work/result.json" 2>/dev/null || echo '?')."

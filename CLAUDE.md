@@ -147,7 +147,8 @@ git push origin v0.1.1  # this one tag only: never --tags, --mirror or other ref
   that was published: release the next number instead.
 - If the addon needs a newer companion, release the companion first and say so in the notes.
 - After the GitHub release is public, the same archive goes to CurseForge (the "Addon sites"
-  workflow and `tools/curseforge-upload.sh`). A version is sent once and never retried: every
+  workflow and `tools/curseforge-upload.sh`). A version is sent once; a try is repeated only when
+  the connection failed before anything was sent. Every
   upload is recorded on the tag's commit as the status `curseforge`. Started by hand, the
   workflow is a dry run unless that box is cleared. If an upload's outcome is unknown, look at
   the CurseForge page before sending anything again.
