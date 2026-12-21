@@ -84,8 +84,8 @@ builds real frames has to be checked in a UI simulator or in game.
 - Every file starts `local addonName, ns = ...`, or `local _, ns = ...` when it never references
   `addonName` (an unused chunk local trips luacheck W211). No globals except the SavedVariables
   (`WoWifyDB`, `WoWifyThemes`, `WoWifyFullPlayerDB`), the published table `WoWify`, the Full
-  Player's window frame `WoWifyFullPlayerFrame` (the game closes a window on Escape by its
-  global name), the `BINDING_*` strings and the slash command globals (`SLASH_WOWIFY1`,
+  Player's window frame `WoWifyFullPlayerFrame` and the companion window
+  `WoWifyCompanionFrame` (the game closes a window on Escape by its global name), the `BINDING_*` strings and the slash command globals (`SLASH_WOWIFY1`,
   `SLASH_WOWIFYFULL1` and their `SlashCmdList` entries).
 - Event handlers live in a dispatch table, one named function per event.
 - All user-visible text goes through `ns.L[...]` with a complete enUS fallback.

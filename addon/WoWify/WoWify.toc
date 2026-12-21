@@ -43,6 +43,7 @@ UI\Browser.lua
 UI\Suggest.lua
 UI\Search.lua
 UI\Together.lua
+UI\Companion.lua
 UI\Panes\Lyrics.lua
 UI\QuickMenu.lua
 Settings.lua
