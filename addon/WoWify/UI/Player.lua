@@ -1117,13 +1117,30 @@ local COMPANION_CHECK_SECONDS = 2 -- how often a shown button looks again at the
 
 local RenderSnapshot
 
--- Whether the "Get the companion" button belongs on the player now.
-local function CompanionOffered(loading)
-    local presence = ns.Link and ns.Link.Presence
-    if loading or not presence then
+-- Whether the link is worth asking about at all: not while a music source is
+-- connected (so the companion is there), the demo runs or the player is
+-- loading. Asking builds the session's stats, which a render should not do
+-- on every state change of a working link. Pure.
+function Player.WantsCompanionCheck(snapshot, demoRunning)
+    if demoRunning then return false end
+    if type(snapshot) == "table" and (snapshot.connected == true or Player.IsLoading(snapshot)) then
         return false
     end
+    return true
+end
+
+-- The re-check ticker runs only for a visible button on a shown player. Pure.
+function Player.ShouldRunCompanionTicker(offered, playerShown)
+    return offered == true and playerShown == true
+end
+
+-- Whether the "Get the companion" button belongs on the player now.
+local function CompanionOffered(snapshot)
+    local presence = ns.Link and ns.Link.Presence
     local demo = ns.Fixture and ns.Fixture.IsRunning() or false
+    if not presence or not Player.WantsCompanionCheck(snapshot, demo) then
+        return false
+    end
     return presence.ShouldOfferDownload(presence.CurrentStatus(), presence.SecondsSinceLoad(), demo)
 end
 
@@ -1159,12 +1176,20 @@ local function UpdateCompanionButton(offered)
     end
     companionButton:Show() -- the label's font is set when it is first shown, so measure after
     local natural = ns.Widgets.NaturalTextWidth(companionButton.Glyph) + COMPANION_BUTTON_PADDING
-    companionButton:SetWidth(natural > COMPANION_BUTTON_PADDING and math.min(natural, available) or available)
+    -- Never wider than its label, so the rest of the compact bar still drags the player.
+    if available > 0 then natural = math.min(natural, available) end
+    companionButton:SetWidth(natural)
 
-    -- The link can come up without the state changing; look again now and then.
-    if not companionTicker then
+    -- The link can come up without the state changing; look again now and
+    -- then, while the player is on screen.
+    if not companionTicker and Player.ShouldRunCompanionTicker(true, panel:IsShown()) then
         companionTicker = C_Timer.NewTicker(COMPANION_CHECK_SECONDS, function()
-            RenderSnapshot(ns.State.Get())
+            if panel:IsShown() then
+                RenderSnapshot(ns.State.Get())
+            elseif companionTicker then
+                companionTicker:Cancel()
+                companionTicker = nil
+            end
         end)
     end
 end
@@ -1188,6 +1213,7 @@ function RenderSnapshot(snapshot)
     local loading = Player.IsLoading(snapshot)
     -- A loading player draws like a disconnected one, with its own words.
     local connected = snapshot.connected == true and not loading
+    local offered = false -- the companion button; decided only while not connected
 
     if connected then
         if Player.ShouldScrollTitle(currentLayout, ns.db) then
@@ -1223,14 +1249,15 @@ function RenderSnapshot(snapshot)
         end
     else
         -- The compact bar's button covers both lines, so they say nothing then.
-        local covered = currentLayout == "compact" and CompanionOffered(loading)
+        offered = CompanionOffered(snapshot)
+        local covered = currentLayout == "compact" and offered
         titleLabel:SetTextTruncated((loading and ns.L.WOWIFY_UI_LOADING)
             or (covered and "") or ns.L.WOWIFY_UI_NOT_CONNECTED)
         artistLabel:SetTextTruncated((loading or covered) and "" or ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
         coArtistLabel:Hide()
         albumLabel:Hide()
     end
-    UpdateCompanionButton(CompanionOffered(loading))
+    UpdateCompanionButton(offered)
 
     -- The cover is a pre-existing file the companion rewrites; no texture
     -- path means the themed placeholder.
@@ -1695,8 +1722,19 @@ local function EnsureBuilt()
     })
     companionButton:SetHeight(COMPANION_BUTTON_HEIGHT)
     companionButton:Hide()
+    -- A drag that starts on the button moves the compact bar like one that
+    -- starts anywhere else on it (the panel's own handlers decide whether it may).
+    companionButton:RegisterForDrag("LeftButton")
+    companionButton:SetScript("OnDragStart", function()
+        local onStart = panel:GetScript("OnDragStart")
+        if onStart then onStart(panel) end
+    end)
+    companionButton:SetScript("OnDragStop", function()
+        local onStop = panel:GetScript("OnDragStop")
+        if onStop then onStop(panel) end
+    end)
 
-    bar =ns.Widgets.CreateStatusBar(panel, {
+    bar = ns.Widgets.CreateStatusBar(panel, {
         height = STANDARD_BAR_HEIGHT,
         -- The time a click at the pointer would seek to.
         hoverText = function(ratio)

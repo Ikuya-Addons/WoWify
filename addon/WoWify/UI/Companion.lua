@@ -116,9 +116,14 @@ local function Build()
     textLabel:SetJustifyH("LEFT")
     textLabel:SetJustifyV("TOP")
     textLabel:SetWordWrap(true)
+    -- A font goes on before any text: SetText on a font string with no font
+    -- throws. Layout restyles all three whenever the theme applies.
+    local theme = ns.Themes.Current()
+    SetFont(textLabel, theme, theme.fontSizeBody)
     textLabel:SetText(ns.L.WOWIFY_COMPANION_TEXT)
 
     box = CreateFrame("EditBox", nil, window.Body)
+    SetFont(box, theme, theme.fontSizeBody)
     box:SetHeight(BOX_HEIGHT)
     box:SetAutoFocus(false)
     box:SetTextInsets(BOX_PADDING, BOX_PADDING, 0, 0)
@@ -128,15 +133,18 @@ local function Build()
     box:SetScript("OnTextChanged", function(_, userInput)
         if userInput then Reset() end
     end)
-    local function OnKey(_, key)
+    box:SetScript("OnKeyDown", function(_, key)
         if Companion.IsCopyKey(key, IsControlKeyDown and IsControlKeyDown()) then ShowHint(true) end
-    end
-    box:SetScript("OnKeyDown", OnKey)
-    box:SetScript("OnKeyUp", OnKey)
+    end)
     box:SetScript("OnEscapePressed", function() window:Hide() end)
+    -- A click moves the caret and drops the selection, and Ctrl+C then copies
+    -- nothing: select the whole address again.
+    box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
     box:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
 
     hint = window.Body:CreateFontString(nil, "OVERLAY")
+    SetFont(hint, theme, theme.fontSizeSmall)
     hint:SetJustifyH("LEFT")
 
     ns.Widgets.AttachThemeAutoRestyle(window.Body, Layout)
@@ -161,7 +169,15 @@ local function Build()
 end
 
 function Companion.Show()
-    if not window then Build() end
+    if not window then
+        -- A build that fails leaves nothing behind, so the next try builds again.
+        local ok, err = pcall(Build)
+        if not ok then
+            window, box, hint, textLabel = nil, nil, nil, nil
+            borderLines = {}
+            error(err, 0)
+        end
+    end
     local player = ns.Player
     window:SetScale(player and player.GetScale and player.GetScale() or 1)
     window:Show()
