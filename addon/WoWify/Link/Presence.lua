@@ -41,6 +41,26 @@ function Presence.CurrentStatus()
     return Presence.Status(ns.Link.Session and ns.Link.Session.Stats())
 end
 
+-- Where the companion is downloaded. An addon cannot open a web page, so the
+-- player is shown this address to copy.
+Presence.DOWNLOAD_URL = "https://github.com/Ikuya-Addons/ikuya-addons-companion/releases/latest"
+
+local loadedAt = GetTime() -- the clock of "seconds since the UI load"
+
+function Presence.SecondsSinceLoad()
+    return GetTime() - loadedAt
+end
+
+-- Whether the player offers the download: the companion is absent (not merely
+-- needing a /reload), the login grace period is over, and the demo fixture is
+-- not standing in for a companion. `secondsSinceLoad` may be nil (unknown).
+function Presence.ShouldOfferDownload(status, secondsSinceLoad, demoActive)
+    return status == "waiting"
+        and not demoActive
+        and type(secondsSinceLoad) == "number"
+        and secondsSinceLoad >= Presence.GRACE_SECONDS
+end
+
 local armed = false   -- the one timer of this UI load has been set
 local alerted = false
 

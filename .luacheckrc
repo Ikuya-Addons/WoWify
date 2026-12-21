@@ -71,7 +71,7 @@ read_globals = {
     "UnitExists", "UnitIsUnit", "UnitHealth", "UnitHealthMax", "UnitLevel",
     "IsInGroup", "IsInRaid", "IsInInstance", "GetNumGroupMembers",
     "InCombatLockdown", "hooksecurefunc", "issecurevariable",
-    "GetTime", "print", "wipe", "strsplit", "strjoin", "tContains", "tInvert",
+    "GetTime", "IsControlKeyDown", "print", "wipe", "strsplit", "strjoin", "tContains", "tInvert",
     "format", "gsub", "strtrim", "tostringall", "securecall",
     "WOW_PROJECT_ID", "WOW_PROJECT_MAINLINE", "WOW_PROJECT_CLASSIC", "WOW_PROJECT_CAMELOT",
     "LE_EXPANSION_LEVEL_CURRENT", "LibStub",

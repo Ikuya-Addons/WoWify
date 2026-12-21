@@ -572,6 +572,8 @@ local compactDragEnabled = true
 local profile
 local stateUnsubscribe, themeUnsubscribe
 local progressTicker
+local companionButton -- "Get the companion", shown while the companion program is absent
+local companionTicker -- re-checks the button while it is on screen
 local seekDrag = Player.NewSeekDrag()
 local volumeDrag = Player.NewSeekDrag() -- the volume bar's drag: the same machinery as the seek bar's
 local muteMemory -- the level a mute kept, for this UI session only
@@ -1109,6 +1111,64 @@ local function ApplyLayout(layoutName)
     end
 end
 
+local COMPANION_BUTTON_HEIGHT = 18
+local COMPANION_BUTTON_PADDING = 16 -- room around the label inside the button
+local COMPANION_CHECK_SECONDS = 2 -- how often a shown button looks again at the link
+
+local RenderSnapshot
+
+-- Whether the "Get the companion" button belongs on the player now.
+local function CompanionOffered(loading)
+    local presence = ns.Link and ns.Link.Presence
+    if loading or not presence then
+        return false
+    end
+    local demo = ns.Fixture and ns.Fixture.IsRunning() or false
+    return presence.ShouldOfferDownload(presence.CurrentStatus(), presence.SecondsSinceLoad(), demo)
+end
+
+-- Shows or hides the button, placed where the not-connected text is: under the
+-- artist line, or, in the compact bar that has no room there, over the whole
+-- title and artist line (its tooltip then carries the hint that line held).
+local function UpdateCompanionButton(offered)
+    if not companionButton then
+        return
+    end
+    if not offered then
+        companionButton:Hide()
+        if companionTicker then
+            companionTicker:Cancel()
+            companionTicker = nil
+        end
+        return
+    end
+
+    local compact = currentLayout == "compact"
+    companionButton:ClearAllPoints()
+    local available
+    if compact then
+        companionButton:SetPoint("TOPLEFT", titleLabel, "TOPLEFT", 0, 0)
+        companionButton:SetHeight(TITLE_LABEL_HEIGHT)
+        available = COMPACT_TITLE_WIDTH + TITLE_ARTIST_GAP + artistLabel:GetWidth()
+        companionButton:SetTooltip(ns.L.WOWIFY_COMPANION_BUTTON_TIP .. "\n" .. ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
+    else
+        companionButton:SetPoint("TOPLEFT", artistLabel, "BOTTOMLEFT", 0, -TEXT_LINE_GAP)
+        companionButton:SetHeight(COMPANION_BUTTON_HEIGHT)
+        available = artistLabel:GetWidth()
+        companionButton:SetTooltip(ns.L.WOWIFY_COMPANION_BUTTON_TIP)
+    end
+    companionButton:Show() -- the label's font is set when it is first shown, so measure after
+    local natural = ns.Widgets.NaturalTextWidth(companionButton.Glyph) + COMPANION_BUTTON_PADDING
+    companionButton:SetWidth(natural > COMPANION_BUTTON_PADDING and math.min(natural, available) or available)
+
+    -- The link can come up without the state changing; look again now and then.
+    if not companionTicker then
+        companionTicker = C_Timer.NewTicker(COMPANION_CHECK_SECONDS, function()
+            RenderSnapshot(ns.State.Get())
+        end)
+    end
+end
+
 -- Pushes the current ns.State snapshot into every widget: text, art,
 -- progress, and every control's enabled/active/disabledReason via
 -- ComputeControlState. The disconnected state renders
@@ -1118,7 +1178,7 @@ end
 -- look (CreateArtFrame's placeholder; CreateStatusBar's indeterminate mode
 -- for ns.State.Progress() == nil) and every control always gets an
 -- explicit enabled/disabled call with a reason, never silently skipped.
-local function RenderSnapshot(snapshot)
+function RenderSnapshot(snapshot)
     if not panel then
         return
     end
@@ -1162,11 +1222,15 @@ local function RenderSnapshot(snapshot)
             albumLabel:Hide()
         end
     else
-        titleLabel:SetTextTruncated(loading and ns.L.WOWIFY_UI_LOADING or ns.L.WOWIFY_UI_NOT_CONNECTED)
-        artistLabel:SetTextTruncated(loading and "" or ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
+        -- The compact bar's button covers both lines, so they say nothing then.
+        local covered = currentLayout == "compact" and CompanionOffered(loading)
+        titleLabel:SetTextTruncated((loading and ns.L.WOWIFY_UI_LOADING)
+            or (covered and "") or ns.L.WOWIFY_UI_NOT_CONNECTED)
+        artistLabel:SetTextTruncated((loading or covered) and "" or ns.L.WOWIFY_UI_NOT_CONNECTED_HINT)
         coArtistLabel:Hide()
         albumLabel:Hide()
     end
+    UpdateCompanionButton(CompanionOffered(loading))
 
     -- The cover is a pre-existing file the companion rewrites; no texture
     -- path means the themed placeholder.
@@ -1620,7 +1684,19 @@ local function EnsureBuilt()
     coArtistLabel:Hide()
     albumLabel = ns.Widgets.CreateLabel(panel, "muted")
 
-    bar = ns.Widgets.CreateStatusBar(panel, {
+    companionButton = ns.Widgets.CreateIconButton(panel, {
+        icon = { glyph = ns.L.WOWIFY_COMPANION_BUTTON },
+        tooltip = ns.L.WOWIFY_COMPANION_BUTTON_TIP,
+        tooltipAnchor = "ANCHOR_BOTTOM",
+        flat = true,
+        onClick = function()
+            if ns.Companion then ns.Companion.Show() end
+        end,
+    })
+    companionButton:SetHeight(COMPANION_BUTTON_HEIGHT)
+    companionButton:Hide()
+
+    bar =ns.Widgets.CreateStatusBar(panel, {
         height = STANDARD_BAR_HEIGHT,
         -- The time a click at the pointer would seek to.
         hoverText = function(ratio)
@@ -1923,6 +1999,14 @@ local function EnsureBuilt()
         -- Guarded: a fault in the pass must not leave the window undrawn.
         if session and session.Tick then pcall(session.Tick) end
         FullRefresh()
+        -- Nothing fires when the login grace period ends: look once more then.
+        local presence = ns.Link and ns.Link.Presence
+        local wait = presence and presence.GRACE_SECONDS - presence.SecondsSinceLoad() or 0
+        if wait > 0 then
+            C_Timer.After(wait + 0.1, function()
+                if panel:IsShown() then RenderSnapshot(ns.State.Get()) end
+            end)
+        end
     end)
     panel:HookScript("OnHide", function()
         if stateUnsubscribe then
@@ -1936,6 +2020,10 @@ local function EnsureBuilt()
         if progressTicker then
             progressTicker:Cancel()
             progressTicker = nil
+        end
+        if companionTicker then
+            companionTicker:Cancel()
+            companionTicker = nil
         end
         seekDrag.Cancel()
         volumeDrag.Cancel()

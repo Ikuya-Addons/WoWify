@@ -153,3 +153,22 @@ test("a link that drops later in the session gives no alert", function()
     end)
     assertEqual(#lines, 0, "no late alert")
 end)
+
+test("ShouldOfferDownload: only a waiting companion after the grace period", function()
+    local P = Load({}, {}).Link.Presence
+    local g = P.GRACE_SECONDS
+    assertEqual(P.ShouldOfferDownload("waiting", g, false), true, "waiting after grace")
+    assertEqual(P.ShouldOfferDownload("waiting", g + 100, false), true, "waiting long after")
+    assertEqual(P.ShouldOfferDownload("waiting", g - 1, false), false, "before grace")
+    assertEqual(P.ShouldOfferDownload("waiting", 0, false), false, "at load")
+    assertEqual(P.ShouldOfferDownload("reload", g + 5, false), false, "reload status")
+    assertEqual(P.ShouldOfferDownload("connected", g + 5, false), false, "connected")
+    assertEqual(P.ShouldOfferDownload("waiting", g + 5, true), false, "demo fixture")
+    assertEqual(P.ShouldOfferDownload("waiting", nil, false), false, "unknown load time")
+end)
+
+test("DOWNLOAD_URL is the releases page", function()
+    local P = Load({}, {}).Link.Presence
+    assertEqual(P.DOWNLOAD_URL,
+        "https://github.com/Ikuya-Addons/ikuya-addons-companion/releases/latest", "address")
+end)

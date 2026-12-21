@@ -135,6 +135,7 @@ ns.eventFrame = frame
 
 -- /wowify             toggle the player
 -- /wowify full        open or close the Full Player (when that addon is installed)
+-- /wowify companion   show where to get the companion program
 -- /wowify demo        start/stop the fixture (and show the player, when starting)
 -- /wowify layout <name>   compact|standard|expanded
 -- /wowify scale <n>  set the player scale without opening Settings
@@ -150,6 +151,8 @@ local function HandleSlashCommand(msg)
         ns.Player.Toggle()
     elseif command == "full" and ns.FullPlayer and ns.FullPlayer.IsAvailable() then
         ns.FullPlayer.Toggle()
+    elseif command == "companion" then
+        if ns.Companion then ns.Companion.Show() end
     elseif command == "demo" then
         if ns.Fixture.IsRunning() then
             ns.Fixture.Stop()
